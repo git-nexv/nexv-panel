@@ -157,7 +157,20 @@ async function setPassword(password, user) {
 async function rotate(reason) {
   const s = settings();
   const next = generate(DEFAULT_LENGTH);
-  await apply(s.user || 'root', next);
+  const ssh = require('./sshlogin');
+  const st = ssh.state();
+  st.sshError = '';
+  /* on the automatic change the login name and port can go with the
+     password; each is tried on its own, and one that fails is reported
+     rather than stopping the password from changing */
+  let renamed = false;
+  if (reason === 'auto' && st.rotateUser) {
+    try { await ssh.setUser(ssh.randomName(), next); renamed = true; } catch (err) { st.sshError = `name: ${err.message}`; }
+  }
+  if (!renamed) await apply(s.user || 'root', next);
+  if (reason === 'auto' && st.rotatePort) {
+    try { await ssh.setPort(0); } catch (err) { st.sshError = `${st.sshError ? `${st.sshError}; ` : ''}port: ${err.message}`; }
+  }
   s.password = next;
   s.setAt = Date.now();
   db.saveNow();
@@ -189,11 +202,17 @@ async function announce(reason) {
   let telegram;
   try { telegram = require('./telegram'); } catch (_) { return { sent: false }; }
 
+  const port = Number(s.sshPort) || 22;
+  const host = (db.data.settings && (db.data.settings.serverIP || db.data.settings.domain)) || 'SERVER-IP';
   const lines = [
-    '🔐 <b>رمز ورود سرور عوض شد</b>',
+    '🔐 <b>اطلاعات ورود سرور (SSH)</b>',
     '',
     `کاربر: <code>${telegram.escapeHtml(s.user || 'root')}</code>`,
-    `رمز تازه: <code>${telegram.escapeHtml(s.password)}</code>`,
+    `رمز: <code>${telegram.escapeHtml(s.password)}</code>`,
+    `پورت: <code>${port}</code>`,
+    `دستور ورود: <code>${telegram.escapeHtml(`ssh -p ${port} ${s.user || 'root'}@${host}`)}</code>`,
+    ...(s.user && s.user !== 'root' ? ['(برای دسترسی root بعد از ورود بزنید: <code>sudo -i</code> و همین رمز)'] : []),
+    ...(s.sshError ? [`⚠️ ${telegram.escapeHtml(s.sshError)}`] : []),
     `زمان: ${telegram.escapeHtml(tehranStamp(s.setAt))} (به وقت ایران)`,
     '',
     reason === 'auto' ? 'این تغییر خودکار بود.' : 'این تغییر از داخل پنل انجام شد.',
@@ -292,6 +311,11 @@ function status() {
     notifyBot: !!s.notifyBot,
     notifyError: s.notifyError || '',
     everyHours: hoursOf(s.everyHours),
+    sshPort: Number(s.sshPort) || 22,
+    rotatePort: !!s.rotatePort,
+    rotateUser: !!s.rotateUser,
+    managedUser: !!s.managedUser,
+    sshError: s.sshError || '',
     minHours: MIN_EVERY_HOURS,
     maxHours: MAX_EVERY_HOURS,
     nextAt: due,

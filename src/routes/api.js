@@ -27,6 +27,7 @@ const backup = require('../backup');
 const paygate = require('../paygate');
 const payapi = require('../payapi');
 const rootpw = require('../rootpw');
+const sshlogin = require('../sshlogin');
 const mtproto = require('../mtproto');
 const guard = require('../guard');
 const leftovers = require('../leftovers');
@@ -1473,7 +1474,15 @@ router.post('/files/clean', async (req, res) => {
 
 /* --------------------------- the server password ------------------------- */
 
-router.get('/server/password', (req, res) => res.json(rootpw.status()));
+router.get('/server/password', async (req, res) => {
+  /* the port ssh really listens on, read once from sshd so the card is right
+     on a server where it was moved by hand before the panel came along */
+  const st = sshlogin.state();
+  if (!st.sshPort && sshlogin.canManage().ok) {
+    try { st.sshPort = await sshlogin.currentPort(); db.save(); } catch (_) { /* shown as 22 */ }
+  }
+  res.json(rootpw.status());
+});
 
 /** Set it to something chosen, or to something nobody has seen. */
 router.post('/server/password', async (req, res) => {
@@ -1518,6 +1527,58 @@ router.put('/server/notify-bot', async (req, res) => {
   } catch (err) {
     return bad(res, err.message);
   }
+});
+
+/* ---------------------- the server's ssh port and name -------------------- */
+
+/** Move ssh to a chosen port, or to a random free one. */
+router.post('/server/ssh-port', async (req, res) => {
+  const body = req.body || {};
+  try {
+    const out = await sshlogin.setPort(body.random ? 0 : body.port);
+    if (out.changed) {
+      logEvent('system', `ssh moved from port ${out.old} to ${out.port}`);
+      await rootpw.announce('manual');
+    }
+    return res.json(rootpw.status());
+  } catch (err) {
+    return bad(res, err.message);
+  }
+});
+
+/** Log in under another name (or a random one), or back as root. */
+router.post('/server/ssh-user', async (req, res) => {
+  const body = req.body || {};
+  try {
+    const s = rootpw.settings();
+    let password = s.password;
+    if (!password) {
+      /* the new name needs a password the panel knows, or nobody does */
+      password = rootpw.generate();
+    }
+    const out = body.root ? await sshlogin.backToRoot(password)
+      : await sshlogin.setUser(body.random ? '' : body.user, password);
+    if (out.changed) {
+      s.password = password;
+      s.setAt = Date.now();
+      db.saveNow();
+      logEvent('system', `ssh login name changed from ${out.previous || 'root'} to ${out.user}`);
+      await rootpw.announce('manual');
+    }
+    return res.json(rootpw.status());
+  } catch (err) {
+    return bad(res, err.message);
+  }
+});
+
+/** Whether the automatic change also moves the port and renames the login. */
+router.put('/server/ssh-rotate', (req, res) => {
+  const body = req.body || {};
+  const st = sshlogin.state();
+  if (body.port !== undefined) st.rotatePort = !!body.port;
+  if (body.user !== undefined) st.rotateUser = !!body.user;
+  db.saveNow();
+  return res.json(rootpw.status());
 });
 
 /* ----------------------------- Telegram proxy ---------------------------- */

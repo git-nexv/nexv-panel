@@ -255,6 +255,8 @@ async function sync(db) {
   // panel is actually answering on right now, so it is the one to open
   want(process.env.NEXV_PORT, 'tcp');
   want(d.settings.subPort, 'tcp');
+  // ssh moved off 22 from the panel: its port must stay open, always
+  if (d.server && Number(d.server.sshPort) > 0) want(d.server.sshPort, 'tcp');
   if (d.settings.domain) { want(80, 'tcp'); want(443, 'tcp'); }
   for (const inb of (d.inbounds || [])) {
     if (inb.enable === false) continue;
@@ -336,6 +338,8 @@ async function enable(db) {
 
   // ssh first, and before anything that could fail
   await run('ufw', ['allow', '22/tcp']);
+  const sshPort = Number(((db.data || {}).server || {}).sshPort) || 0;
+  if (sshPort && sshPort !== 22) await run('ufw', ['allow', `${sshPort}/tcp`]);
   const opened = await sync(db);
   const on = await run('ufw', ['--force', 'enable']);
   if (!on.ok) return { ok: false, reason: (on.stderr || on.stdout || on.error || 'ufw refused to start').trim().slice(0, 200) };
