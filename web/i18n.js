@@ -1202,6 +1202,7 @@ const FA = {
   'Blue': 'آبی',
   'Red': 'قرمز',
   'Grey': 'خاکستری',
+  'Change it by itself every hour': 'هر یک ساعت خودکار عوض شود',
   'Change port': 'تغییر پورت',
   'Random port': 'پورت تصادفی',
   'login name': 'نام کاربری',

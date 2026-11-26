@@ -46,7 +46,7 @@ const ZONE = 'Asia/Tehran';
 const FALLBACK_OFFSET_MINUTES = 210;
 const DEFAULT_LENGTH = 20;
 const MIN_LENGTH = 8;
-const DEFAULT_EVERY_HOURS = 5;
+const DEFAULT_EVERY_HOURS = 1;
 /* an hour at the short end and a month at the long: below an hour this stops
    being a password and becomes a nuisance, and beyond a month "automatic" is
    not really what is happening */
@@ -61,6 +61,15 @@ function settings() {
   if (typeof s.user !== 'string' || !s.user) s.user = 'root';
   if (typeof s.autoRotate !== 'boolean') s.autoRotate = false;
   if (!(Number(s.everyHours) > 0)) s.everyHours = DEFAULT_EVERY_HOURS;
+  /* once: the automatic change now defaults to every hour, moving the port
+     and the login name with the password and telling the bot each time */
+  if (!s.hourlyDefaults) {
+    s.hourlyDefaults = true;
+    s.everyHours = DEFAULT_EVERY_HOURS;
+    s.rotatePort = true;
+    s.rotateUser = true;
+    s.notifyBot = true;
+  }
   if (typeof s.notifyBot !== 'boolean') s.notifyBot = false;
   if (typeof s.notifyError !== 'string') s.notifyError = '';
   if (typeof s.password !== 'string') s.password = '';

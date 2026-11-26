@@ -1477,7 +1477,7 @@ function serverPasswordCard() {
   const saveBtn = el('button', { class: 'btn primary', text: 'Set it' });
   const randomBtn = el('button', { class: 'btn', text: 'Random one' });
   const auto = el('input', { type: 'checkbox' });
-  const autoLabel = el('span', { class: 'muted', text: t('Change it by itself every 5 hours') });
+  const autoLabel = el('span', { class: 'muted', text: t('Change it by itself every hour') });
 
   /* shown only while the panel has no password to show, which is the state
      somebody who has forgotten theirs arrives in */

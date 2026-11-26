@@ -58,8 +58,8 @@ function state() {
   const d = db.data;
   if (!d.server || typeof d.server !== 'object') d.server = {};
   const s = d.server;
-  if (typeof s.rotatePort !== 'boolean') s.rotatePort = false;
-  if (typeof s.rotateUser !== 'boolean') s.rotateUser = false;
+  if (typeof s.rotatePort !== 'boolean') s.rotatePort = true;
+  if (typeof s.rotateUser !== 'boolean') s.rotateUser = true;
   if (typeof s.managedUser !== 'boolean') s.managedUser = false;
   if (!(Number(s.sshPort) >= 0)) s.sshPort = 0;
   return s;
