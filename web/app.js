@@ -604,13 +604,48 @@ function render() {
  * eight seconds and used to rebuild all ten cards each time, which reflowed
  * the page under the reader's cursor; now only the text that changed moves.
  */
-function statCard(label, withBar) {
+function statCard(label, withRing) {
   const value = el('div', { class: 'value' });
   const sub = el('div', { class: 'sub' });
-  const bar = withBar ? el('div', { class: 'bar', html: '<i></i>' }) : null;
-  const node = el('div', { class: 'card stat' }, [
-    el('div', { class: 'label', text: label }), value, sub, bar
+  const info = el('div', { class: 'stat-info' }, [
+    el('div', { class: 'label', text: label }), value, sub
   ]);
+
+  let ring = null;
+  let ringFill = null;
+  let ringText = null;
+  const radius = 28;
+  const circumference = 2 * Math.PI * radius;
+
+  if (withRing) {
+    const svgNS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(svgNS, 'svg');
+    svg.setAttribute('viewBox', '0 0 72 72');
+    svg.setAttribute('class', 'stat-ring-svg');
+
+    const track = document.createElementNS(svgNS, 'circle');
+    track.setAttribute('class', 'stat-ring-track');
+    track.setAttribute('cx', '36');
+    track.setAttribute('cy', '36');
+    track.setAttribute('r', String(radius));
+
+    ringFill = document.createElementNS(svgNS, 'circle');
+    ringFill.setAttribute('class', 'stat-ring-fill');
+    ringFill.setAttribute('cx', '36');
+    ringFill.setAttribute('cy', '36');
+    ringFill.setAttribute('r', String(radius));
+    ringFill.style.strokeDasharray = `${circumference}`;
+    ringFill.style.strokeDashoffset = `${circumference}`;
+
+    svg.append(track, ringFill);
+    ringText = el('span', { class: 'stat-ring-text num', text: '0%' });
+    ring = el('div', { class: 'stat-ring' }, [svg, ringText]);
+  }
+
+  const node = el('div', { class: `card stat${withRing ? ' has-ring' : ''}` },
+    ring ? [info, ring] : [info]
+  );
+
   return {
     node,
     set(nextValue, nextSub, percent, kind) {
@@ -619,11 +654,16 @@ function statCard(label, withBar) {
       if (value.textContent !== shown) value.textContent = shown;
       const subText = t(nextSub || '');
       if (sub.textContent !== subText) sub.textContent = subText;
-      if (!bar) return;
-      const width = `${Math.min(100, percent || 0)}%`;
-      const cls = `bar ${kind || ''}`.trim();
-      if (bar.className !== cls) bar.className = cls;
-      if (bar.firstChild.style.width !== width) bar.firstChild.style.width = width;
+      if (!ring) return;
+      const pct = Math.max(0, Math.min(100, Number(percent) || 0));
+      const offset = circumference - (pct / 100) * circumference;
+      const cls = `stat-ring ${kind || ''}`.trim();
+      if (ring.className !== cls) ring.className = cls;
+      if (ringFill.style.strokeDashoffset !== `${offset}`) {
+        ringFill.style.strokeDashoffset = `${offset}`;
+      }
+      const pctText = `${Math.round(pct)}%`;
+      if (ringText.textContent !== pctText) ringText.textContent = pctText;
     }
   };
 }

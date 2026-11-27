@@ -485,14 +485,77 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .grid.stats { grid-template-columns: repeat(auto-fit, minmax(215px, 1fr)); }
 .grid.two { grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); }
 
-.stat { position: relative; overflow: hidden; }
+.stat {
+  position: relative;
+  overflow: hidden;
+  transition: transform .24s var(--ease), border-color .24s var(--ease), box-shadow .24s var(--ease);
+}
+.stat:hover {
+  transform: translateY(-2px);
+  border-color: var(--border-strong);
+  box-shadow: 0 14px 32px -16px rgba(0, 0, 0, .45);
+}
+.stat.has-ring {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+.stat-info { min-width: 0; flex: 1; }
 .stat .label { color: var(--muted); font-size: 12.5px; display: flex; align-items: center; gap: 8px; }
-.stat .value { font-size: 25px; font-weight: 700; margin-top: 6px; letter-spacing: -.4px; }
+.stat .value { font-size: 25px; font-weight: 700; margin-top: 6px; letter-spacing: -.4px; transition: color .25s var(--ease); }
 .stat .sub { color: var(--faint); font-size: 12px; margin-top: 2px; }
 /* numbers and latin units must not be reordered by the RTL paragraph direction */
 .stat .value, .stat .sub, .num { direction: ltr; unicode-bidi: isolate; }
 [dir="rtl"] .stat .value, [dir="rtl"] .stat .sub, [dir="rtl"] .num { text-align: right; }
-.stat .ring { position: absolute; inset-inline-end: 16px; top: 16px; }
+
+.stat-ring {
+  position: relative;
+  width: 68px;
+  height: 68px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+}
+.stat-ring-svg {
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+  overflow: visible;
+}
+.stat-ring-track {
+  fill: none;
+  stroke: var(--surface-2);
+  stroke-width: 6;
+}
+.stat-ring-fill {
+  fill: none;
+  stroke: var(--brand);
+  stroke-width: 6;
+  stroke-linecap: round;
+  transition: stroke-dashoffset .7s cubic-bezier(.22, 1, .36, 1), stroke .3s var(--ease), filter .3s var(--ease);
+  filter: drop-shadow(0 0 6px color-mix(in srgb, var(--brand) 45%, transparent));
+}
+.stat-ring.warn .stat-ring-fill {
+  stroke: var(--warn);
+  filter: drop-shadow(0 0 6px color-mix(in srgb, var(--warn) 50%, transparent));
+}
+.stat-ring.danger .stat-ring-fill {
+  stroke: var(--danger);
+  filter: drop-shadow(0 0 8px color-mix(in srgb, var(--danger) 55%, transparent));
+  animation: ringPulse 1.8s ease-in-out infinite;
+}
+.stat-ring-text {
+  position: absolute;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text);
+  letter-spacing: -.2px;
+}
+@keyframes ringPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: .72; }
+}
 
 .bar { height: 6px; border-radius: 99px; background: var(--surface-2); overflow: hidden; margin-top: 12px; }
 .bar > i { display: block; height: 100%; border-radius: 99px; background: linear-gradient(90deg, var(--brand), var(--brand-2)); transition: width .5s var(--ease); }
