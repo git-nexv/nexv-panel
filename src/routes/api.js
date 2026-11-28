@@ -145,6 +145,7 @@ function meView(req) {
         soldGB: view.soldGB,
         usedBytes: view.usedBytes,
         enable: view.enable,
+        allowUnlimited: view.allowUnlimited,
         hasBot: view.hasBot,
         ledger: (mine.ledger || []).slice(0, 20)
       }
@@ -2881,7 +2882,7 @@ router.post('/clients', async (req, res) => {
   let charged = null;
   if (req.reseller) {
     const gb = Number(body.totalGB) || 0;
-    if (gb <= 0) return bad(res, 'set a quota - an unlimited client cannot be sold from this panel');
+    if (gb <= 0 && !req.reseller.allowUnlimited) return bad(res, 'set a quota - an unlimited client cannot be sold from this panel');
     /*
      * A reseller sells on the inbounds the leader gave them, and on no others.
      * Which of those a client goes on is theirs to choose - a customer on two
@@ -2936,7 +2937,7 @@ router.put('/clients/:id', async (req, res) => {
   if (req.reseller) {
     const wasGB = Number(before.totalGB) || 0;
     const nowGB = Number(req.body.totalGB ?? wasGB) || 0;
-    if (nowGB <= 0) return bad(res, 'set a quota - an unlimited client cannot be sold from this panel');
+    if (nowGB <= 0 && !req.reseller.allowUnlimited) return bad(res, 'set a quota - an unlimited client cannot be sold from this panel');
     if (nowGB > wasGB) {
       const bill = resellers.charge(req.reseller, nowGB - wasGB, `${before.email}: quota raised`);
       if (!bill.ok) return bad(res, bill.error);

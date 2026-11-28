@@ -4698,7 +4698,7 @@ function clientForm(existing) {
       onClick: async (close) => {
         const dayCount = Number(days.value);
         // said here as well as by the server, so it is a sentence and not a round trip
-        if (isReseller() && !(Number(totalGB.value) > 0)) {
+        if (isReseller() && !(state.reseller && state.reseller.allowUnlimited) && !(Number(totalGB.value) > 0)) {
           return toast('Set a quota — this panel cannot sell an unlimited client', 'err');
         }
         const chosenInbounds = pickedIds();
@@ -6357,16 +6357,12 @@ function adminForm(existing) {
   const balance = existing ? null : formField(form, 'Opening balance', el('input', { type: 'number', min: '0', value: 0 }));
   const allowUnlimited = el('input', { type: 'checkbox' });
   allowUnlimited.checked = !!v.allowUnlimited;
-  form.append(el('div', { class: 'field full' }, [
-    el('label', { style: 'display:flex;align-items:center;gap:8px;cursor:pointer' }, [
-      allowUnlimited,
-      el('span', { text: 'Enable unlimited' })
-    ]),
-    el('div', {
-      class: 'hint',
-      text: 'When enabled, this admin can also create unlimited-traffic clients without being forced to set a quota.'
-    })
-  ]));
+  formField(form, 'Unlimited', el('div', { class: 'chips' }, [
+    el('label', {}, [allowUnlimited, 'Enable unlimited'])
+  ]), {
+    full: true,
+    hint: 'When enabled, this admin can also create unlimited-traffic clients without being forced to set a quota.'
+  });
   const note = formField(form, 'Note', el('input', { value: v.note || '', placeholder: 'who this is' }), { full: true });
 
   /* the sign-in, filled in here or left to them. On an existing panel it has a
