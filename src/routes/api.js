@@ -2122,7 +2122,11 @@ function normalizeInbound(body, existing) {
 
     /* ---- the inbound's own cap and expiry, like 3x-ui's ---- */
     totalGB: Number(body.totalGB ?? existing?.totalGB ?? 0),
-    expiryTime: Number(body.expiryTime ?? existing?.expiryTime ?? 0),
+    expiryTime: body.expiryTime !== undefined
+      ? (Number(body.expiryTime) || 0)
+      : (body.expiryDays !== undefined
+        ? (Number(body.expiryDays) > 0 ? Date.now() + Number(body.expiryDays) * 86400000 : 0)
+        : Number(existing?.expiryTime ?? 0)),
 
     /* ---- raw TCP: proxy protocol and the HTTP disguise ---- */
     tcpAcceptProxyProtocol: body.tcpAcceptProxyProtocol ?? existing?.tcpAcceptProxyProtocol ?? false,
@@ -2699,6 +2703,15 @@ function tgNameOf(raw) {
 }
 
 function normalizeClient(body, existing, inbound) {
+  const startAfterFirstUse = !!(body.startAfterFirstUse ?? existing?.startAfterFirstUse ?? false);
+  const expiryDays = Math.max(0, Number(body.expiryDays ?? existing?.expiryDays ?? 0) || 0);
+  const waiting = startAfterFirstUse && !(existing && existing.startedAt);
+  const expiryTime = body.expiryTime !== undefined
+    ? (Number(body.expiryTime) || 0)
+    : (body.expiryDays !== undefined
+      ? (!waiting && expiryDays > 0 ? Date.now() + expiryDays * 86400000 : 0)
+      : Number(existing?.expiryTime ?? 0));
+
   const c = Object.assign({}, existing || {}, {
     // a newline in a name makes the export unreadable to other panels
     email: transfer.clean(body.email ?? existing?.email),
@@ -2706,7 +2719,7 @@ function normalizeClient(body, existing, inbound) {
     password: body.password || existing?.password || randomPass(),
     flow: body.flow ?? existing?.flow ?? '',
     totalGB: Number(body.totalGB ?? existing?.totalGB ?? 0),
-    expiryTime: Number(body.expiryTime ?? existing?.expiryTime ?? 0),
+    expiryTime,
     /*
      * Sold but not started. Somebody who buys on Monday and installs on Friday
      * has lost four days of a month they paid for, so the clock can be left
@@ -2717,8 +2730,8 @@ function normalizeClient(body, existing, inbound) {
     /* what the reseller paid for this client, in money rather than gigabytes:
        it is what a refund is a share of, and it survives a price change */
     cost: Math.max(0, Math.round(Number(body.cost ?? existing?.cost ?? 0)) || 0),
-    startAfterFirstUse: body.startAfterFirstUse ?? existing?.startAfterFirstUse ?? false,
-    expiryDays: Number(body.expiryDays ?? existing?.expiryDays ?? 0),
+    startAfterFirstUse,
+    expiryDays,
     /* set when a sale was reversed; turning the client back on clears it */
     blockedReason: body.blockedReason ?? existing?.blockedReason ?? '',
     /* the free sample, marked so the bot can tell it has already given one -

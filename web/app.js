@@ -118,6 +118,11 @@ const api = {
       clearTimeout(timer);
     }
 
+    const serverDate = res.headers.get('date');
+    if (serverDate) {
+      const parsed = Date.parse(serverDate);
+      if (Number.isFinite(parsed)) state.clockOffset = parsed - Date.now();
+    }
     if (res.status === 401) { location.href = `${BASE}login`; throw new Error('unauthorized'); }
     const text = await res.text();
     let data = {};
@@ -351,9 +356,13 @@ function fmtTime(ts) {
   } catch (_) { return new Date(ts).toLocaleTimeString(); }
 }
 
+function serverNow() {
+  return Date.now() + (state.clockOffset || 0);
+}
+
 function daysLeft(ts) {
   if (!ts) return null;
-  return Math.ceil((ts - Date.now()) / 86400000);
+  return Math.ceil((ts - serverNow()) / 86400000);
 }
 
 /* an error is worth reading twice; a "Saved" is not */
@@ -2948,7 +2957,7 @@ function inboundForm(existing) {
     hint: '0 means no limit. The whole inbound stops when it is reached.'
   });
   const expiryDays = add('Basics', 'Expires in (days)', text(
-    v.expiryTime ? Math.max(0, Math.ceil((v.expiryTime - Date.now()) / 86400000)) : 0,
+    v.expiryTime ? Math.max(0, daysLeft(v.expiryTime)) : 0,
     { type: 'number' }
   ), { hint: '0 never expires. The whole inbound stops on the day.' });
 
@@ -3468,9 +3477,7 @@ function inboundForm(existing) {
           kcpWriteBuffer: Number(kcpWriteBuffer.value) || 0,
 
           totalGB: Number(totalGB.value) || 0,
-          expiryTime: Number(expiryDays.value) > 0
-            ? Date.now() + Number(expiryDays.value) * 86400000
-            : 0,
+          expiryDays: Math.max(0, Number(expiryDays.value) || 0),
 
           tcpAcceptProxyProtocol: toggleValue(tcpAcceptProxyProtocol),
           tcpType: toggleValue(tcpCamouflage) ? 'http' : 'none',
@@ -3628,7 +3635,7 @@ function endingSoon(c) {
   const gb = Number(s.trafficWarnGB) || 0;
 
   if (days > 0 && c.expiryTime) {
-    const left = Math.ceil((c.expiryTime - Date.now()) / 86400000);
+    const left = Math.ceil((c.expiryTime - serverNow()) / 86400000);
     if (left >= 0 && left <= days) return true;
   }
   if (gb > 0 && Number(c.totalGB) > 0) {
@@ -4727,8 +4734,7 @@ function clientForm(existing) {
           password: password.value.trim() || undefined,
           totalGB: Number(totalGB.value) || 0,
           startAfterFirstUse: startOnUse.checked,
-          expiryDays: dayCount,
-          expiryTime: waiting ? 0 : (dayCount > 0 ? Date.now() + dayCount * 86400000 : 0),
+          expiryDays: Math.max(0, dayCount),
           limitIp: Number(limitIp.value),
           flow: flowSel.value,
           wgPublicKey: wgPublicKey.value.trim(),
