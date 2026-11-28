@@ -2942,6 +2942,9 @@ router.put('/clients/:id', async (req, res) => {
       const bill = resellers.charge(req.reseller, nowGB - wasGB, `${before.email}: quota raised`);
       if (!bill.ok) return bad(res, bill.error);
       req.body.cost = Math.round((Number(before.cost) || 0) + bill.cost);
+    } else if (nowGB <= 0 && wasGB > 0) {
+      resellers.refundClient(before, `${before.email}: switched to unlimited`);
+      req.body.cost = 0;
     } else if (nowGB < wasGB) {
       const back = resellers.costOf(wasGB - nowGB, req.reseller);
       resellers.adjust(req.reseller, back, `${before.email}: quota lowered`);

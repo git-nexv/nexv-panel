@@ -3778,16 +3778,18 @@ async function renderClients(view) {
   /* a reseller reads the inbound list too now: it comes back as the ones the
      leader gave them and nothing else, and it is what lets them put a client
      on two of their inbounds instead of being stuck with one */
-  const [inbounds, clients, status] = await Promise.all([
+  const [inbounds, clients, status, me] = await Promise.all([
     api.get('/inbounds').catch(() => []),
     api.get('/clients'),
     /* only for the one figure below: how many clients are on reseller panels
        and therefore not in the list this page is about to draw */
-    isReseller() ? Promise.resolve(null) : api.get('/status').catch(() => null)
+    isReseller() ? Promise.resolve(null) : api.get('/status').catch(() => null),
+    isReseller() ? api.get('/me').catch(() => null) : Promise.resolve(null)
   ]);
   state.inbounds = inbounds;
   state.clients = clients;
   if (status) state.status = status;
+  if (me) state.me = me;
 
   /*
    * Say where the missing ones went.
@@ -4508,16 +4510,19 @@ function clientForm(existing) {
     api.get('/generate/password').then((r) => { if (!password.value) password.value = r.value; }).catch(() => {});
   }
 
-  /* the leader may sell an unlimited client; a reseller may not, because
-     unlimited cannot be priced and their balance is what is being spent -
-     so on their panel the field does not offer zero in the first place */
+  /* the leader may always sell an unlimited client; a reseller may do so only
+     when Enable unlimited is turned on for their panel */
+  const canUnlimited = !isReseller() || !!(state.me && state.me.reseller && state.me.reseller.allowUnlimited);
   const totalGB = formField(form, 'Quota (GB)', el('input', {
     type: 'number',
-    min: isReseller() ? '1' : '0',
-    value: v.totalGB || (isReseller() ? 10 : 0)
+    min: canUnlimited ? '0' : '1',
+    value: existing ? (v.totalGB ?? 0) : (isReseller() ? (canUnlimited ? '' : 10) : 0),
+    placeholder: canUnlimited ? '0 (unlimited)' : ''
   }), {
     hint: isReseller()
-      ? 'What this client may use in total. It is what you are charged for, and it cannot be unlimited.'
+      ? (canUnlimited
+        ? 'What this client may use in total. Leave empty or 0 for unlimited.'
+        : 'What this client may use in total. It is what you are charged for, and it cannot be unlimited.')
       : 'How much traffic this client may use in total. 0 means unlimited.'
   });
 
@@ -4527,6 +4532,11 @@ function clientForm(existing) {
     const was = Number(v.totalGB) || 0;
     const price = () => {
       const gb = Number(totalGB.value) || 0;
+      if (canUnlimited && gb <= 0) {
+        priceNote.className = 'hint';
+        priceNote.textContent = t('Unlimited client — no balance charge.');
+        return;
+      }
       const chargeable = existing ? Math.max(0, gb - was) : gb;
       const cost = chargeable * rate;
       priceNote.className = cost > balance ? 'hint bad-text' : 'hint';
@@ -4698,7 +4708,7 @@ function clientForm(existing) {
       onClick: async (close) => {
         const dayCount = Number(days.value);
         // said here as well as by the server, so it is a sentence and not a round trip
-        if (isReseller() && !(state.reseller && state.reseller.allowUnlimited) && !(Number(totalGB.value) > 0)) {
+        if (!canUnlimited && !(Number(totalGB.value) > 0)) {
           return toast('Set a quota — this panel cannot sell an unlimited client', 'err');
         }
         const chosenInbounds = pickedIds();
@@ -4715,7 +4725,7 @@ function clientForm(existing) {
           inboundIds: chosenInbounds,
           uuid: uuid.value.trim() || undefined,
           password: password.value.trim() || undefined,
-          totalGB: Number(totalGB.value),
+          totalGB: Number(totalGB.value) || 0,
           startAfterFirstUse: startOnUse.checked,
           expiryDays: dayCount,
           expiryTime: waiting ? 0 : (dayCount > 0 ? Date.now() + dayCount * 86400000 : 0),
@@ -6236,10 +6246,13 @@ async function renderAdmins(view) {
           el('div', { class: 'faint', style: 'font-size:11px', text: bytes(admin.usedBytes) })
         ]),
         el('td', { class: 'muted', text: admin.lastLoginAt ? fmtDate(admin.lastLoginAt) : '—' }),
-        el('td', {}, [el('span', {
-          class: `chip ${admin.enable ? 'ok' : ''}`,
-          html: `<i></i>${admin.enable ? 'Open' : 'Suspended'}`
-        })]),
+        el('td', {}, [
+          el('span', {
+            class: `chip ${admin.enable ? 'ok' : ''}`,
+            html: `<i></i>${admin.enable ? 'Open' : 'Suspended'}`
+          }),
+          admin.allowUnlimited ? el('div', { class: 'faint', style: 'font-size:11px;margin-top:4px', text: 'Unlimited enabled' }) : null
+        ]),
         el('td', {}, [el('div', { class: 'row-actions' }, [
           el('button', {
             class: 'btn icon ghost', title: 'Copy their sign-in address', html: icon('copy'),
@@ -6357,8 +6370,12 @@ function adminForm(existing) {
   const balance = existing ? null : formField(form, 'Opening balance', el('input', { type: 'number', min: '0', value: 0 }));
   const allowUnlimited = el('input', { type: 'checkbox' });
   allowUnlimited.checked = !!v.allowUnlimited;
-  formField(form, 'Unlimited', el('div', { class: 'chips' }, [
-    el('label', {}, [allowUnlimited, 'Enable unlimited'])
+  formField(form, 'Unlimited', el('div', {}, [
+    el('label', { class: 'switch' }, [
+      allowUnlimited,
+      el('span', { class: 'track' }),
+      el('span', { class: 'muted', text: 'Enable unlimited' })
+    ])
   ]), {
     full: true,
     hint: 'When enabled, this admin can also create unlimited-traffic clients without being forced to set a quota.'
