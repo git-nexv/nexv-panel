@@ -3728,6 +3728,7 @@ router.put('/admins/:id', leaderOnly, (req, res) => {
   else if (body.inboundId !== undefined) resellers.setInbounds(reseller, [body.inboundId]);
   // 0 or blank is not "free", it is "follow the panel-wide price"
   if (body.pricePerGB !== undefined) reseller.pricePerGB = Math.max(0, Number(body.pricePerGB) || 0);
+  if (body.allowUnlimited !== undefined) reseller.allowUnlimited = !!body.allowUnlimited;
   if (body.enable !== undefined) reseller.enable = !!body.enable;
   db.saveNow();
   logEvent('admin', `updated the reseller panel "${reseller.name}"`);

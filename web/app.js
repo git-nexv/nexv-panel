@@ -1982,7 +1982,7 @@ function tableShell(view, { intro, addLabel, onAdd }) {
     el('div', { class: 'muted', text: intro }),
     onAdd ? el('button', { class: 'btn primary', html: `${icon('plus')} ${addLabel}`, onclick: onAdd }) : null
   ]));
-  const wrap = el('div', { class: 'table-wrap' });
+  const wrap = el('div', { class: 'table-wrap', style: 'margin-bottom:16px' });
   wrap.innerHTML = '<div class="empty"><div class="skeleton" style="height:120px"></div></div>';
   view.append(wrap);
   return wrap;
@@ -2585,7 +2585,7 @@ async function renderInbounds(view) {
    */
   view.append(infoRowCard());
 
-  const wrap = el('div', { class: 'table-wrap' });
+  const wrap = el('div', { class: 'table-wrap', style: 'margin-bottom:16px' });
   wrap.innerHTML = '<div class="empty"><div class="skeleton" style="height:120px"></div></div>';
   view.append(wrap);
 
@@ -3770,7 +3770,7 @@ async function renderClients(view) {
   ]);
   view.append(tools);
 
-  const wrap = el('div', { class: 'table-wrap' });
+  const wrap = el('div', { class: 'table-wrap', style: 'margin-bottom:16px' });
   wrap.innerHTML = '<div class="empty"><div class="skeleton" style="height:120px"></div></div>';
   view.append(wrap);
 
@@ -4834,7 +4834,7 @@ async function renderOutbounds(view) {
       el('button', { class: 'btn primary', html: `${icon('plus')} New outbound`, onclick: () => outboundForm(null) })
     ])
   ]));
-  const wrap = el('div', { class: 'table-wrap' });
+  const wrap = el('div', { class: 'table-wrap', style: 'margin-bottom:16px' });
   wrap.innerHTML = '<div class="empty"><div class="skeleton" style="height:120px"></div></div>';
   view.append(wrap);
 
@@ -6171,7 +6171,7 @@ async function renderAdmins(view) {
     ])
   ]));
 
-  const wrap = el('div', { class: 'table-wrap' });
+  const wrap = el('div', { class: 'table-wrap', style: 'margin-bottom:16px' });
   wrap.innerHTML = '<div class="empty"><div class="skeleton" style="height:120px"></div></div>';
   view.append(wrap);
 
@@ -6313,7 +6313,7 @@ async function renderAdmins(view) {
     }
     ctable.append(cbody);
     mountTable(cwrap, ctable);
-    view.append(el('div', { class: 'section-title', text: 'Codes' }), cwrap);
+    view.append(el('div', { class: 'section-title', style: 'margin-top:20px', text: 'Codes' }), cwrap);
   }
 }
 
@@ -6355,6 +6355,18 @@ function adminForm(existing) {
     hint: 'Leave it empty and they pay the panel price, so changing that one number changes them too. Fill it in to give this panel a price of its own.'
   });
   const balance = existing ? null : formField(form, 'Opening balance', el('input', { type: 'number', min: '0', value: 0 }));
+  const allowUnlimited = el('input', { type: 'checkbox' });
+  allowUnlimited.checked = !!v.allowUnlimited;
+  form.append(el('div', { class: 'field full' }, [
+    el('label', { style: 'display:flex;align-items:center;gap:8px;cursor:pointer' }, [
+      allowUnlimited,
+      el('span', { text: 'Enable unlimited' })
+    ]),
+    el('div', {
+      class: 'hint',
+      text: 'When enabled, this admin can also create unlimited-traffic clients without being forced to set a quota.'
+    })
+  ]));
   const note = formField(form, 'Note', el('input', { value: v.note || '', placeholder: 'who this is' }), { full: true });
 
   /* the sign-in, filled in here or left to them. On an existing panel it has a
@@ -6397,6 +6409,7 @@ function adminForm(existing) {
           inboundIds: pickedInbounds(),
           // empty means "follow the panel price"; the server reads 0 that way
           pricePerGB: price.value.trim() === '' ? 0 : Number(price.value),
+          allowUnlimited: allowUnlimited.checked,
           note: note.value
         };
         if (balance) payload.balance = Number(balance.value);
@@ -8612,7 +8625,7 @@ async function renderLogs(view) {
     view.append(el('div', { class: 'card empty', html: `${icon('empty', 42)}<div>${t('Nothing logged yet.')}</div>` }));
     return;
   }
-  const wrap = el('div', { class: 'table-wrap' });
+  const wrap = el('div', { class: 'table-wrap', style: 'margin-bottom:16px' });
   const table = el('table');
   table.innerHTML = '<thead><tr><th>Time</th><th>Type</th><th>Event</th></tr></thead>';
   const tbody = el('tbody');

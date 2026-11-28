@@ -886,7 +886,7 @@ tr.filter-empty td { text-align: center; padding: 30px 16px; }
 .modal h2 { margin: 0 0 4px; font-size: 17px; }
 .modal .modal-sub { color: var(--faint); font-size: 12.5px; margin-bottom: 18px; }
 .modal-actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 20px; }
-.form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; }
+.form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 14px; }
 .form-grid .full { grid-column: 1 / -1; }
 
 /*

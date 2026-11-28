@@ -130,7 +130,7 @@ function inboundsOf(reseller, inbounds) {
   return (inbounds || []).filter((i) => mine.has(i.id));
 }
 
-function create({ name, inboundId, inboundIds, balance, pricePerGB, note }) {
+function create({ name, inboundId, inboundIds, balance, pricePerGB, allowUnlimited, note }) {
   const reseller = {
     id: db.id(),
     name: String(name || '').trim() || 'reseller',
@@ -139,6 +139,7 @@ function create({ name, inboundId, inboundIds, balance, pricePerGB, note }) {
     balance: Number(balance) || 0,
     // 0 means "follow the panel-wide price", which is what most should do
     pricePerGB: Number(pricePerGB) > 0 ? Number(pricePerGB) : 0,
+    allowUnlimited: Boolean(allowUnlimited),
     inboundId: '',
     inboundIds: [],
     enable: true,
@@ -206,6 +207,7 @@ function logLine(reseller, amount, reason) {
 function charge(reseller, totalGB, label) {
   const gb = Number(totalGB) || 0;
   if (gb <= 0) {
+    if (reseller && reseller.allowUnlimited) return { ok: true, cost: 0 };
     return { ok: false, cost: 0, error: 'set a quota - an unlimited client cannot be sold from this panel' };
   }
   const cost = costOf(gb, reseller);
@@ -480,6 +482,7 @@ function summary(reseller) {
     pricePerGB: priceFor(reseller),
     // what is stored rather than what it works out to: 0 means "follow the panel"
     priceOverride: Number(reseller.pricePerGB) || 0,
+    allowUnlimited: !!reseller.allowUnlimited,
     inboundId: reseller.inboundId || '',
     inboundIds: inboundIdsOf(reseller),
     note: reseller.note || '',
