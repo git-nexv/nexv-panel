@@ -699,7 +699,13 @@ async function renderResellerDashboard(view) {
   const paint = async () => {
     const [status, me] = await Promise.all([api.get('/status'), api.get('/me')]);
     const r = me.reseller || {};
-    stats.balance.set(`${(status.balance || 0).toLocaleString()}`, `at ${(status.pricePerGB || 0).toLocaleString()} per GB — about ${Math.floor((status.balance || 0) / (status.pricePerGB || 1))} GB left`);
+    if (status.unlimitedBalance) {
+      /* not billed: there is no "GB left" to work out, and dividing by a price
+         of zero would only invent one */
+      stats.balance.set(t('Unlimited'), 'Your panel is not charged for the clients it makes');
+    } else {
+      stats.balance.set(`${(status.balance || 0).toLocaleString()}`, `at ${(status.pricePerGB || 0).toLocaleString()} per GB — about ${Math.floor((status.balance || 0) / (status.pricePerGB || 1))} GB left`);
+    }
     stats.clients.set(String(status.counts.clients), `${status.counts.active} active`);
     stats.sold.set(`${status.soldGB || 0} GB`, `${bytes((status.traffic.up || 0) + (status.traffic.down || 0))} used`);
     stats.bot.set(status.bot.configured ? 'Set up' : 'Not set up', 'Your own bot settings');
@@ -4537,8 +4543,14 @@ function clientForm(existing) {
     const rate = ((state.me && state.me.reseller) || {}).pricePerGB || 0;
     const balance = ((state.me && state.me.reseller) || {}).balance || 0;
     const was = Number(v.totalGB) || 0;
+    const freePanel = !!((state.me && state.me.reseller) || {}).unlimitedBalance;
     const price = () => {
       const gb = Number(totalGB.value) || 0;
+      if (freePanel) {
+        priceNote.className = 'hint';
+        priceNote.textContent = t('Unlimited balance — this client costs you nothing.');
+        return;
+      }
       if (canUnlimited && gb <= 0) {
         priceNote.className = 'hint';
         priceNote.textContent = t('Unlimited client — no balance charge.');
@@ -4553,10 +4565,14 @@ function clientForm(existing) {
     };
     totalGB.addEventListener('input', price);
     price();
-    totalGB.closest('.field').append(priceNote, el('div', {
-      class: 'hint',
-      text: 'Whatever is left unused comes back to your balance if you delete this client.'
-    }));
+    totalGB.closest('.field').append(priceNote);
+    // nothing was paid for it, so there is nothing to promise back
+    if (!freePanel) {
+      totalGB.closest('.field').append(el('div', {
+        class: 'hint',
+        text: 'Whatever is left unused comes back to your balance if you delete this client.'
+      }));
+    }
   }
 
   const days = el('input', {
@@ -6241,9 +6257,11 @@ async function renderAdmins(view) {
           el('div', { class: 'num', text: admin.balance.toLocaleString() }),
           el('div', {
             class: 'faint', style: 'font-size:11px',
-            text: admin.priceOverride
-              ? `about ${gbLeft} GB · own price ${admin.pricePerGB.toLocaleString()}`
-              : `about ${gbLeft} GB`
+            text: admin.unlimitedBalance
+              ? 'Unlimited balance'
+              : admin.priceOverride
+                ? `about ${gbLeft} GB · own price ${admin.pricePerGB.toLocaleString()}`
+                : `about ${gbLeft} GB`
           })
         ]),
         el('td', { class: 'num', text: `${admin.clients}` }),
@@ -6373,6 +6391,33 @@ function adminForm(existing) {
   }), {
     hint: 'Leave it empty and they pay the panel price, so changing that one number changes them too. Fill it in to give this panel a price of its own.'
   });
+  /*
+   * Unlimited balance, right under the price it replaces.
+   *
+   * On, this panel is not billed: a gigabyte costs it nothing and it can go on
+   * making clients with a balance of zero. The price box is greyed out rather
+   * than cleared, so switching this back off puts the panel on exactly the
+   * price it had before.
+   */
+  const unlimitedBalance = el('input', { type: 'checkbox' });
+  unlimitedBalance.checked = !!v.unlimitedBalance;
+  const syncPrice = () => {
+    price.disabled = unlimitedBalance.checked;
+    price.style.opacity = unlimitedBalance.checked ? '.5' : '';
+  };
+  unlimitedBalance.addEventListener('change', syncPrice);
+  syncPrice();
+  price.closest('.field').append(
+    el('label', { class: 'switch', style: 'margin-top:10px' }, [
+      unlimitedBalance,
+      el('span', { class: 'track' }),
+      el('span', { class: 'muted', text: 'Unlimited' })
+    ]),
+    el('div', {
+      class: 'hint',
+      text: 'When on, the price per GB for this admin is zero: they are never charged and can create clients without limit, even with a balance of zero.'
+    })
+  );
   const balance = existing ? null : formField(form, 'Opening balance', el('input', { type: 'number', min: '0', value: 0 }));
   const allowUnlimited = el('input', { type: 'checkbox' });
   allowUnlimited.checked = !!v.allowUnlimited;
@@ -6429,6 +6474,7 @@ function adminForm(existing) {
           // empty means "follow the panel price"; the server reads 0 that way
           pricePerGB: price.value.trim() === '' ? 0 : Number(price.value),
           allowUnlimited: allowUnlimited.checked,
+          unlimitedBalance: unlimitedBalance.checked,
           note: note.value
         };
         if (balance) payload.balance = Number(balance.value);

@@ -146,6 +146,7 @@ function meView(req) {
         usedBytes: view.usedBytes,
         enable: view.enable,
         allowUnlimited: view.allowUnlimited,
+        unlimitedBalance: view.unlimitedBalance,
         hasBot: view.hasBot,
         ledger: (mine.ledger || []).slice(0, 20)
       }
@@ -1311,6 +1312,7 @@ async function statusView(req, res) {
       },
       balance: req.reseller.balance || 0,
       pricePerGB: resellers.priceFor(req.reseller),
+      unlimitedBalance: resellers.isUnlimitedBalance(req.reseller),
       soldGB: mine.reduce((a, c) => a + (Number(c.totalGB) || 0), 0),
       traffic: mine.reduce((acc, c) => {
         acc.up += c.up || 0;
@@ -2959,8 +2961,12 @@ router.put('/clients/:id', async (req, res) => {
       resellers.refundClient(before, `${before.email}: switched to unlimited`);
       req.body.cost = 0;
     } else if (nowGB < wasGB) {
-      const back = resellers.costOf(wasGB - nowGB, req.reseller);
-      resellers.adjust(req.reseller, back, `${before.email}: quota lowered`);
+      /* never more than was paid for it: a client made while the panel was
+         not billed (an unlimited balance) cost nothing, and lowering its quota
+         later must not hand back money that never went in */
+      const paid = Math.max(0, Math.round(Number(before.cost) || 0));
+      const back = Math.min(paid, resellers.costOf(wasGB - nowGB, req.reseller));
+      if (back > 0) resellers.adjust(req.reseller, back, `${before.email}: quota lowered`);
       req.body.cost = Math.max(0, Math.round((Number(before.cost) || 0) - back));
     }
     /* the same intersection on an edit: they may move a client between their
@@ -3746,6 +3752,7 @@ router.put('/admins/:id', leaderOnly, (req, res) => {
   // 0 or blank is not "free", it is "follow the panel-wide price"
   if (body.pricePerGB !== undefined) reseller.pricePerGB = Math.max(0, Number(body.pricePerGB) || 0);
   if (body.allowUnlimited !== undefined) reseller.allowUnlimited = !!body.allowUnlimited;
+  if (body.unlimitedBalance !== undefined) reseller.unlimitedBalance = !!body.unlimitedBalance;
   if (body.enable !== undefined) reseller.enable = !!body.enable;
   db.saveNow();
   logEvent('admin', `updated the reseller panel "${reseller.name}"`);

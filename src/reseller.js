@@ -31,11 +31,27 @@ const DEFAULT_PRICE_PER_GB = 3000;
  * raising the price is one edit rather than one per person. A reseller with a
  * number of their own overrides it - that is what `pricePerGB` on the record
  * means, and zero (or missing) means "whatever the panel says today".
+ *
+ * A panel with an unlimited balance pays nothing at all: its price is zero
+ * whatever either number says.
  */
 function priceFor(reseller) {
+  if (isUnlimitedBalance(reseller)) return 0;
   const own = Number(reseller && reseller.pricePerGB) || 0;
   if (own > 0) return own;
   return defaultPrice();
+}
+
+/**
+ * A panel the leader does not bill.
+ *
+ * Switched on by the leader for one reseller: every gigabyte costs them
+ * nothing, so they can go on making clients with a balance of zero. It is a
+ * different thing from `allowUnlimited`, which is about a client having no
+ * quota - this one is about the panel having no bill.
+ */
+function isUnlimitedBalance(reseller) {
+  return !!(reseller && reseller.unlimitedBalance);
 }
 
 function defaultPrice() {
@@ -130,7 +146,7 @@ function inboundsOf(reseller, inbounds) {
   return (inbounds || []).filter((i) => mine.has(i.id));
 }
 
-function create({ name, inboundId, inboundIds, balance, pricePerGB, allowUnlimited, note }) {
+function create({ name, inboundId, inboundIds, balance, pricePerGB, allowUnlimited, unlimitedBalance, note }) {
   const reseller = {
     id: db.id(),
     name: String(name || '').trim() || 'reseller',
@@ -140,6 +156,8 @@ function create({ name, inboundId, inboundIds, balance, pricePerGB, allowUnlimit
     // 0 means "follow the panel-wide price", which is what most should do
     pricePerGB: Number(pricePerGB) > 0 ? Number(pricePerGB) : 0,
     allowUnlimited: Boolean(allowUnlimited),
+    // true means this panel is never billed: see isUnlimitedBalance()
+    unlimitedBalance: Boolean(unlimitedBalance),
     inboundId: '',
     inboundIds: [],
     enable: true,
@@ -210,10 +228,14 @@ function charge(reseller, totalGB, label) {
     if (reseller && reseller.allowUnlimited) return { ok: true, cost: 0 };
     return { ok: false, cost: 0, error: 'set a quota - an unlimited client cannot be sold from this panel' };
   }
+  /* a panel with an unlimited balance is not billed: nothing leaves the
+     balance, so there is nothing to check it against and nothing to log */
+  if (isUnlimitedBalance(reseller)) return { ok: true, cost: 0 };
   const cost = costOf(gb, reseller);
   if (cost <= 0) {
-    /* Unreachable as things stand - priceFor() never returns zero, because a
-       cleared setting falls back to DEFAULT_PRICE_PER_GB. It stays as a
+    /* Unreachable as things stand - for a panel that is billed, priceFor()
+       never returns zero, because a cleared setting falls back to
+       DEFAULT_PRICE_PER_GB. It stays as a
        backstop at the one place money is taken: selling capacity for nothing
        is the failure that leaves no trace of itself. */
     return { ok: false, cost: 0, error: 'no price is set per gigabyte, so nothing can be sold yet' };
@@ -483,6 +505,7 @@ function summary(reseller) {
     // what is stored rather than what it works out to: 0 means "follow the panel"
     priceOverride: Number(reseller.pricePerGB) || 0,
     allowUnlimited: !!reseller.allowUnlimited,
+    unlimitedBalance: isUnlimitedBalance(reseller),
     inboundId: reseller.inboundId || '',
     inboundIds: inboundIdsOf(reseller),
     note: reseller.note || '',
@@ -500,7 +523,7 @@ module.exports = {
   DEFAULT_PRICE_PER_GB, BOT_DIR,
   all, codes, byId, bySlug, forUser, create, remove,
   costOf, charge, adjust, issueCode, redeem, makeCode, KINDS, kindOf,
-  priceFor, defaultPrice, refundValue, refundClient,
+  priceFor, defaultPrice, isUnlimitedBalance, refundValue, refundClient,
   readBot, writeBot, botFile, clientsOf, summary,
   inboundIdsOf, setInbounds, inboundsOf,
   userOf, usernameOf, setCredentials, clearCredentials, suggestPassword

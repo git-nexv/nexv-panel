@@ -1005,6 +1005,11 @@ const FA = {
   'Their inbound': 'اینباند آن‌ها',
   'Price per GB': 'قیمت هر گیگ',
   'Opening balance': 'موجودی اولیه',
+  'Unlimited balance': 'موجودی نامحدود',
+  'When on, the price per GB for this admin is zero: they are never charged and can create clients without limit, even with a balance of zero.':
+    'وقتی روشن است، قیمت هر گیگ برای این ادمین صفر می‌شود: هیچ هزینه‌ای از او کم نمی‌شود و حتی با موجودی صفر می‌تواند نامحدود کانفیگ بسازد.',
+  'Your panel is not charged for the clients it makes': 'برای کانفیگ‌هایی که می‌سازید هزینه‌ای از پنل شما کم نمی‌شود',
+  'Unlimited balance — this client costs you nothing.': 'موجودی نامحدود — این کانفیگ برای شما هزینه‌ای ندارد.',
   'Sign-in address': 'آدرس ورود',
   'Copy their sign-in address': 'کپی آدرس ورود آن‌ها',
   'Your bot': 'ربات شما',
