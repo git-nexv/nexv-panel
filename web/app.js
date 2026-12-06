@@ -3878,7 +3878,7 @@ async function renderClients(view) {
   tools.hidden = false;
 
   const withLinks = (state.protocols && state.protocols.withLinks) || [];
-  const table = el('table');
+  const table = el('table', { class: 'client-table' });
   table.innerHTML = `<thead><tr>
     <th>Client</th><th>Inbounds</th><th>Now</th><th>Last seen</th><th>Used</th><th>Quota</th>
     <th>Expires</th><th>Status</th><th></th>

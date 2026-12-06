@@ -1058,7 +1058,7 @@ tr.filter-empty td { text-align: center; padding: 30px 16px; }
   .topbar h1 { font-size: 15.5px; }
   /* the dock floats 10px off the bottom and is 52px tall, so anything less
      than that plus a margin leaves the last button sitting underneath it */
-  .content { padding: 18px 14px calc(96px + env(safe-area-inset-bottom)); }
+  .content { padding: 18px 14px calc(128px + env(safe-area-inset-bottom)); }
   .topbar { padding: 12px 14px; }
   .form-grid { grid-template-columns: 1fr; }
   /* two across: eight of these stacked was most of a screen of scrolling to
@@ -1697,7 +1697,7 @@ tr.filter-empty td { text-align: center; padding: 30px 16px; }
   .dock-item svg { width: 20px; height: 20px; }
 }
 /* the dock is the navigation, so every layout leaves room for it */
-.content { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
+.content { padding-bottom: calc(128px + env(safe-area-inset-bottom)); }
 
 @media (prefers-reduced-motion: reduce) {
   .dock-item, .dock-thumb, .dock-more, .dock-row, .dock-item svg, .dock-row svg {
@@ -2673,35 +2673,53 @@ a:hover { text-decoration: underline; text-underline-offset: 2px; }
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
 }
-.meters .stat {
+/*
+ * A dial stood on end put the disk line in the bottom curve, so "17.6 GB"
+ * was cut to "17.6 GP". Laid on its side, the ends are still semicircles
+ * and the words sit in the straight middle, with room to wrap.
+ */
+.meters .stat,
+.meters .stat.has-ring {
   border-radius: 999px;
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   align-items: center;
-  text-align: center;
-  padding: 22px 14px 20px;
+  justify-content: flex-start;
+  text-align: start;
+  gap: 14px;
+  padding-block: 12px;
+  padding-inline-start: 12px;
+  padding-inline-end: 22px;
   min-width: 0;
 }
-.meters .stat.has-ring { flex-direction: column; justify-content: flex-start; }
-.meters .stat-ring { order: -1; width: 86px; height: 86px; margin-bottom: 6px; }
+.meters .stat-ring { order: -1; width: 64px; height: 64px; margin: 0; flex: 0 0 auto; }
+.meters .stat-info { min-width: 0; }
 .meters .stat .label,
-.meters .stat .sub { justify-content: center; overflow-wrap: anywhere; }
+.meters .stat .sub {
+  justify-content: flex-start;
+  text-align: start;
+  overflow-wrap: break-word;
+}
+.meters .stat .value { margin-top: 0; font-size: 22px; }
+.meters .stat .sub { margin-top: 1px; }
 .meters .stat:hover,
 .ribbon .stat:hover,
 .hero .stat:hover { transform: none; }
 
 .ribbon {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   border-radius: 999px;
   overflow: hidden;
   background: var(--glass-fill), var(--glass);
-  border: 1px solid var(--glass-edge);
+  border: 1px solid transparent;
 }
-.ribbon .stat { border-radius: 0; padding: 16px 12px; min-width: 0; }
+.ribbon .stat { border-radius: 0; padding: 18px 16px; min-width: 0; }
 .ribbon .stat .label { justify-content: center; }
-.ribbon .stat .value { font-size: 20px; font-weight: 650; }
-.ribbon .stat .sub { overflow-wrap: anywhere; }
+.ribbon .stat .value { font-size: 20px; font-weight: 650; overflow-wrap: break-word; }
+.ribbon .stat .sub { overflow-wrap: break-word; }
+.ribbon .tick:first-child { padding-inline-start: 28px; }
+.ribbon .tick:last-child { padding-inline-end: 28px; }
 @media (min-width: 801px) {
   .ribbon .tick + .tick { border-inline-start: 1px solid var(--glass-edge); }
 }
@@ -2715,21 +2733,68 @@ a:hover { text-decoration: underline; text-underline-offset: 2px; }
 .sheet { border-radius: 44px; }
 
 @media (max-width: 800px) {
+  .board { gap: 12px; }
   .hero, .split { grid-template-columns: 1fr; }
-  .hero { border-radius: 40px; }
-  .hero-main { padding: 16px 16px 2px; }
+  .hero { border-radius: 36px; }
+  .hero-main { padding: 16px 18px 2px; }
   .hero-side {
-    padding: 0 16px 14px;
+    padding: 0 18px 12px;
     background: transparent;
   }
-  .hero-actions { margin-top: 12px; }
-  .hero-figure .value { font-size: 28px; }
-  .meters { gap: 8px; }
-  .meters .stat { padding: 10px 6px 10px; border-radius: 999px; }
-  .meters .stat-ring { width: 48px; height: 48px; }
-  .ribbon .stat { padding: 8px 8px; }
-  .meters .stat .value { font-size: 18px; }
-  .ribbon { border-radius: 32px; }
+  .hero-actions { margin-top: 10px; flex-wrap: nowrap; gap: 6px; width: 100%; }
+  .hero-actions .btn {
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 8px 8px;
+    font-size: 12.5px;
+    gap: 5px;
+  }
+  .hero-figure .value { font-size: 26px; }
+  /*
+   * Three across, so the facts below them still clear the dock. The
+   * corners stay very round, and the line under the figure wraps in
+   * the middle of the box instead of running into the curve.
+   */
+  .meters { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  .meters .stat,
+  .meters .stat.has-ring {
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
+    text-align: center;
+    gap: 1px;
+    border-radius: 36px;
+    padding: 14px 8px 16px;
+  }
+  .meters .stat-ring { width: 46px; height: 46px; margin-bottom: 2px; }
+  .meters .stat .label,
+  .meters .stat .sub { justify-content: center; text-align: center; }
+  .meters .stat .value { font-size: 16px; text-align: center; }
+  .meters .stat .sub { font-size: 11px; line-height: 1.35; }
+  /*
+   * One shared capsule put the second row under the dock and clipped it
+   * with its own curve. Each fact is its own tile, padded clear of the
+   * corner, so the line you came to read is still inside the box.
+   */
+  .ribbon {
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    background: none;
+    border: 0;
+    box-shadow: none;
+    overflow: visible;
+    border-radius: 0;
+  }
+  .ribbon .stat {
+    border-radius: 26px;
+    padding: 14px 12px 16px;
+    background: var(--glass-fill), var(--glass);
+    overflow: hidden;
+  }
+  .ribbon .tick:first-child,
+  .ribbon .tick:last-child { padding-inline: 16px; }
+  .ribbon .tick + .tick { border: 0; }
+  .ribbon .stat .value { font-size: 18px; }
 }
 
 /* a checkbox is not a text field; the pill radius and the full width are */
@@ -2829,3 +2894,145 @@ input[type="file"] {
 
 /* type that was pulled heavy to fight the glass, eased back */
 h1, .topbar h1, .value-lg, .stat .value, .login-title { font-weight: 650; }
+
+/* ========================================================================
+   FIT
+   ------------------------------------------------------------------------
+   A light ring was sitting just outside every rounded pane: the 1px edge
+   plus the blur fringe Chrome draws around a backdrop-filter. The fill is
+   the edge now. Corners stay round. On a phone the client row is one card
+   with a label and its value on the same line, and the last card can scroll
+   clear of the dock.
+   ======================================================================== */
+
+.card,
+.hero,
+.ribbon,
+.login-card,
+.stat-strip .stat,
+.meters .stat {
+  border-color: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.card,
+.hero,
+.login-card,
+.meters .stat,
+.ribbon .stat {
+  box-shadow: 0 16px 34px -24px rgba(0, 0, 0, .42);
+}
+.card::before,
+.login-card::before { opacity: .18; }
+
+[data-skin="flat"] .card,
+[data-skin="flat"] .hero,
+[data-skin="flat"] .ribbon,
+[data-skin="flat"] .login-card,
+[data-skin="flat"] .stat-strip .stat,
+[data-skin="flat"] .meters .stat {
+  border-color: var(--glass-edge);
+  box-shadow: none;
+}
+
+/* numbers in a sideways dial stay on the reading side, not shoved into the cap */
+[dir="rtl"] .meters .stat .value,
+[dir="rtl"] .meters .stat .sub { text-align: start; }
+@media (max-width: 800px) {
+  [dir="rtl"] .meters .stat .value,
+  [dir="rtl"] .meters .stat .sub,
+  .meters .stat .value,
+  .meters .stat .sub { text-align: center; }
+}
+[dir="rtl"] .hero-figure .value,
+[dir="rtl"] .hero-figure .sub,
+[dir="rtl"] .ribbon .stat .value,
+[dir="rtl"] .ribbon .stat .sub { text-align: center; }
+
+@media (max-width: 760px) {
+  tbody tr {
+    border: 0;
+    border-radius: 32px;
+    padding: 4px 0 8px;
+    margin-bottom: 12px;
+    box-shadow: 0 16px 34px -24px rgba(0, 0, 0, .42);
+    background: var(--glass-fill), var(--glass);
+  }
+  td { padding: 7px 18px; }
+  td.cell-title { padding: 14px 18px 6px; }
+  td.cell-actions { padding: 8px 14px 10px; border-top: 0; }
+
+  /*
+   * Two cramped columns put the protocol, the country lines and the
+   * action pill into the corner curve. One row per fact: the label in
+   * one column, the value in the other, both inside the padding.
+   */
+  .client-table tbody tr {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+    border-radius: 32px;
+    padding: 4px 0 12px;
+    margin-bottom: 14px;
+    overflow: hidden;
+    contain-intrinsic-size: auto 340px;
+  }
+  .client-table td {
+    display: grid;
+    grid-template-columns: minmax(96px, 36%) minmax(0, 1fr);
+    column-gap: 12px;
+    row-gap: 2px;
+    align-items: start;
+    padding: 8px 20px;
+    line-height: 1.45;
+    text-align: start;
+  }
+  .client-table td::before {
+    margin: 0;
+    font-size: 11.5px;
+    line-height: 1.45;
+  }
+  .client-table td > * { min-width: 0; }
+  .client-table .cell-stack { gap: 5px; }
+  .client-table td.cell-title {
+    display: block;
+    padding: 16px 20px 8px;
+    padding-inline-end: 118px;
+    border-bottom: 0;
+  }
+  .client-table td.cell-title strong {
+    display: block;
+    font-size: 16px;
+    line-height: 1.35;
+  }
+  .client-table td.cell-title .sub {
+    display: block;
+    margin-top: 4px;
+    font-size: 13px;
+    line-height: 1.45;
+  }
+  .client-table td.cell-status {
+    inset-block-start: 18px;
+    inset-inline-end: 16px;
+  }
+  .client-table td.cell-actions {
+    display: block;
+    margin-top: 6px;
+    padding: 4px 16px 2px;
+  }
+  .client-table td.cell-actions .row-actions {
+    display: flex;
+    width: auto;
+    max-width: 100%;
+    box-sizing: border-box;
+    margin-inline: auto;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 2px;
+    padding: 6px 10px;
+  }
+  [dir="rtl"] .client-table td:not(.cell-title):not(.cell-actions):not(.cell-status) > * {
+    text-align: right;
+  }
+}
