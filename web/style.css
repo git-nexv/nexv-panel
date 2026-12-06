@@ -142,8 +142,10 @@
   --wave-b: 186, 160, 146;
   --wave-c: 146, 174, 164;
   /* a little of the ground shows through; the float stays thicker than a card */
-  --glass-card: color-mix(in srgb, var(--layer-card) 72%, transparent);
-  --glass-float: color-mix(in srgb, var(--layer-float) 86%, transparent);
+  --glass-card: color-mix(in srgb, var(--layer-card) 46%, transparent);
+  --glass-float: color-mix(in srgb, var(--layer-float) 58%, transparent);
+  --glass-shine: linear-gradient(168deg, rgba(255,255,255,.42) 0%, rgba(255,255,255,.10) 18%, transparent 40%, rgba(0,0,0,.16) 100%);
+  --refract: blur(20px) saturate(1.65) brightness(1.06);
   --halo: 0 16px 36px -16px rgba(0, 0, 0, .55), 0 0 28px -8px rgba(var(--wave-a), .55);
   --text-shadow: none;
   --sidebar-w: 258px;
@@ -201,8 +203,10 @@
   --wave-a: 186, 164, 142;
   --wave-b: 156, 176, 166;
   --wave-c: 168, 156, 184;
-  --glass-card: color-mix(in srgb, var(--layer-card) 78%, transparent);
-  --glass-float: color-mix(in srgb, var(--layer-float) 88%, transparent);
+  --glass-card: color-mix(in srgb, var(--layer-card) 58%, transparent);
+  --glass-float: color-mix(in srgb, var(--layer-float) 70%, transparent);
+  --glass-shine: linear-gradient(168deg, rgba(255,255,255,.78) 0%, rgba(255,255,255,.22) 20%, transparent 46%, rgba(40,36,30,.07) 100%);
+  --refract: blur(20px) saturate(1.45) brightness(1.04);
   --halo: 0 14px 32px -16px rgba(40, 36, 30, .28), 0 0 26px -10px rgba(var(--wave-a), .45);
   --text-shadow: none;
 }
@@ -1490,7 +1494,7 @@ tr.filter-empty td { text-align: center; padding: 30px 16px; }
   --dock-gap: 8px;
   --dock-inset: 16px;
   position: fixed; z-index: 90;
-  bottom: calc(10px + env(safe-area-inset-bottom));
+  bottom: max(10px, calc(env(safe-area-inset-bottom) - 14px));
   left: max(var(--dock-inset), env(safe-area-inset-left));
   right: max(var(--dock-inset), env(safe-area-inset-right));
   display: flex; align-items: center; justify-content: center; gap: var(--dock-gap);
@@ -3009,11 +3013,11 @@ h1, .topbar h1, .value-lg, .stat .value, .login-title { font-weight: 650; }
 /* ========================================================================
    THE CHROME
    ------------------------------------------------------------------------
-   Ground, then glass boxes, then the island and the dock. The ground is
-   the rotating wash. Boxes are a light glass over it: a translucent fill
-   and a soft halo, never a blur on the element, because that blur paints
-   a square outside the curve. The island and the dock are a thicker glass
-   with their own edge, sitting clear of the page and of the cards.
+   The blur lives on a layer inside the box, clipped to the same curve, so
+   the refraction stays inside and does not leave a square outside the
+   corner. The box itself keeps the edge and the halo. The island is never
+   clipped or faded. The dock sits just above the home indicator, and the
+   strip under it hides the cards that would otherwise poke out.
    ======================================================================== */
 
 .card,
@@ -3035,14 +3039,6 @@ th,
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
-.card::before,
-.modal::before,
-.login-card::before,
-.table-wrap::before,
-.dock::before,
-.dock-bar::before,
-.topbar::before,
-.glass::before { content: none; }
 
 .card,
 .card.soft,
@@ -3052,49 +3048,221 @@ th,
 .stat-strip .stat,
 .modal,
 .popup,
-.toast {
-  background: var(--glass-card);
-  box-shadow: var(--halo);
-  border: 1px solid color-mix(in srgb, var(--float-edge) 80%, transparent);
+.notice,
+.dock-bar,
+.dock-solo,
+.topbar {
+  position: relative;
+  z-index: 0;
+  background: transparent;
+  --glass-radius: 48px;
 }
-@media (min-width: 801px) {
-  .ribbon {
-    background: var(--glass-card);
-    box-shadow: var(--halo);
-  }
-}
-@media (max-width: 800px) {
-  .ribbon { background: none; box-shadow: none; border: none; }
-  .ribbon .stat {
-    background: var(--glass-card);
-    box-shadow: var(--halo);
-  }
-}
-@media (max-width: 760px) {
-  .table-wrap { background: none; box-shadow: none; border: none; }
-  tbody tr {
-    background: var(--glass-card);
-    box-shadow: var(--halo);
-  }
-}
-
+.card,
+.card.soft,
+.hero,
+.meters .stat,
+.login-card,
+.stat-strip .stat,
+.modal,
+.popup,
+.notice,
 .dock-bar,
 .dock-solo,
 .dock-more,
 .topbar {
-  background: var(--glass-float);
-  border: 1px solid var(--float-edge);
-  box-shadow: var(--float-shadow), 0 0 26px -12px rgba(var(--wave-a), .5);
-  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--float-edge) 85%, transparent);
+  box-shadow: var(--halo);
 }
-/* the closed More sheet stays hidden. opacity: 1 here was painting it
-   down the side of the phone. */
+.card::before,
+.card.soft::before,
+.hero::before,
+.meters .stat::before,
+.login-card::before,
+.stat-strip .stat::before,
+.modal::before,
+.popup::before,
+.notice::before,
+.dock-bar::before,
+.dock-solo::before,
+.topbar::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  background: var(--glass-shine), var(--glass-card);
+  -webkit-backdrop-filter: var(--refract);
+  backdrop-filter: var(--refract);
+  clip-path: inset(0 round var(--glass-radius, 48px));
+}
+.dock-bar::before,
+.dock-solo::before,
+.topbar::before {
+  background: var(--glass-shine), var(--glass-float);
+  -webkit-backdrop-filter: blur(26px) saturate(1.8) brightness(1.08);
+  backdrop-filter: blur(26px) saturate(1.8) brightness(1.08);
+}
+.hero { --glass-radius: 56px; }
+.login-card { --glass-radius: 56px; }
+.meters .stat { --glass-radius: 999px; }
 .dock-bar,
 .dock-solo,
-.topbar { opacity: 1; }
-/* clips the pill to its curve. Standalone turns this off so the status-bar
-   cap above the island can paint. */
-.topbar { overflow: hidden; }
+.topbar,
+.popup { --glass-radius: 999px; }
+.popup { --glass-radius: 32px; }
+.notice { --glass-radius: 44px; }
+.modal { --glass-radius: 48px; }
+.sheet { --glass-radius: 44px; }
+
+/* an open menu has to paint over the card beneath it */
+.card:has(.popup:not([hidden])),
+tbody tr:has(.popup:not([hidden])) { z-index: 40; }
+
+@media (min-width: 840px) {
+  .login-card { --glass-radius: 72px; }
+}
+@media (min-width: 801px) {
+  .ribbon {
+    position: relative;
+    z-index: 0;
+    background: transparent;
+    --glass-radius: 999px;
+    box-shadow: var(--halo);
+    border: 1px solid color-mix(in srgb, var(--float-edge) 85%, transparent);
+  }
+  .ribbon::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    pointer-events: none;
+    background: var(--glass-shine), var(--glass-card);
+    -webkit-backdrop-filter: var(--refract);
+    backdrop-filter: var(--refract);
+    clip-path: inset(0 round 999px);
+  }
+}
+@media (max-width: 800px) {
+  .hero { --glass-radius: 36px; }
+  .ribbon { background: none; box-shadow: none; border: none; }
+  .ribbon .stat {
+    position: relative;
+    z-index: 0;
+    background: transparent;
+    --glass-radius: 26px;
+    box-shadow: var(--halo);
+    border: 1px solid color-mix(in srgb, var(--float-edge) 85%, transparent);
+  }
+  .ribbon .stat::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    pointer-events: none;
+    background: var(--glass-shine), var(--glass-card);
+    -webkit-backdrop-filter: var(--refract);
+    backdrop-filter: var(--refract);
+    clip-path: inset(0 round 26px);
+  }
+  .meters .stat { --glass-radius: 36px; }
+}
+@media (max-width: 760px) {
+  .table-wrap { background: none; box-shadow: none; border: none; }
+  .table-wrap::before { content: none; }
+  tbody tr {
+    position: relative;
+    z-index: 0;
+    background: transparent;
+    --glass-radius: 32px;
+    box-shadow: var(--halo);
+  }
+  tbody tr::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    pointer-events: none;
+    background: var(--glass-shine), var(--glass-card);
+    -webkit-backdrop-filter: var(--refract);
+    backdrop-filter: var(--refract);
+    clip-path: inset(0 round 32px);
+  }
+}
+@media (min-width: 761px) {
+  .table-wrap {
+    position: relative;
+    z-index: 0;
+    background: transparent;
+    --glass-radius: 48px;
+  }
+  .table-wrap::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    pointer-events: none;
+    background: var(--glass-shine), var(--glass-card);
+    -webkit-backdrop-filter: var(--refract);
+    backdrop-filter: var(--refract);
+    clip-path: inset(0 round 48px);
+  }
+}
+
+.dock-more {
+  background: transparent;
+  --glass-radius: 999px;
+}
+.dock-more::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  background: var(--glass-shine), var(--glass-float);
+  -webkit-backdrop-filter: blur(26px) saturate(1.8) brightness(1.08);
+  backdrop-filter: blur(26px) saturate(1.8) brightness(1.08);
+  clip-path: inset(0 round 999px);
+}
+.dock-bar,
+.dock-solo,
+.topbar {
+  border-radius: 999px;
+  opacity: 1;
+  overflow: visible;
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+.dock::before { content: none; }
+
+[data-skin="flat"] .card::before,
+[data-skin="flat"] .card.soft::before,
+[data-skin="flat"] .hero::before,
+[data-skin="flat"] .meters .stat::before,
+[data-skin="flat"] .login-card::before,
+[data-skin="flat"] .modal::before,
+[data-skin="flat"] .popup::before,
+[data-skin="flat"] .notice::before,
+[data-skin="flat"] .ribbon::before,
+[data-skin="flat"] .ribbon .stat::before,
+[data-skin="flat"] tbody tr::before,
+[data-skin="flat"] .table-wrap::before {
+  background: var(--glass);
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+[data-skin="flat"] .topbar::before,
+[data-skin="flat"] .dock-bar::before,
+[data-skin="flat"] .dock-solo::before {
+  background: var(--chrome);
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
 
 .topbar #xrayChip {
   height: 30px;
@@ -3117,11 +3285,12 @@ th,
 
 @media (min-width: 981px) {
   .topbar {
-    background: var(--glass-float);
+    background: transparent;
     border: 1px solid var(--float-edge);
     box-shadow: var(--float-shadow), 0 0 26px -12px rgba(var(--wave-a), .5);
     border-radius: 999px;
     opacity: 1;
+    overflow: visible;
   }
 }
 
@@ -3129,37 +3298,50 @@ th,
   .topbar {
     margin-top: max(14px, env(safe-area-inset-top));
     top: max(14px, env(safe-area-inset-top));
+    background: transparent;
+    overflow: visible;
+    opacity: 1;
   }
   .topbar .update-chip { opacity: 1; }
-  .dock { bottom: calc(14px + env(safe-area-inset-bottom)); }
+  /* just clear of the home indicator, not a tall empty band */
+  .dock { bottom: max(10px, calc(env(safe-area-inset-bottom) - 14px)); }
+  .dock::after {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    pointer-events: none;
+    left: calc(-1 * max(var(--dock-inset), env(safe-area-inset-left)));
+    right: calc(-1 * max(var(--dock-inset), env(safe-area-inset-right)));
+    top: 100%;
+    height: calc(max(10px, env(safe-area-inset-bottom) - 14px) + 6px);
+    background: var(--bg);
+  }
 }
 
-/* an installed app draws under a translucent status bar. The strip above
-   the island is solid ground and stops at the island's top edge, so the
-   island itself stays fully painted and clear of the clock. */
+/* an installed app draws under a translucent status bar. The cap sits
+   above the island only. The glass layer inside the island is ::before
+   and must stay there, or the pill loses its fill and looks cut in half. */
 @media (display-mode: standalone), (display-mode: fullscreen) {
   .topbar {
     margin-top: max(14px, env(safe-area-inset-top));
     top: max(14px, env(safe-area-inset-top));
     opacity: 1;
     overflow: visible;
+    background: transparent;
   }
-  .topbar::before {
+  .topbar::after {
     content: '';
+    position: absolute;
+    z-index: -2;
+    pointer-events: none;
     background: var(--bg);
-    opacity: 1;
     inset-inline: -16px;
     top: calc(-1 * max(14px, env(safe-area-inset-top)) - 24px);
     bottom: 100%;
-    border-radius: 0;
   }
   .topbar .update-chip { opacity: 1; }
 }
 
 .btn:not(.ghost) {
   box-shadow: 0 10px 22px -16px rgba(0, 0, 0, .5);
-}
-.notice {
-  background: var(--glass-card);
-  box-shadow: var(--halo);
 }
