@@ -2342,7 +2342,7 @@ async function attachClients(inb) {
     list.append(el('label', { class: 'attach-row' }, [
       box,
       el('div', {}, [
-        el('strong', { text: client.email }),
+        el('strong', { class: 'user-text', text: client.email }),
         el('div', { class: 'faint', style: 'font-size:11px', text: note })
       ])
     ]));
@@ -3898,7 +3898,7 @@ async function renderClients(view) {
     const row = el('tr', {}, [
       el('td', {}, [
         el('div', { class: 'cell-stack lead' }, [
-          el('strong', { text: c.email }),
+          el('strong', { class: 'user-text', text: c.email }),
           el('div', { class: 'faint mono sub', text: c.protocol })
         ])
       ]),
@@ -6697,7 +6697,7 @@ async function adminDetail(id) {
     const tbody = el('tbody');
     for (const c of data.clients) {
       tbody.append(el('tr', {}, [
-        el('td', {}, [el('strong', { text: c.email })]),
+        el('td', {}, [el('strong', { class: 'user-text', text: c.email })]),
         el('td', { class: 'muted num', text: quotaText(c.totalGB) }),
         el('td', { class: 'num', text: bytes(c.up + c.down) }),
         el('td', { class: 'muted', text: c.expiryTime ? fmtDate(c.expiryTime) : (c.startAfterFirstUse ? `${c.expiryDays}d on first use` : 'Never') }),
