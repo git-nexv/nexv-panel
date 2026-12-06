@@ -3291,15 +3291,32 @@ tbody tr:has(.popup:not([hidden])) { z-index: 40; }
     overflow: visible;
     background: transparent;
   }
+  /*
+   * The cap over the status bar is a blur and nothing else. It was a solid
+   * block of the ground colour, and the ground is not one colour - the wave
+   * is drawn over it - so the block showed as a dark band across the top of
+   * the screen with a hard edge where it met the island. A blur of the wave
+   * is the wave, so at rest this is invisible; it only shows once something
+   * has been scrolled up under the clock, which is what it is there to soften.
+   * It fades out behind the island rather than stopping at a line.
+   */
   .topbar::after {
     content: '';
     position: absolute;
     z-index: -2;
     pointer-events: none;
-    background: var(--bg);
+    background: transparent;
+    -webkit-backdrop-filter: blur(18px);
+    backdrop-filter: blur(18px);
     inset-inline: -16px;
     top: calc(-1 * max(14px, env(safe-area-inset-top)) - 24px);
-    bottom: 100%;
+    bottom: 50%;
+    -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 60%, transparent 100%);
+    mask-image: linear-gradient(to bottom, #000 0, #000 60%, transparent 100%);
+  }
+  [data-skin="flat"] .topbar::after {
+    -webkit-backdrop-filter: blur(18px) !important;
+    backdrop-filter: blur(18px) !important;
   }
   .topbar .update-chip { opacity: 1; }
 }
@@ -3314,16 +3331,27 @@ tbody tr:has(.popup:not([hidden])) { z-index: 40; }
   }
 }
 
-/* the bottom menu is the ground colour, a step darker, not a clear sheet */
-.dock-bar,
-.dock-solo {
-  background: color-mix(in srgb, var(--bg) 88%, #000);
-}
+/*
+ * The bottom menu is the same glass as the island at the top. It was a solid
+ * slab of the ground colour mixed with black, which matched nothing: the
+ * ground under it is the wave, not that flat colour, so it read as a black
+ * bar laid over the page. The glass rules above already cover .dock-bar and
+ * .dock-solo, so there is nothing to add here - only the flat skin, which has
+ * no glass at all, needs saying.
+ *
+ * What was actually wrong with the glass, and why it got painted over: the
+ * dock's three parts also carry the old `.glass` class, whose ::before is a
+ * one-pixel hairline made with a mask. The glass layer is drawn on that same
+ * ::before, so the mask cut the fill and the blur down to a one-pixel ring -
+ * a pill with no body, and every line of the page readable straight through
+ * it. With the mask off, the layer fills the pill and blurs what is under it.
+ */
 .dock-bar::before,
-.dock-solo::before {
-  background: linear-gradient(180deg, rgba(255,255,255,.1), transparent 44%);
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
+.dock-solo::before,
+.dock-more::before {
+  padding: 0;
+  -webkit-mask: none;
+  mask: none;
 }
 [data-skin="flat"] .dock-bar,
 [data-skin="flat"] .dock-solo {
