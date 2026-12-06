@@ -3036,3 +3036,87 @@ h1, .topbar h1, .value-lg, .stat .value, .login-title { font-weight: 650; }
     text-align: right;
   }
 }
+
+/* ========================================================================
+   THE CHROME
+   ------------------------------------------------------------------------
+   The dock is the page's own ground, not a lighter pane sitting on it.
+   The header island stays fully painted: a translucent blur is what an
+   installed phone draws as a fade, and the band behind it was a gradient
+   that ran out across the controls. The Xray state is the same round key
+   as the language and theme controls.
+   ======================================================================== */
+
+.dock-bar,
+.dock-solo,
+.dock-more {
+  background: var(--bg);
+  border-color: transparent;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.topbar #xrayChip {
+  height: 30px;
+  min-width: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  box-sizing: border-box;
+  justify-content: center;
+  gap: 6px;
+}
+@media (max-width: 480px) {
+  .topbar #xrayChip {
+    width: 30px;
+    height: 30px;
+    flex: 0 0 30px;
+    padding: 0;
+  }
+  .topbar #xrayChip > i { width: 8px; height: 8px; }
+}
+
+@media (max-width: 980px) {
+  .topbar {
+    background: color-mix(in srgb, var(--bg) 86%, var(--text));
+    border-color: transparent;
+    box-shadow: none;
+    opacity: 1;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  .topbar::before { content: none; }
+  .topbar .update-chip {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    opacity: 1;
+  }
+}
+
+/* an installed app draws under a translucent status bar. The gap above
+   the island is solid ground, and the island itself does not fade. */
+@media (display-mode: standalone), (display-mode: fullscreen) {
+  .topbar {
+    margin-top: max(12px, env(safe-area-inset-top));
+    top: max(12px, env(safe-area-inset-top));
+    background: color-mix(in srgb, var(--bg) 86%, var(--text));
+    border-color: transparent;
+    box-shadow: none;
+    opacity: 1;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  .topbar::before {
+    content: '';
+    background: var(--bg);
+    opacity: 1;
+    inset-inline: -14px;
+    top: calc(-1 * max(12px, env(safe-area-inset-top)) - 16px);
+    bottom: 0;
+  }
+  .topbar .update-chip {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    opacity: 1;
+  }
+}
