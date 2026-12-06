@@ -61,13 +61,25 @@ app.get('/pay/done', (req, res) => {
 <title>${escapeHtml(b.brand || 'NexV')}</title>
 <style>
   :root { color-scheme: dark; }
-  body { margin:0; min-height:100vh; display:grid; place-items:center;
-         background:#17181c; color:#e8eaf0; font:16px/1.7 system-ui,-apple-system,"Segoe UI",sans-serif; }
-  .box { max-width:420px; padding:32px 26px; text-align:center; }
-  .tick { font-size:44px; }
-  a { display:inline-block; margin-top:18px; padding:11px 20px; border-radius:11px;
-      background:#3d7dff; color:#fff; text-decoration:none; font-weight:600; }
-  p { color:#9aa0ac; }
+  * { box-sizing: border-box; }
+  body { margin:0; min-height:100vh; display:grid; place-items:center; padding:24px;
+         color:#f4f6fa; font:16px/1.7 Tahoma,"Segoe UI","Noto Naskh Arabic","Noto Sans Arabic",sans-serif;
+         background:
+           radial-gradient(900px 520px at 12% -8%, rgba(214,186,164,.28), transparent 58%),
+           radial-gradient(820px 480px at 100% 0%, rgba(186,198,224,.24), transparent 55%),
+           #12141c; }
+  .box { max-width:420px; width:100%; padding:32px 26px; text-align:center;
+         background:linear-gradient(180deg, rgba(255,255,255,.16), transparent 42%), rgba(28,32,42,.86);
+         border:1px solid rgba(255,255,255,.16); border-radius:22px;
+         box-shadow:0 24px 60px -28px rgba(0,0,0,.75), inset 0 1px 0 rgba(255,255,255,.28);
+         backdrop-filter:blur(18px); }
+  .tick { font-size:40px; }
+  h1 { margin:8px 0 0; font-size:22px; letter-spacing:-.02em; }
+  a { display:inline-block; margin-top:18px; padding:11px 22px; border-radius:999px;
+      background:linear-gradient(180deg, rgba(255,255,255,.28), transparent 48%), linear-gradient(145deg,#e6eaf3,#a7afbf);
+      color:#12141c; text-decoration:none; font-weight:700;
+      box-shadow:inset 0 1px 0 rgba(255,255,255,.5); }
+  p { color:#c4c8d2; }
 </style></head>
 <body><div class="box">
   <div class="tick">✅</div>

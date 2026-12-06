@@ -14,7 +14,7 @@
      person is still waiting to get in. -->
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <link rel="icon" href="icons/icon-32.png" sizes="32x32" type="image/png">
-<meta name="theme-color" content="#191a1f">
+<meta name="theme-color" content="#12141c">
 <meta name="application-name" content="NexV Panel">
 <meta name="apple-mobile-web-app-title" content="NexV">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -152,6 +152,9 @@ function applyTheme(theme) {
   const face = document.querySelector('#themeToggle .ts-face');
   if (face) face.innerHTML = theme === 'light' ? SUN : MOON;
   document.getElementById('themeToggle').setAttribute('aria-checked', theme === 'light' ? 'false' : 'true');
+  /* the status bar is painted from --bg; without this a light sign-in page
+     keeps the dark graphite strip the page was born with */
+  if (typeof window.__NEXV_PAINT_BAR__ === 'function') window.__NEXV_PAINT_BAR__();
 }
 const SUN = '<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10Zm0 2.5a1 1 0 0 1 1 1V22a1 1 0 1 1-2 0v-1.5a1 1 0 0 1 1-1Zm0-18a1 1 0 0 1 1 1V4a1 1 0 1 1-2 0V2.5a1 1 0 0 1 1-1ZM22 11a1 1 0 1 1 0 2h-1.5a1 1 0 1 1 0-2H22ZM3.5 11a1 1 0 1 1 0 2H2a1 1 0 1 1 0-2h1.5Z"/></svg>';
 const MOON = '<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9Z"/></svg>';
