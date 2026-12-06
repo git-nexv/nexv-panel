@@ -1030,7 +1030,9 @@ tr.filter-empty td { text-align: center; padding: 30px 16px; }
    * page showing under the status bar. `clip` cuts the overflow without
    * making a scroller, so the bar stays put.
    */
-  body, .app { overflow-x: clip; }
+  /* clip on the root only. The same clip on .app broke sticky on iOS, so the
+     island scrolled away with the page. */
+  body { overflow-x: clip; }
   .topbar { flex-wrap: wrap; row-gap: 8px; }
   .topbar h1 { font-size: 15.5px; }
   /* the dock floats 10px off the bottom and is 52px tall, so anything less
@@ -3054,9 +3056,13 @@ th,
 .popup,
 .notice,
 .dock-bar,
-.dock-solo,
-.topbar {
+.dock-solo {
   position: relative;
+  z-index: 0;
+  background: transparent;
+  --glass-radius: 48px;
+}
+.topbar {
   z-index: 0;
   background: transparent;
   --glass-radius: 48px;
@@ -3350,34 +3356,38 @@ tbody tr:has(.popup:not([hidden])) { z-index: 40; }
   box-shadow: 0 10px 22px -16px rgba(0, 0, 0, .5);
 }
 
-/* Sticky, not a relative shift. `top` on a relative bar painted it over the
-   tabs. On a sticky bar the same `top` is only where it locks while the
-   page moves, and the margin is what keeps the tabs clear at rest. */
+/* Stays pinned while the page scrolls. Do not set position: relative on it
+   again, and do not paint a phone fill on the desktop title row. */
 .topbar {
   position: sticky;
   z-index: 40;
   margin-bottom: 16px;
-  /* opaque, or the field scrolling underneath is readable through the title */
-  background: color-mix(in srgb, var(--bg) 78%, #fff);
 }
-[data-skin="flat"] .topbar { background: var(--chrome); }
 @media (max-width: 980px) {
   .content {
     padding-bottom: calc(156px + env(safe-area-inset-bottom));
   }
 }
 
-/* the bottom menu is the ground, a step darker, and it does not let the
-   page read through the keys */
+/* the bottom menu is the ground colour, a step darker, not a clear sheet */
 .dock-bar,
 .dock-solo {
-  background: color-mix(in srgb, var(--bg) 80%, #000);
+  background: color-mix(in srgb, var(--bg) 88%, #000);
 }
 .dock-bar::before,
 .dock-solo::before {
-  background: linear-gradient(180deg, rgba(255,255,255,.12), transparent 46%);
+  background: linear-gradient(180deg, rgba(255,255,255,.1), transparent 44%);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
+}
+@media (max-width: 980px) {
+  .topbar::before {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background:
+      linear-gradient(180deg, rgba(255,255,255,.1), transparent 44%),
+      color-mix(in srgb, var(--bg) 84%, var(--layer-float));
+  }
 }
 [data-skin="flat"] .dock-bar,
 [data-skin="flat"] .dock-solo {
@@ -3390,13 +3400,30 @@ tbody tr:has(.popup:not([hidden])) { z-index: 40; }
   backdrop-filter: none !important;
 }
 
-/* An installed app draws edge to edge. A short page leaves the phone's own
-   black in the status bar and under the home indicator, so the ground has
-   to reach both. */
+/* An installed app draws edge to edge. Paint the status bar and home
+   indicator zones the ground colour so the phone does not show black bands. */
 @media (display-mode: standalone), (display-mode: fullscreen) {
   html, body {
     background: var(--bg);
     min-height: 100dvh;
     min-height: -webkit-fill-available;
+  }
+  html::before,
+  html::after {
+    content: '';
+    position: fixed;
+    z-index: 0;
+    left: 0;
+    right: 0;
+    pointer-events: none;
+    background: var(--bg);
+  }
+  html::before {
+    top: 0;
+    height: max(env(safe-area-inset-top), 0px);
+  }
+  html::after {
+    bottom: 0;
+    height: max(env(safe-area-inset-bottom), 0px);
   }
 }
