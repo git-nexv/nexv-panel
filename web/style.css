@@ -60,9 +60,10 @@
 
 :root {
   color-scheme: dark;
-  /* a lifted grey, so the page is not a black field with white type on it */
-  --bg: #23262e;
-  --bg-2: #2a2e37;
+  /* dark, and meant to be: it was lifted to a mid grey, and with the wave
+     and the glass stacked on top of that the dark theme read as a light one */
+  --bg: #15171c;
+  --bg-2: #1c1f26;
   /* the lights stay, but they are dim: a glare was the whole complaint */
   --glow: 168, 176, 190;
   --glow-2: 186, 170, 156;
@@ -134,19 +135,21 @@
   --radius-sm: 32px;
   --shadow: 0 18px 40px -28px rgba(0,0,0,.45);
   /* three depths, all opaque: the ground, the cards, then what floats */
-  --layer-card: color-mix(in srgb, var(--bg) 84%, #ffffff);
-  --layer-float: color-mix(in srgb, var(--bg) 70%, #ffffff);
-  --float-edge: rgba(255, 255, 255, .18);
+  --layer-card: color-mix(in srgb, var(--bg) 91%, #ffffff);
+  --layer-float: color-mix(in srgb, var(--bg) 84%, #ffffff);
+  --float-edge: rgba(255, 255, 255, .12);
   --float-shadow: 0 16px 34px -14px rgba(0, 0, 0, .62), 0 2px 8px -3px rgba(0, 0, 0, .45);
-  --wave-a: 148, 168, 188;
-  --wave-b: 186, 160, 146;
-  --wave-c: 146, 174, 164;
+  /* the wave is a tint in the dark, not a light source: these were pastels,
+     and three pastels at seventy per cent over the ground are a pale page */
+  --wave-a: 62, 80, 104;
+  --wave-b: 98, 76, 68;
+  --wave-c: 58, 86, 78;
   /* a little of the ground shows through; the float stays thicker than a card */
-  --glass-card: color-mix(in srgb, var(--layer-card) 46%, transparent);
-  --glass-float: color-mix(in srgb, var(--layer-float) 58%, transparent);
-  --glass-shine: linear-gradient(168deg, rgba(255,255,255,.42) 0%, rgba(255,255,255,.10) 18%, transparent 40%, rgba(0,0,0,.16) 100%);
-  --refract: blur(20px) saturate(1.65) brightness(1.06);
-  --halo: 0 16px 36px -16px rgba(0, 0, 0, .55), 0 0 28px -8px rgba(var(--wave-a), .55);
+  --glass-card: color-mix(in srgb, var(--layer-card) 62%, transparent);
+  --glass-float: color-mix(in srgb, var(--layer-float) 70%, transparent);
+  --glass-shine: linear-gradient(168deg, rgba(255,255,255,.13) 0%, rgba(255,255,255,.04) 18%, transparent 40%, rgba(0,0,0,.2) 100%);
+  --refract: blur(20px) saturate(1.5);
+  --halo: 0 16px 36px -16px rgba(0, 0, 0, .7), 0 0 28px -10px rgba(var(--wave-a), .4);
   --text-shadow: none;
   --sidebar-w: 258px;
   --ease: cubic-bezier(.22,.68,.35,1);

@@ -14,7 +14,7 @@
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="mask-icon" href="icons/icon-mono.svg" color="#e6eaf3">
 <link rel="manifest" href="manifest.webmanifest">
-<meta name="theme-color" content="#23262e">
+<meta name="theme-color" content="#15171c">
 <meta name="application-name" content="NexV Panel">
 <meta name="apple-mobile-web-app-title" content="NexV">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -35,7 +35,7 @@
   /* before the stylesheet is applied, so the phone does not paint a black
      bar over the first frame of an installed app */
   var early = document.querySelector('meta[name="theme-color"]');
-  if (early) early.setAttribute('content', html.dataset.theme === 'light' ? '#e6e3dc' : '#23262e');
+  if (early) early.setAttribute('content', html.dataset.theme === 'light' ? '#e6e3dc' : '#15171c');
 
   /*
    * Installed on a phone, the browser paints the bar above the page with

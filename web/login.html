@@ -15,7 +15,7 @@
      person is still waiting to get in. -->
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <link rel="icon" href="icons/icon-32.png" sizes="32x32" type="image/png">
-<meta name="theme-color" content="#23262e">
+<meta name="theme-color" content="#15171c">
 <meta name="application-name" content="NexV Panel">
 <meta name="apple-mobile-web-app-title" content="NexV">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -58,7 +58,7 @@
   html.dataset.theme = get('nexv-theme', 'dark');
   html.dataset.skin = get('nexv-skin', 'glass');
   var early = document.querySelector('meta[name="theme-color"]');
-  if (early) early.setAttribute('content', html.dataset.theme === 'light' ? '#e6e3dc' : '#23262e');
+  if (early) early.setAttribute('content', html.dataset.theme === 'light' ? '#e6e3dc' : '#15171c');
 
   /*
    * Installed on a phone, the browser paints the bar above the page with
