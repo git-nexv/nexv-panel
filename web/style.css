@@ -133,6 +133,18 @@
   --radius: 48px;
   --radius-sm: 32px;
   --shadow: 0 18px 40px -28px rgba(0,0,0,.45);
+  /* three depths, all opaque: the ground, the cards, then what floats */
+  --layer-card: color-mix(in srgb, var(--bg) 84%, #ffffff);
+  --layer-float: color-mix(in srgb, var(--bg) 70%, #ffffff);
+  --float-edge: rgba(255, 255, 255, .18);
+  --float-shadow: 0 16px 34px -14px rgba(0, 0, 0, .62), 0 2px 8px -3px rgba(0, 0, 0, .45);
+  --wave-a: 148, 168, 188;
+  --wave-b: 186, 160, 146;
+  --wave-c: 146, 174, 164;
+  /* a little of the ground shows through; the float stays thicker than a card */
+  --glass-card: color-mix(in srgb, var(--layer-card) 72%, transparent);
+  --glass-float: color-mix(in srgb, var(--layer-float) 86%, transparent);
+  --halo: 0 16px 36px -16px rgba(0, 0, 0, .55), 0 0 28px -8px rgba(var(--wave-a), .55);
   --text-shadow: none;
   --sidebar-w: 258px;
   --ease: cubic-bezier(.22,.68,.35,1);
@@ -182,6 +194,16 @@
   --danger: #a34b54;
 
   --shadow: 0 18px 40px -28px rgba(40,36,30,.22);
+  --layer-card: color-mix(in srgb, var(--bg) 30%, #fbfaf7);
+  --layer-float: #fbfaf7;
+  --float-edge: rgba(40, 36, 30, .16);
+  --float-shadow: 0 14px 30px -14px rgba(40, 36, 30, .28), 0 2px 8px -4px rgba(40, 36, 30, .12);
+  --wave-a: 186, 164, 142;
+  --wave-b: 156, 176, 166;
+  --wave-c: 168, 156, 184;
+  --glass-card: color-mix(in srgb, var(--layer-card) 78%, transparent);
+  --glass-float: color-mix(in srgb, var(--layer-float) 88%, transparent);
+  --halo: 0 14px 32px -16px rgba(40, 36, 30, .28), 0 0 26px -10px rgba(var(--wave-a), .45);
   --text-shadow: none;
 }
 
@@ -196,7 +218,9 @@ html, body {
 html { background: var(--bg); scrollbar-color: var(--border-strong) transparent; }
 
 body {
-  background: var(--bg);
+  /* the solid ground stays on the root. The body itself is clear so the
+     colour wave, which has to sit above that ground, is not buried under it. */
+  background: transparent;
   color: var(--text);
   accent-color: var(--brand);
   /* Figtree first for Latin, Vazirmatn behind it for Persian: Figtree carries
@@ -227,10 +251,12 @@ body {
 .bg-glow {
   position: fixed;
   inset: 0;
-  z-index: -1;
+  z-index: 0;
   pointer-events: none;
   overflow: hidden;
 }
+.app,
+.login-wrap { position: relative; z-index: 1; }
 
 .bg-dots {
   /* two grids, the finer one offset, so the field reads as dense rather than
@@ -248,58 +274,25 @@ body {
 }
 
 .bg-glow {
-  filter: blur(100px) saturate(.4);
-  opacity: .34;
+  /* oversized, so a full turn never pulls a corner into view. The wash is
+     three dusty colours, slow enough to read as a tide rather than a spinner. */
+  inset: -45%;
+  background:
+    radial-gradient(closest-side at 28% 32%, rgba(var(--wave-a), .72), transparent 74%),
+    radial-gradient(closest-side at 74% 58%, rgba(var(--wave-b), .66), transparent 74%),
+    radial-gradient(closest-side at 46% 82%, rgba(var(--wave-c), .6), transparent 74%),
+    linear-gradient(120deg, rgba(var(--wave-a), .34), rgba(var(--wave-c), .28) 52%, rgba(var(--wave-b), .34));
+  filter: blur(36px);
+  opacity: .9;
   will-change: transform;
+  animation: wave-spin 80s linear infinite;
 }
-.bg-glow::before,
-.bg-glow::after,
-.bg-glow > i {
-  content: '';
-  position: absolute;
-  border-radius: 50%;
-  /* one colour, everywhere - only the position is ever animated */
-  background: radial-gradient(circle at center, rgba(var(--glow), .5), rgba(var(--glow), 0) 68%);
-  will-change: transform;
-}
-/* started spread across the page, not stacked in one corner, so no part of it
-   is ever left in the dark while the three wander */
-.bg-glow::before {
-  width: 58vmax; height: 58vmax; top: -18%; left: -12%;
-  animation: drift-a 34s var(--ease) infinite alternate;
-}
-.bg-glow::after {
-  width: 50vmax; height: 50vmax; top: 18%; left: 52%;
-  animation: drift-b 41s var(--ease) infinite alternate;
-}
-.bg-glow > i {
-  width: 44vmax; height: 44vmax; top: 58%; left: 12%;
-  animation: drift-c 29s var(--ease) infinite alternate;
-  /* the warm light: the other two stay cool, and glass between them refracts */
-  background: radial-gradient(circle at center, rgba(var(--glow-2), .5), rgba(var(--glow-2), 0) 68%);
-}
+@keyframes wave-spin { to { transform: rotate(360deg); } }
 
-/* long, co-prime durations so the three never fall back into step */
-@keyframes drift-a {
-  0%   { transform: translate3d(0, 0, 0) scale(1); }
-  50%  { transform: translate3d(38vw, 30vh, 0) scale(1.14); }
-  100% { transform: translate3d(12vw, 62vh, 0) scale(.92); }
-}
-@keyframes drift-b {
-  0%   { transform: translate3d(0, 0, 0) scale(1.06); }
-  50%  { transform: translate3d(-44vw, 34vh, 0) scale(.88); }
-  100% { transform: translate3d(-16vw, -14vh, 0) scale(1.16); }
-}
-@keyframes drift-c {
-  0%   { transform: translate3d(0, 0, 0) scale(.94); }
-  50%  { transform: translate3d(48vw, -40vh, 0) scale(1.2); }
-  100% { transform: translate3d(-8vw, -6vh, 0) scale(1.02); }
-}
-
-/* somebody who has asked for less motion gets a still page, lit the same way */
 @media (prefers-reduced-motion: reduce) {
-  .bg-glow::before, .bg-glow::after, .bg-glow > i { animation: none; }
+  .bg-glow { animation: none; }
 }
+:root[data-theme="light"] .bg-glow { opacity: .75; }
 
 /*
  * The faint shadow behind every word. It is barely a shadow - one pixel, a
@@ -486,32 +479,9 @@ button, input, select, textarea { font: inherit; color: inherit; }
   position: relative;
   background: var(--glass);
   border: 1px solid var(--glass-edge);
-  -webkit-backdrop-filter: blur(var(--blur)) saturate(1.5);
-  backdrop-filter: blur(var(--blur)) saturate(1.5);
-}
-.card::before,
-.modal::before,
-.login-card::before {
-  content: '';
-  position: absolute;
-  inset: 0 0 auto;
-  height: 16%;
-  max-height: 36px;
-  border-radius: inherit inherit 0 0;
-  /* painted before the words, so the wash sits in the glass and not on the type */
-  background: linear-gradient(180deg, var(--glass-sheen), transparent 78%);
-  pointer-events: none;
-  opacity: .35;
-}
-.table-wrap::before {
-  content: '';
-  position: absolute;
-  inset: 0 0 auto;
-  height: 1px;
-  border-radius: inherit;
-  background: linear-gradient(90deg, transparent, var(--glass-sheen) 22%, var(--glass-sheen) 78%, transparent);
-  pointer-events: none;
-  opacity: .4;
+  /* no blur on the box: a backdrop filter paints a square outside the curve */
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 
 .card {
@@ -1014,7 +984,6 @@ tr.filter-empty td { text-align: center; padding: 30px 16px; }
   border-radius: 56px;
   padding: 40px 32px 32px;
   box-shadow: var(--shadow);
-  backdrop-filter: blur(16px);
   animation: pop .35s var(--ease);
 }
 .login-card .brand { justify-content: center; padding-bottom: 8px; }
@@ -3040,22 +3009,92 @@ h1, .topbar h1, .value-lg, .stat .value, .login-title { font-weight: 650; }
 /* ========================================================================
    THE CHROME
    ------------------------------------------------------------------------
-   The dock is the page's own ground, not a lighter pane sitting on it.
-   The header island stays fully painted: a translucent blur is what an
-   installed phone draws as a fade, and the band behind it was a gradient
-   that ran out across the controls. The Xray state is the same round key
-   as the language and theme controls.
+   Ground, then glass boxes, then the island and the dock. The ground is
+   the rotating wash. Boxes are a light glass over it: a translucent fill
+   and a soft halo, never a blur on the element, because that blur paints
+   a square outside the curve. The island and the dock are a thicker glass
+   with their own edge, sitting clear of the page and of the cards.
    ======================================================================== */
 
+.card,
+.table-wrap,
+.modal,
+.topbar,
 .dock-bar,
+.dock-more,
 .dock-solo,
-.dock-more {
-  background: var(--bg);
-  border-color: transparent;
-  box-shadow: none;
+.login-card,
+.popup,
+.toast,
+.update-chip,
+.sidebar,
+.glass,
+th,
+.btn,
+.chip {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
+.card::before,
+.modal::before,
+.login-card::before,
+.table-wrap::before,
+.dock::before,
+.dock-bar::before,
+.topbar::before,
+.glass::before { content: none; }
+
+.card,
+.card.soft,
+.hero,
+.meters .stat,
+.login-card,
+.stat-strip .stat,
+.modal,
+.popup,
+.toast {
+  background: var(--glass-card);
+  box-shadow: var(--halo);
+  border: 1px solid color-mix(in srgb, var(--float-edge) 80%, transparent);
+}
+@media (min-width: 801px) {
+  .ribbon {
+    background: var(--glass-card);
+    box-shadow: var(--halo);
+  }
+}
+@media (max-width: 800px) {
+  .ribbon { background: none; box-shadow: none; border: none; }
+  .ribbon .stat {
+    background: var(--glass-card);
+    box-shadow: var(--halo);
+  }
+}
+@media (max-width: 760px) {
+  .table-wrap { background: none; box-shadow: none; border: none; }
+  tbody tr {
+    background: var(--glass-card);
+    box-shadow: var(--halo);
+  }
+}
+
+.dock-bar,
+.dock-solo,
+.dock-more,
+.topbar {
+  background: var(--glass-float);
+  border: 1px solid var(--float-edge);
+  box-shadow: var(--float-shadow), 0 0 26px -12px rgba(var(--wave-a), .5);
+  border-radius: 999px;
+}
+/* the closed More sheet stays hidden. opacity: 1 here was painting it
+   down the side of the phone. */
+.dock-bar,
+.dock-solo,
+.topbar { opacity: 1; }
+/* clips the pill to its curve. Standalone turns this off so the status-bar
+   cap above the island can paint. */
+.topbar { overflow: hidden; }
 
 .topbar #xrayChip {
   height: 30px;
@@ -3076,47 +3115,51 @@ h1, .topbar h1, .value-lg, .stat .value, .login-title { font-weight: 650; }
   .topbar #xrayChip > i { width: 8px; height: 8px; }
 }
 
-@media (max-width: 980px) {
+@media (min-width: 981px) {
   .topbar {
-    background: color-mix(in srgb, var(--bg) 86%, var(--text));
-    border-color: transparent;
-    box-shadow: none;
-    opacity: 1;
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-  }
-  .topbar::before { content: none; }
-  .topbar .update-chip {
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
+    background: var(--glass-float);
+    border: 1px solid var(--float-edge);
+    box-shadow: var(--float-shadow), 0 0 26px -12px rgba(var(--wave-a), .5);
+    border-radius: 999px;
     opacity: 1;
   }
 }
 
-/* an installed app draws under a translucent status bar. The gap above
-   the island is solid ground, and the island itself does not fade. */
+@media (max-width: 980px) {
+  .topbar {
+    margin-top: max(14px, env(safe-area-inset-top));
+    top: max(14px, env(safe-area-inset-top));
+  }
+  .topbar .update-chip { opacity: 1; }
+  .dock { bottom: calc(14px + env(safe-area-inset-bottom)); }
+}
+
+/* an installed app draws under a translucent status bar. The strip above
+   the island is solid ground and stops at the island's top edge, so the
+   island itself stays fully painted and clear of the clock. */
 @media (display-mode: standalone), (display-mode: fullscreen) {
   .topbar {
-    margin-top: max(12px, env(safe-area-inset-top));
-    top: max(12px, env(safe-area-inset-top));
-    background: color-mix(in srgb, var(--bg) 86%, var(--text));
-    border-color: transparent;
-    box-shadow: none;
+    margin-top: max(14px, env(safe-area-inset-top));
+    top: max(14px, env(safe-area-inset-top));
     opacity: 1;
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
+    overflow: visible;
   }
   .topbar::before {
     content: '';
     background: var(--bg);
     opacity: 1;
-    inset-inline: -14px;
-    top: calc(-1 * max(12px, env(safe-area-inset-top)) - 16px);
-    bottom: 0;
+    inset-inline: -16px;
+    top: calc(-1 * max(14px, env(safe-area-inset-top)) - 24px);
+    bottom: 100%;
+    border-radius: 0;
   }
-  .topbar .update-chip {
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-    opacity: 1;
-  }
+  .topbar .update-chip { opacity: 1; }
+}
+
+.btn:not(.ghost) {
+  box-shadow: 0 10px 22px -16px rgba(0, 0, 0, .5);
+}
+.notice {
+  background: var(--glass-card);
+  box-shadow: var(--halo);
 }
