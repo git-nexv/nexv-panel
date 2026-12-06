@@ -3345,3 +3345,37 @@ tbody tr:has(.popup:not([hidden])) { z-index: 40; }
 .btn:not(.ghost) {
   box-shadow: 0 10px 22px -16px rgba(0, 0, 0, .5);
 }
+
+/* The island is in normal flow. A `top` offset on top of its margin was
+   painting it over the tabs and the form. The margin alone holds the gap
+   under the status bar and under the desktop menu. */
+.topbar {
+  position: relative;
+  top: auto;
+  z-index: 40;
+  margin-bottom: 16px;
+}
+@media (max-width: 980px) {
+  .content {
+    padding-bottom: calc(156px + env(safe-area-inset-bottom));
+  }
+}
+
+/* the bottom menu stays a little glassy, but the fill is matte so a
+   label behind it cannot be read through the keys */
+.dock-bar,
+.dock-solo {
+  background: color-mix(in srgb, var(--layer-float) 86%, var(--bg));
+}
+.dock-bar::before,
+.dock-solo::before {
+  background: linear-gradient(180deg, rgba(255,255,255,.2), transparent 48%);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+[data-skin="flat"] .dock-bar::before,
+[data-skin="flat"] .dock-solo::before {
+  background: var(--chrome);
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
