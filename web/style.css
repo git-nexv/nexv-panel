@@ -2742,7 +2742,6 @@ a:hover { text-decoration: underline; text-underline-offset: 2px; }
   }
   .ribbon .tick:first-child,
   .ribbon .tick:last-child { padding-inline: 16px; }
-  .ribbon .tick + .tick { border: 0; }
   .ribbon .stat .value { font-size: 18px; }
 }
 
@@ -2925,9 +2924,9 @@ h1, .topbar h1, .value-lg, .stat .value, .login-title { font-weight: 650; }
     grid-template-columns: minmax(96px, 36%) minmax(0, 1fr);
     column-gap: 12px;
     row-gap: 2px;
-    align-items: start;
-    padding: 8px 20px;
-    line-height: 1.45;
+    align-items: center;
+    padding: 5px 20px;
+    line-height: 1.4;
     text-align: start;
   }
   .client-table td::before {
@@ -2936,7 +2935,8 @@ h1, .topbar h1, .value-lg, .stat .value, .login-title { font-weight: 650; }
     line-height: 1.45;
   }
   .client-table td > * { min-width: 0; }
-  .client-table .cell-stack { gap: 5px; }
+  .client-table .cell-stack { gap: 2px; }
+  .client-table .cell-stack .bar { margin-top: 0; height: 4px; }
   .client-table td.cell-title {
     display: block;
     padding: 16px 20px 8px;
@@ -3276,19 +3276,8 @@ tbody tr:has(.popup:not([hidden])) { z-index: 40; }
     opacity: 1;
   }
   .topbar .update-chip { opacity: 1; }
-  /* just clear of the home indicator, not a tall empty band */
-  .dock { bottom: max(10px, calc(env(safe-area-inset-bottom) - 14px)); }
-  .dock::after {
-    content: '';
-    position: absolute;
-    z-index: -1;
-    pointer-events: none;
-    left: calc(-1 * max(var(--dock-inset), env(safe-area-inset-left)));
-    right: calc(-1 * max(var(--dock-inset), env(safe-area-inset-right)));
-    top: 100%;
-    height: calc(max(10px, env(safe-area-inset-bottom) - 14px) + 6px);
-    background: var(--bg);
-  }
+  /* sit above the home indicator; the wave continues to the screen edge */
+  .dock { bottom: max(10px, env(safe-area-inset-bottom)); }
 }
 
 /* an installed app draws under a translucent status bar. The cap sits
@@ -3347,30 +3336,12 @@ tbody tr:has(.popup:not([hidden])) { z-index: 40; }
   backdrop-filter: none !important;
 }
 
-/* An installed app draws edge to edge. Paint the status bar and home
-   indicator zones the ground colour so the phone does not show black bands. */
+/* An installed app draws edge to edge. The wave is fixed to the viewport,
+   so the status bar and the home indicator show the ground, not a solid band. */
 @media (display-mode: standalone), (display-mode: fullscreen) {
   html, body {
     background: var(--bg);
     min-height: 100dvh;
     min-height: -webkit-fill-available;
-  }
-  html::before,
-  html::after {
-    content: '';
-    position: fixed;
-    z-index: 0;
-    left: 0;
-    right: 0;
-    pointer-events: none;
-    background: var(--bg);
-  }
-  html::before {
-    top: 0;
-    height: max(env(safe-area-inset-top), 0px);
-  }
-  html::after {
-    bottom: 0;
-    height: max(env(safe-area-inset-bottom), 0px);
   }
 }
