@@ -59,39 +59,53 @@
 }
 
 :root {
-  /* the ground: graphite, not black - black leaves nothing for glass to catch */
-  --bg: #191a1f;
-  --bg-2: #202127;
-  /* the light that drifts over it, and the dots it lights up */
-  --glow: 218, 222, 232;
-  --dot: rgba(255,255,255,.10);
-  --dot-lit: rgba(255,255,255,.26);
+  color-scheme: dark;
+  /* the ground: ink, not black - black leaves nothing for glass to catch */
+  --bg: #12141c;
+  --bg-2: #1a1d27;
+  /* a cool light and a warm one, so a pane has two colours to refract */
+  --glow: 186, 198, 224;
+  --glow-2: 214, 186, 164;
+  --dot: rgba(255,255,255,.09);
+  --dot-lit: rgba(255,255,255,.22);
 
   /*
-   * Glass, in three depths. Each is the ground with a little light stirred
-   * into it, kept at an opacity that actually covers what is behind it.
+   * Glass, in three depths. Each is the ground with light stirred into it,
+   * translucent enough that the drifting light tints the pane, and opaque
+   * enough that a card over a card does not print both sets of words.
    *
-   * It used to be a wash of pure white at five per cent. Blur alone does not
-   * hide anything - it only smears it - so a card over a card, the bar over a
-   * heading, the dock over a button all showed both at once and read as boxes
-   * run into each other. Mixing the ground in fixes that everywhere at once,
-   * and because the mix is taken from --bg each skin gets its own glass for
-   * free.
+   * A wash of pure white at five per cent does not hide anything - blur only
+   * smears - so the mix is taken from --bg and every skin gets its own glass.
+   * --glass-fill is the specular wash painted behind the type; --glass-shade
+   * is the darker rim along the bottom edge. Together they read as refraction
+   * rather than as a grey box with a border.
    */
-  --pane: color-mix(in srgb, var(--bg) 88%, #ffffff);
-  --pane-2: color-mix(in srgb, var(--bg) 80%, #ffffff);
-  --pane-3: color-mix(in srgb, var(--bg) 71%, #ffffff);
-  --glass: color-mix(in srgb, var(--pane) 88%, transparent);
-  --glass-2: color-mix(in srgb, var(--pane-2) 92%, transparent);
-  --glass-3: color-mix(in srgb, var(--pane-3) 96%, transparent);
-  --glass-edge: rgba(255,255,255,.14);
-  --glass-edge-2: rgba(255,255,255,.24);
+  --pane: color-mix(in srgb, var(--bg) 70%, #ffffff);
+  --pane-2: color-mix(in srgb, var(--bg) 62%, #ffffff);
+  --pane-3: color-mix(in srgb, var(--bg) 54%, #ffffff);
+  --glass: color-mix(in srgb, var(--pane) 82%, transparent);
+  --glass-2: color-mix(in srgb, var(--pane-2) 88%, transparent);
+  --glass-3: color-mix(in srgb, var(--pane-3) 93%, transparent);
+  --glass-edge: rgba(255,255,255,.16);
+  --glass-edge-2: rgba(255,255,255,.30);
   /* the highlight along the top of a pane, which is what sells it as glass */
-  --glass-sheen: rgba(255,255,255,.16);
+  --glass-sheen: rgba(255,255,255,.28);
+  --glass-shade: rgba(0,0,0,.38);
+  --glass-fill: linear-gradient(180deg, rgba(255,255,255,.16), rgba(255,255,255,.04) 34%, transparent 62%);
+  --btn-sheen: rgba(255,255,255,.30);
   /* what floats over the page rather than sitting in it - the bar, the dock,
-     a dialog, a toast. Nothing may read through these at all. */
-  --chrome: color-mix(in srgb, var(--pane) 96%, transparent);
-  --blur: 22px;
+     a dialog, a toast. These stay thicker so a heading cannot show through. */
+  --chrome: color-mix(in srgb, color-mix(in srgb, var(--bg) 74%, #ffffff) 94%, transparent);
+  --blur: 26px;
+  /* sunken fields. Opaque on purpose: a transparent well shows the
+     refraction wash through it, so the upper field and the lower one
+     come out two different colours. */
+  --field: color-mix(in srgb, var(--bg) 82%, #ffffff);
+  --field-shade: rgba(0,0,0,.32);
+  /* the scrim behind a dialog */
+  --scrim: rgba(8, 9, 14, .58);
+  /* a notice with no status colour still needs an edge */
+  --line: var(--glass-edge);
 
   /* cards are glass now; the names stay so nothing downstream has to change */
   --card: var(--glass);
@@ -101,19 +115,19 @@
   --border: var(--glass-edge);
   --border-strong: var(--glass-edge-2);
 
-  --text: #f4f5f7;
-  --muted: #b4b7bf;
-  --faint: #868a94;
+  --text: #f4f6fa;
+  --muted: #c4c8d2;
+  --faint: #9aa0ac;
 
-  /* silver rather than blue: it lifts off graphite without tinting it */
-  --brand: #d7dae2;
-  --brand-2: #9ea3ae;
-  --brand-ink: #14151a;      /* what sits on top of a silver fill */
+  /* silver rather than blue: it lifts off the ink without tinting it */
+  --brand: #e6eaf3;
+  --brand-2: #a7afbf;
+  --brand-ink: #12141c;      /* what sits on top of a silver fill */
 
   /* the three that carry meaning, held back so they read as ink not neon */
-  --ok: #5fcf9e;
-  --warn: #e9b872;
-  --danger: #f08a8a;
+  --ok: #4ec99a;
+  --warn: #e2b15a;
+  --danger: #ef8484;
 
   --radius: 14px;
   --radius-sm: 9px;
@@ -129,34 +143,43 @@
  * darkens rather than lightens what is behind it.
  */
 :root[data-theme="light"] {
-  --bg: #e9eaee;
-  --bg-2: #f6f7f9;
-  --glow: 120, 124, 136;
-  --dot: rgba(16,17,20,.075);
-  --dot-lit: rgba(16,17,20,.18);
+  color-scheme: light;
+  --bg: #e4e7ee;
+  --bg-2: #f7f8fb;
+  --glow: 126, 136, 168;
+  --glow-2: 196, 154, 128;
+  --dot: rgba(16,17,20,.07);
+  --dot-lit: rgba(16,17,20,.16);
 
-  --pane: color-mix(in srgb, var(--bg) 26%, #ffffff);
-  --pane-2: color-mix(in srgb, var(--bg) 12%, #ffffff);
+  --pane: color-mix(in srgb, var(--bg) 18%, #ffffff);
+  --pane-2: color-mix(in srgb, var(--bg) 8%, #ffffff);
   --pane-3: #ffffff;
-  --glass: color-mix(in srgb, var(--pane) 90%, transparent);
-  --glass-2: color-mix(in srgb, var(--pane-2) 94%, transparent);
-  --glass-3: color-mix(in srgb, var(--pane-3) 97%, transparent);
+  --glass: color-mix(in srgb, var(--pane) 76%, transparent);
+  --glass-2: color-mix(in srgb, var(--pane-2) 86%, transparent);
+  --glass-3: color-mix(in srgb, var(--pane-3) 92%, transparent);
   --glass-edge: rgba(16,17,20,.14);
-  --glass-edge-2: rgba(16,17,20,.26);
-  --glass-sheen: rgba(255,255,255,.9);
-  --chrome: color-mix(in srgb, var(--pane) 97%, transparent);
+  --glass-edge-2: rgba(16,17,20,.28);
+  --glass-sheen: rgba(255,255,255,.85);
+  --glass-shade: rgba(20, 24, 34, .12);
+  --glass-fill: linear-gradient(180deg, rgba(255,255,255,.78), rgba(255,255,255,.18) 40%, transparent 70%);
+  --btn-sheen: rgba(255,255,255,.22);
+  --chrome: color-mix(in srgb, #ffffff 86%, var(--bg));
+  --field: color-mix(in srgb, var(--bg) 12%, #ffffff);
+  --field-shade: rgba(20, 24, 34, .07);
+  --scrim: rgba(22, 24, 32, .32);
+  --line: var(--glass-edge);
 
-  --text: #16171b;
-  --muted: #4c505a;
-  --faint: #70747e;
+  --text: #14161c;
+  --muted: #3a4150;
+  --faint: #5a6270;
 
   --brand: #3f434d;
   --brand-2: #6a6f7a;
   --brand-ink: #ffffff;
 
-  --ok: #12855c;
-  --warn: #9a6512;
-  --danger: #c0414b;
+  --ok: #0d7a50;
+  --warn: #8a5808;
+  --danger: #b4233a;
 
   --shadow: 0 16px 40px -24px rgba(16,17,20,.35);
   --text-shadow: 0 1px 1px rgba(255,255,255,.55);
@@ -170,9 +193,12 @@ html, body {
   min-height: 100%;
 }
 
+html { background: var(--bg); scrollbar-color: var(--border-strong) transparent; }
+
 body {
   background: var(--bg);
   color: var(--text);
+  accent-color: var(--brand);
   /* Figtree first for Latin, Vazirmatn behind it for Persian: Figtree carries
      no Persian glyphs, so each script is drawn by the face made for it */
   font-family: 'Figtree', 'Vazirmatn', ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
@@ -222,8 +248,8 @@ body {
 }
 
 .bg-glow {
-  filter: blur(80px) saturate(.5);
-  opacity: .62;
+  filter: blur(80px) saturate(.9);
+  opacity: .72;
   will-change: transform;
 }
 .bg-glow::before,
@@ -249,6 +275,8 @@ body {
 .bg-glow > i {
   width: 44vmax; height: 44vmax; top: 58%; left: 12%;
   animation: drift-c 29s var(--ease) infinite alternate;
+  /* the warm light: the other two stay cool, and glass between them refracts */
+  background: radial-gradient(circle at center, rgba(var(--glow-2), .5), rgba(var(--glow-2), 0) 68%);
 }
 
 /* long, co-prime durations so the three never fall back into step */
@@ -462,9 +490,20 @@ button, input, select, textarea { font: inherit; color: inherit; }
   backdrop-filter: blur(var(--blur)) saturate(1.5);
 }
 .card::before,
-.table-wrap::before,
 .modal::before,
 .login-card::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 42%;
+  max-height: 140px;
+  border-radius: inherit inherit 0 0;
+  /* painted before the words, so the wash sits in the glass and not on the type */
+  background: linear-gradient(180deg, var(--glass-sheen), transparent 78%);
+  pointer-events: none;
+  opacity: .42;
+}
+.table-wrap::before {
   content: '';
   position: absolute;
   inset: 0 0 auto;
@@ -472,7 +511,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
   border-radius: inherit;
   background: linear-gradient(90deg, transparent, var(--glass-sheen) 22%, var(--glass-sheen) 78%, transparent);
   pointer-events: none;
-  opacity: .8;
+  opacity: .85;
 }
 
 .card {
@@ -619,7 +658,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
  * colour rather than given one of its own, so it stays right in every theme.
  */
 .notice {
-  border: 1px solid var(--line);
+  border: 1px solid var(--line, var(--border));
   background: var(--surface);
   border-radius: calc(var(--radius) - 4px);
   padding: 12px 14px;
@@ -655,23 +694,33 @@ input, select, textarea {
   unicode-bidi: plaintext;
   width: 100%;
   padding: 10px 12px;
-  background: var(--surface);
+  background: var(--field);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   outline: none;
+  box-shadow: inset 0 1px 2px var(--field-shade);
   transition: border-color .18s var(--ease), box-shadow .18s var(--ease);
 }
 input:focus, select:focus, textarea:focus {
   border-color: var(--brand);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 24%, transparent);
+  box-shadow: inset 0 1px 2px var(--field-shade), 0 0 0 3px color-mix(in srgb, var(--brand) 28%, transparent);
 }
 select { appearance: none; background-image: none; cursor: pointer; }
-:root[data-theme="light"] input,
-:root[data-theme="light"] select,
-:root[data-theme="light"] textarea {
-  background: #fff;
-  border-color: rgba(16, 24, 45, .16);
-  box-shadow: inset 0 1px 2px rgba(16, 24, 45, .05);
+::placeholder { color: var(--faint); opacity: 1; }
+/*
+ * Chrome paints a light yellow plate over an autofilled field and ignores
+ * the theme. The inset shadow is the only thing it will not replace, so the
+ * field stays the colour of the pane and the text stays the colour of the page.
+ */
+input:-webkit-autofill,
+input:-webkit-autofill:hover,
+input:-webkit-autofill:focus,
+textarea:-webkit-autofill,
+select:-webkit-autofill {
+  -webkit-text-fill-color: var(--text);
+  caret-color: var(--text);
+  transition: background-color 99999s ease-out;
+  box-shadow: inset 0 0 0 1000px var(--field);
 }
 /* Vazirmatn before the monospace faces: the guide screens are Persian with
    HTML tags in them, and a mono stack with no Persian glyphs renders every
@@ -941,7 +990,18 @@ tr.filter-empty td { text-align: center; padding: 30px 16px; }
 
 /* -------------------------------- login --------------------------------- */
 
-.login-wrap { min-height: 100vh; display: grid; place-items: center; padding: 22px; }
+.login-wrap {
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  /* the language and theme keys are fixed over the page; a short screen
+     (a phone on its side) centred the card underneath them */
+  padding:
+    max(78px, calc(env(safe-area-inset-top) + 62px))
+    22px
+    max(28px, env(safe-area-inset-bottom));
+}
 .login-card {
   width: min(410px, 100%);
   background: var(--surface);
@@ -1106,7 +1166,7 @@ tr.filter-empty td { text-align: center; padding: 30px 16px; }
   border-color: color-mix(in srgb, var(--ok) 48%, transparent);
 }
 .mini-knob {
-  position: absolute; top: 2px; left: 2px;
+  position: absolute; top: 2px; inset-inline-start: 2px;
   width: 16px; height: 16px; border-radius: 999px;
   background: var(--muted);
   box-shadow: 0 2px 5px -1px rgba(0, 0, 0, .5);
@@ -1114,6 +1174,9 @@ tr.filter-empty td { text-align: center; padding: 30px 16px; }
   transition: transform .36s var(--spring), background .3s var(--glide);
 }
 .mini-switch.on .mini-knob { transform: translateX(var(--travel)); background: var(--ok); }
+/* the larger switch already travels toward the inline end; this one did not,
+   so in Persian the knob slid further off the track instead of across it */
+[dir="rtl"] .mini-switch.on .mini-knob { transform: translateX(calc(var(--travel) * -1)); }
 .mini-switch:disabled { opacity: .6; cursor: progress; }
 
 /* ------------------------- attach clients dialog -------------------------- */
@@ -1407,15 +1470,17 @@ tr.filter-empty td { text-align: center; padding: 30px 16px; }
   pointer-events: none;
 }
 .topbar::before {
-  /* out past the bar's own 14px side margin, and up over the status bar */
-  inset-inline: -18px;
+  /* out to the bar's own side margin, and up over the status bar.
+     Further than the margin and the band sticks out of the window,
+     which is a horizontal scrollbar on a desktop. */
+  inset-inline: -14px;
   top: calc(-1 * max(10px, env(safe-area-inset-top)) - 14px);
   bottom: -20px;
   background: linear-gradient(to bottom,
     var(--bg) 0%, var(--bg) 62%, color-mix(in srgb, var(--bg) 55%, transparent) 82%, transparent 100%);
 }
 .dock::before {
-  inset-inline: calc(-1 * var(--dock-inset) - 6px);
+  inset-inline: calc(-1 * var(--dock-inset));
   top: -22px;
   bottom: calc(-1 * (10px + env(safe-area-inset-bottom)) - 6px);
   background: linear-gradient(to top,
@@ -1518,13 +1583,13 @@ tr.filter-empty td { text-align: center; padding: 30px 16px; }
 .dock-thumb.lifted {
   z-index: 3; top: -7px; bottom: -7px;
   background: color-mix(in srgb, var(--brand) 24%, transparent);
-  -webkit-backdrop-filter: saturate(130%) brightness(1.06);
-  backdrop-filter: saturate(130%) brightness(1.06);
+  -webkit-backdrop-filter: saturate(140%) brightness(1.08);
+  backdrop-filter: saturate(140%) brightness(1.08);
   box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, .3),
-    inset 0 10px 18px -8px rgba(255, 255, 255, .3),
-    inset 0 -10px 18px -10px rgba(255, 255, 255, .14),
-    0 14px 34px rgba(0, 0, 0, .45);
+    inset 0 0 0 1px color-mix(in srgb, var(--glass-sheen) 80%, transparent),
+    inset 0 10px 18px -8px var(--glass-sheen),
+    inset 0 -10px 18px -10px var(--glass-shade),
+    0 14px 34px rgba(0, 0, 0, .28);
 }
 /* while a finger drives it, position is set frame by frame */
 .dock-thumb.dragging {
@@ -1571,6 +1636,7 @@ tr.filter-empty td { text-align: center; padding: 30px 16px; }
   pointer-events: none;
   touch-action: none;
 }
+[dir="rtl"] .dock-more { transform-origin: bottom left; }
 .dock-more.open {
   opacity: 1; transform: none; pointer-events: auto;
   transition: opacity .15s linear, transform .42s var(--spring);
@@ -1805,6 +1871,8 @@ tbody tr:nth-child(n+6) { animation-delay: 110ms; }
 @media (hover: hover) {
   tbody tr { transition: background .16s var(--ease), transform .16s var(--ease); }
   tbody tr:hover { transform: translateX(1px); }
+  /* a nudge along the reading direction, not always toward the right */
+  [dir="rtl"] tbody tr:hover { transform: translateX(-1px); }
 }
 
 /* the bars that show quota fill up instead of appearing full */
@@ -2022,6 +2090,7 @@ td .row-actions { display: inline-flex; width: auto; }
   --bg: #15131f;
   --bg-2: #1d1a2c;
   --glow: 163, 143, 255;
+  --glow-2: 214, 160, 200;
   --brand: #bcaaff;
   --brand-2: #8b74e8;
   --brand-ink: #14101f;
@@ -2034,6 +2103,7 @@ td .row-actions { display: inline-flex; width: auto; }
   --bg: #ecebf7;
   --bg-2: #f7f6fd;
   --glow: 124, 104, 214;
+  --glow-2: 176, 120, 168;
   --brand: #4a3a90;
   --brand-2: #6b58b4;
   --brand-ink: #ffffff;
@@ -2047,6 +2117,7 @@ td .row-actions { display: inline-flex; width: auto; }
   --bg: #0f1a1c;
   --bg-2: #14262a;
   --glow: 124, 231, 206;
+  --glow-2: 150, 196, 230;
   --brand: #7ee7ce;
   --brand-2: #3fae95;
   --brand-ink: #0b1517;
@@ -2059,6 +2130,7 @@ td .row-actions { display: inline-flex; width: auto; }
   --bg: #e4efee;
   --bg-2: #f3faf8;
   --glow: 52, 150, 130;
+  --glow-2: 90, 140, 180;
   --brand: #12695a;
   --brand-2: #2b8d79;
   --brand-ink: #ffffff;
@@ -2072,6 +2144,7 @@ td .row-actions { display: inline-flex; width: auto; }
   --bg: #1e1718;
   --bg-2: #2a2021;
   --glow: 255, 186, 142;
+  --glow-2: 230, 150, 170;
   --brand: #f0b489;
   --brand-2: #cc8259;
   --brand-ink: #1b1211;
@@ -2084,6 +2157,7 @@ td .row-actions { display: inline-flex; width: auto; }
   --bg: #f2eae5;
   --bg-2: #fbf6f3;
   --glow: 198, 126, 82;
+  --glow-2: 186, 110, 130;
   --brand: #8a4a23;
   --brand-2: #ab6a3e;
   --brand-ink: #ffffff;
@@ -2097,6 +2171,7 @@ td .row-actions { display: inline-flex; width: auto; }
   --bg: #0e0f11;
   --bg-2: #17181b;
   --glow: 255, 255, 255;
+  --glow-2: 210, 210, 214;
   --dot: rgba(255,255,255,.07);
   --dot-lit: rgba(255,255,255,.2);
   /* mono keeps its flatter panes; the glass formula above does the rest */
@@ -2122,6 +2197,7 @@ td .row-actions { display: inline-flex; width: auto; }
   --bg: #eeeeef;
   --bg-2: #fbfbfc;
   --glow: 90, 92, 98;
+  --glow-2: 140, 120, 110;
   --dot: rgba(0,0,0,.08);
   --dot-lit: rgba(0,0,0,.2);
   --pane: color-mix(in srgb, var(--bg) 18%, #ffffff);
@@ -2135,6 +2211,11 @@ td .row-actions { display: inline-flex; width: auto; }
   --brand: #16181c;
   --brand-2: #4b4e55;
   --brand-ink: #ffffff;
+  /* the dark mono block above also matches in daylight and leaves the pastel
+     status colours, which disappear on a light ground */
+  --ok: #0d7a50;
+  --warn: #8a5808;
+  --danger: #b4233a;
 }
 
 /*
@@ -2166,6 +2247,11 @@ td .row-actions { display: inline-flex; width: auto; }
   --radius-sm: 7px;
   --shadow: 0 2px 8px rgba(0,0,0,.28);
   --text-shadow: none;
+  --glass-fill: linear-gradient(transparent, transparent);
+  --glass-shade: transparent;
+  --btn-sheen: transparent;
+  --field: #1c1e24;
+  --field-shade: transparent;
 }
 [data-theme="light"][data-skin="flat"],
 [data-theme="light"] [data-skin="flat"] {
@@ -2186,6 +2272,11 @@ td .row-actions { display: inline-flex; width: auto; }
   --brand-ink: #ffffff;
   --shadow: 0 2px 8px rgba(16,17,20,.10);
   --text-shadow: none;
+  --glass-fill: linear-gradient(transparent, transparent);
+  --glass-shade: transparent;
+  --btn-sheen: transparent;
+  --field: #ffffff;
+  --field-shade: transparent;
 }
 /* the ground stops moving, and stops being a ground */
 [data-skin="flat"] .bg-dots,
@@ -2351,3 +2442,167 @@ td .row-actions { display: inline-flex; width: auto; }
 .kv-row { display: grid; grid-template-columns: minmax(140px, 38%) 1fr; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--glass-edge, rgba(255,255,255,.08)); }
 .kv-row > div:last-child { word-break: break-word; }
 @media (max-width: 560px) { .kv-row { grid-template-columns: 1fr; gap: 2px; } }
+
+/* ========================================================================
+   LIQUID GLASS
+   ------------------------------------------------------------------------
+   The rules above name the material. This pass is what a pane actually
+   paints: a specular wash behind the type, a bright top edge, a darker lower
+   rim, and a blur thick enough to catch the two lights moving underneath.
+   It sits last so a one-off background cannot strip the wash off a card,
+   and every value is a token so a skin or the light theme changes it once.
+   ======================================================================== */
+
+::selection {
+  background: color-mix(in srgb, var(--brand) 34%, transparent);
+  color: var(--text);
+}
+
+a:hover { text-decoration: underline; text-underline-offset: 2px; }
+
+.card,
+.table-wrap,
+.login-card,
+.stat-strip .stat,
+.term-row,
+.bot-btn,
+.attach-list,
+.tg-bubble,
+.link-box,
+.seat-row,
+.notice,
+.card.soft {
+  background: var(--glass-fill), var(--glass);
+}
+.card.soft,
+.seat-row,
+.tg-bubble,
+.term-row,
+.bot-btn { background: var(--glass-fill), var(--glass-2); }
+
+.topbar,
+.dock-bar,
+.dock-more,
+.dock-solo,
+.modal,
+.popup,
+.toast,
+.update-chip {
+  background: var(--glass-fill), var(--chrome);
+  -webkit-backdrop-filter: blur(var(--blur)) saturate(1.6);
+  backdrop-filter: blur(var(--blur)) saturate(1.6);
+}
+.card,
+.table-wrap,
+.modal,
+.topbar,
+.dock-bar,
+.dock-more,
+.dock-solo,
+.login-card,
+.popup,
+.toast {
+  box-shadow:
+    var(--shadow),
+    inset 0 1px 0 var(--glass-sheen),
+    inset 0 -1px 0 var(--glass-shade);
+}
+
+.btn {
+  background: var(--glass-fill), var(--glass-2);
+  box-shadow: inset 0 1px 0 var(--glass-sheen);
+}
+.btn.primary {
+  color: var(--brand-ink);
+  background:
+    linear-gradient(180deg, var(--btn-sheen), transparent 50%),
+    linear-gradient(145deg, var(--brand), var(--brand-2));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .45),
+    0 12px 28px -14px color-mix(in srgb, var(--brand) 75%, transparent);
+}
+.btn.ghost { background: transparent; box-shadow: none; }
+.btn.danger { box-shadow: inset 0 1px 0 var(--glass-sheen); }
+.chip { box-shadow: inset 0 1px 0 color-mix(in srgb, var(--glass-sheen) 70%, transparent); }
+
+.modal-backdrop {
+  background: var(--scrim);
+  -webkit-backdrop-filter: blur(8px) saturate(1.2);
+  backdrop-filter: blur(8px) saturate(1.2);
+}
+
+.empty svg {
+  width: 42px; height: 42px;
+  padding: 12px; box-sizing: content-box;
+  border-radius: 18px; opacity: .92;
+  background: var(--glass-fill), var(--glass-2);
+  border: 1px solid var(--glass-edge);
+  box-shadow: inset 0 1px 0 var(--glass-sheen);
+}
+
+/* the loading card is a pane, not a stripe across the page */
+#bootWait { max-width: 440px; margin-inline: auto; margin-top: 8vh; }
+
+.btn:focus-visible,
+.dock-item:focus-visible,
+.dock-row:focus-visible,
+.dock-solo:focus-visible,
+.lang-key:focus-visible,
+.tab:focus-visible,
+.update-chip:focus-visible,
+.mini-switch:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--brand) 70%, var(--text));
+  outline-offset: 2px;
+}
+
+/* a tap must not leave a card hovering a pixel above its neighbours */
+@media (hover: none) {
+  .card:hover, .stat:hover, .skin-card:hover { transform: none; }
+}
+
+/* Persian "در حال اجرا" was wide enough to push the theme switch off the pill */
+@media (max-width: 480px) {
+  .topbar { gap: 6px; }
+  #xrayChip > span { display: none; }
+}
+
+@media (max-width: 760px) {
+  /* the wrapper is invisible here; the rows are the cards. Blurring a
+     page-tall rectangle on every scroll is what made a long list stutter. */
+  .table-wrap {
+    background: none;
+    border: none;
+    box-shadow: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  .table-wrap::before { content: none; }
+  tbody tr {
+    background: var(--glass-fill), var(--card);
+    box-shadow: 0 12px 28px -20px rgba(0, 0, 0, .5), inset 0 1px 0 var(--glass-sheen);
+  }
+}
+
+/* flat is the skin with the glass taken back out */
+[data-skin="flat"] .card,
+[data-skin="flat"] .table-wrap,
+[data-skin="flat"] .modal,
+[data-skin="flat"] .topbar,
+[data-skin="flat"] .dock-bar,
+[data-skin="flat"] .dock-more,
+[data-skin="flat"] .dock-solo,
+[data-skin="flat"] .login-card,
+[data-skin="flat"] .popup,
+[data-skin="flat"] .toast,
+[data-skin="flat"] .stat-strip .stat,
+[data-skin="flat"] .notice,
+[data-skin="flat"] .card.soft {
+  box-shadow: var(--shadow);
+}
+[data-skin="flat"] .btn { background: var(--glass-2); box-shadow: none; }
+[data-skin="flat"] .btn.primary {
+  background: linear-gradient(145deg, var(--brand), var(--brand-2));
+  box-shadow: none;
+}
+[data-skin="flat"] .btn.ghost { background: transparent; }
+[data-skin="flat"] .empty svg { background: var(--glass-2); box-shadow: none; }
