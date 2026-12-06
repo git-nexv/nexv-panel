@@ -217,6 +217,9 @@ html, body {
   margin: 0;
   padding: 0;
   min-height: 100%;
+  /* 100vh is short of the screen in an installed app, and the gap is black */
+  min-height: 100dvh;
+  min-height: -webkit-fill-available;
 }
 
 html { background: var(--bg); scrollbar-color: var(--border-strong) transparent; }
@@ -322,7 +325,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 
 /* ------------------------------- layout -------------------------------- */
 
-.app { display: flex; min-height: 100vh; }
+.app { display: flex; min-height: 100vh; min-height: 100dvh; min-height: -webkit-fill-available; }
 
 /* header controls that only make sense where there is no More sheet.
    Scoped to .topbar so it outranks .btn's own display, which comes later. */
@@ -972,6 +975,7 @@ tr.filter-empty td { text-align: center; padding: 30px 16px; }
 .login-wrap {
   min-height: 100vh;
   min-height: 100dvh;
+  min-height: -webkit-fill-available;
   display: grid;
   place-items: center;
   /* the language and theme keys are fixed over the page; a short screen
@@ -3346,36 +3350,53 @@ tbody tr:has(.popup:not([hidden])) { z-index: 40; }
   box-shadow: 0 10px 22px -16px rgba(0, 0, 0, .5);
 }
 
-/* The island is in normal flow. A `top` offset on top of its margin was
-   painting it over the tabs and the form. The margin alone holds the gap
-   under the status bar and under the desktop menu. */
+/* Sticky, not a relative shift. `top` on a relative bar painted it over the
+   tabs. On a sticky bar the same `top` is only where it locks while the
+   page moves, and the margin is what keeps the tabs clear at rest. */
 .topbar {
-  position: relative;
-  top: auto;
+  position: sticky;
   z-index: 40;
   margin-bottom: 16px;
+  /* opaque, or the field scrolling underneath is readable through the title */
+  background: color-mix(in srgb, var(--bg) 78%, #fff);
 }
+[data-skin="flat"] .topbar { background: var(--chrome); }
 @media (max-width: 980px) {
   .content {
     padding-bottom: calc(156px + env(safe-area-inset-bottom));
   }
 }
 
-/* the bottom menu stays a little glassy, but the fill is matte so a
-   label behind it cannot be read through the keys */
+/* the bottom menu is the ground, a step darker, and it does not let the
+   page read through the keys */
 .dock-bar,
 .dock-solo {
-  background: color-mix(in srgb, var(--layer-float) 86%, var(--bg));
+  background: color-mix(in srgb, var(--bg) 80%, #000);
 }
 .dock-bar::before,
 .dock-solo::before {
-  background: linear-gradient(180deg, rgba(255,255,255,.2), transparent 48%);
+  background: linear-gradient(180deg, rgba(255,255,255,.12), transparent 46%);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
+}
+[data-skin="flat"] .dock-bar,
+[data-skin="flat"] .dock-solo {
+  background: var(--chrome);
 }
 [data-skin="flat"] .dock-bar::before,
 [data-skin="flat"] .dock-solo::before {
   background: var(--chrome);
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
+}
+
+/* An installed app draws edge to edge. A short page leaves the phone's own
+   black in the status bar and under the home indicator, so the ground has
+   to reach both. */
+@media (display-mode: standalone), (display-mode: fullscreen) {
+  html, body {
+    background: var(--bg);
+    min-height: 100dvh;
+    min-height: -webkit-fill-available;
+  }
 }

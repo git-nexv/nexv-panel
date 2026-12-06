@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
 <title>NexV Panel</title>
 <!-- The app's own mark, at the sizes each platform actually asks for. The
      paths are relative so they resolve under the panel's secret base path and
@@ -31,6 +32,10 @@
   };
   html.dataset.theme = get('nexv-theme', 'dark');
   html.dataset.skin = get('nexv-skin', 'glass');
+  /* before the stylesheet is applied, so the phone does not paint a black
+     bar over the first frame of an installed app */
+  var early = document.querySelector('meta[name="theme-color"]');
+  if (early) early.setAttribute('content', html.dataset.theme === 'light' ? '#e6e3dc' : '#23262e');
 
   /*
    * Installed on a phone, the browser paints the bar above the page with
