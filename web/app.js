@@ -684,9 +684,14 @@ function statCard(label, withRing) {
  * server and how hard its disk is working is not theirs to see.
  */
 async function renderResellerDashboard(view) {
-  const grid = el('div', { class: 'grid stats' });
-  const wallet = el('div', { class: 'card', style: 'margin-top:16px' });
-  view.append(grid, wallet);
+  /* one figure leads, the rest sit in a single quiet row, and the code
+     box is a form under them — not four copies of the same card */
+  const board = el('div', { class: 'board' });
+  const hero = el('section', { class: 'hero hero-simple' });
+  const ribbon = el('section', { class: 'ribbon' });
+  const wallet = el('div', { class: 'card sheet' });
+  view.append(board);
+  board.append(hero, ribbon, wallet);
 
   const stats = {
     balance: statCard('Balance'),
@@ -694,7 +699,12 @@ async function renderResellerDashboard(view) {
     sold: statCard('Sold'),
     bot: statCard('Bot')
   };
-  grid.append(...Object.values(stats).map((c) => c.node));
+  stats.balance.node.classList.add('hero-figure');
+  stats.clients.node.classList.add('tick');
+  stats.sold.node.classList.add('tick');
+  stats.bot.node.classList.add('tick');
+  hero.append(stats.balance.node);
+  ribbon.append(stats.clients.node, stats.sold.node, stats.bot.node);
 
   const paint = async () => {
     const [status, me] = await Promise.all([api.get('/status'), api.get('/me')]);
@@ -1772,10 +1782,9 @@ async function renderDashboard(view) {
    * only trace of it scrolled past in the installer. The reason is written
    * into the settings now, and this is where somebody actually sees it.
    */
-  const certWarn = el('div');
-  const grid = el('div', { class: 'grid stats' });
-  const info = el('div', { class: 'grid two', style: 'margin-top:16px' });
-  view.append(certWarn, grid, info);
+  const certWarn = el('div', { class: 'board-alert' });
+  const board = el('div', { class: 'board' });
+  view.append(certWarn, board);
   drawCertWarning(certWarn);
 
   const stats = {
@@ -1788,7 +1797,14 @@ async function renderDashboard(view) {
     traffic: statCard('Total traffic'),
     uptime: statCard('Uptime')
   };
-  grid.append(...Object.values(stats).map((card) => card.node));
+  stats.cpu.node.classList.add('gauge');
+  stats.memory.node.classList.add('gauge');
+  stats.disk.node.classList.add('gauge');
+  stats.network.node.classList.add('tick');
+  stats.active.node.classList.add('tick');
+  stats.inbounds.node.classList.add('tick');
+  stats.traffic.node.classList.add('tick');
+  stats.uptime.node.classList.add('hero-figure');
 
   const xrayState = el('span', { class: 'chip' });
   const xrayVersion = el('div', { class: 'muted' });
@@ -1820,31 +1836,43 @@ async function renderDashboard(view) {
   }, {});
   botLines.warn.className = 'hint';
 
-  info.append(
-    el('div', { class: 'card' }, [
-      el('div', { class: 'between', style: 'margin-bottom:14px' }, [
-        el('strong', { text: 'Xray-core' }), xrayState
-      ]),
+  /*
+   * The board is four different instruments, not a grid of the same card.
+   * Xray and uptime share one stage. The three loads are dials. The four
+   * counts share one row. Server and the bot are the only two written panels.
+   */
+  const hero = el('section', { class: 'hero' });
+  const meters = el('section', { class: 'meters' });
+  const ribbon = el('section', { class: 'ribbon' });
+  const split = el('div', { class: 'split' });
+
+  hero.append(
+    el('div', { class: 'hero-main' }, [
+      el('div', { class: 'kicker', text: 'Xray-core' }),
+      el('div', { class: 'hero-status' }, [xrayState]),
       xrayVersion,
-      el('div', { class: 'row', style: 'margin-top:16px' }, [restart, stop, start])
+      el('div', { class: 'row hero-actions' }, [restart, stop, start])
     ]),
-    el('div', { class: 'card' }, [
-      el('strong', { text: 'Server' }),
-      el('div', { class: 'muted', style: 'margin-top:12px;line-height:2' }, Object.values(serverLines))
+    el('div', { class: 'hero-side' }, [stats.uptime.node])
+  );
+  meters.append(stats.cpu.node, stats.memory.node, stats.disk.node);
+  ribbon.append(stats.network.node, stats.active.node, stats.inbounds.node, stats.traffic.node);
+  split.append(
+    el('div', { class: 'card sheet' }, [
+      el('div', { class: 'kicker', text: 'Server' }),
+      el('div', { class: 'muted server-lines' }, Object.values(serverLines))
     ]),
-    el('div', { class: 'card' }, [
-      el('div', { class: 'between', style: 'margin-bottom:14px' }, [
+    el('div', { class: 'card sheet' }, [
+      el('div', { class: 'between' }, [
         el('strong', { text: '🤖 Telegram bot' }), botState
       ]),
-      el('div', { class: 'muted', style: 'line-height:2' }, Object.values(botLines)),
+      el('div', { class: 'muted server-lines' }, Object.values(botLines)),
       el('div', { class: 'row', style: 'margin-top:14px;gap:10px' }, [
         el('button', { class: 'btn', text: 'Open the bot page', onclick: () => navigate('bot') })
       ])
-    ]),
-    serverPasswordCard(),
-    sessionsCard(),
-    leftoverFilesCard()
+    ])
   );
+  board.append(hero, meters, ribbon, split, serverPasswordCard(), sessionsCard(), leftoverFilesCard());
 
   const write = (node, text) => {
     const shown = t(text);
