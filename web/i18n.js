@@ -598,6 +598,7 @@ const FA = {
   'Set it': 'ثبت',
   'Random one': 'یک رمز تصادفی',
   'Show it': 'نمایش بده',
+  'Send the new password to the bot admin': 'ارسال رمز تازه به ادمین ربات',
   'Copy': 'کپی',
   'Set': 'ثبت شده',
   'next change': 'تغییر بعدی',
