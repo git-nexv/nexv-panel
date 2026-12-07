@@ -2485,6 +2485,35 @@ input.search-input:focus {
 .info-text strong { display: block; font-size: 14.5px; }
 .info-text .muted { font-size: 12.5px; line-height: 1.45; }
 
+/* ---- the alert, under the info line: amber, the colour it is shown in ---- */
+.info-card + .info-card { margin-top: 12px; }
+.alert-card .info-icon {
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 15%, transparent);
+  box-shadow: inset 0 1px 0 var(--sheen-soft), inset 0 0 0 1px color-mix(in srgb, var(--warn) 32%, transparent);
+}
+.alert-body { margin-top: 14px; }
+.alert-foot { align-items: flex-start; flex-wrap: nowrap; margin-top: 8px; }
+@media (max-width: 560px) {
+  .alert-body .input-row { flex-wrap: wrap; }
+  .alert-body .input-row input { flex: 1 1 100%; }
+  .alert-body .input-row .btn { flex: 1 1 100%; }
+}
+.alert-count { flex: none; font-size: 11.5px; }
+/* what it will look like to whoever receives it */
+.alert-preview {
+  margin-top: 12px;
+  padding: 11px 15px;
+  border-radius: 16px;
+  color: var(--warn);
+  font-size: 13.5px;
+  font-weight: 620;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 34%, transparent);
+}
+
 /* ============================ dialogs' insides ========================== */
 
 /* where a client connects from */

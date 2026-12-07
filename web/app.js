@@ -455,6 +455,7 @@ const ICONS = {
   admins: '<path d="M12 12a4 4 0 1 0-4-4 4 4 0 0 0 4 4Zm-7 8v-1c0-2.7 4.5-4 7-4s7 1.3 7 4v1H5Zm14.5-9.5 1.2 2.4 2.6.4-1.9 1.8.5 2.6-2.4-1.3-2.4 1.3.5-2.6-1.9-1.8 2.6-.4 1.2-2.4Z"/>',
   wallet: '<path d="M3 6a3 3 0 0 1 3-3h11v2H6a1 1 0 0 0 0 2h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V6Zm13 6a2 2 0 1 0 0 4h5v-4h-5Z"/>',
   key: '<path d="M14 2a8 8 0 1 0-7.5 10.6L3 16.1V21h5v-2h2v-2h2l1.6-1.6A8 8 0 0 0 14 2Zm2.5 6.5a2 2 0 1 1-2-2 2 2 0 0 1 2 2Z"/>',
+  bell: '<path d="M12 22a2.5 2.5 0 0 0 2.4-2H9.6a2.5 2.5 0 0 0 2.4 2Zm7-6v-5a7 7 0 0 0-5.5-6.8V3.5a1.5 1.5 0 0 0-3 0v.7A7 7 0 0 0 5 11v5l-2 2v1h18v-1l-2-2Z"/>',
   empty: '<path d="M4 6h16v12H4V6Zm2 2v8h12V8H6Z" opacity=".7"/>'
 };
 
@@ -2537,6 +2538,101 @@ function infoRowCard() {
   return card;
 }
 
+/**
+ * The alert: a line of the admin's own words above every subscription.
+ *
+ * Client apps that know the `Announce` header (V2Box, Happ, v2RayTun and
+ * others) show it as a highlighted line over the configs, and the page a
+ * subscription link opens in a browser shows it too. It sits here with the
+ * info line because both are about what a subscription carries. The switch
+ * saves at once; the words are saved with their own key, so half a sentence
+ * is never sent out while it is being typed.
+ */
+function alertCard() {
+  const LIMIT = 200;
+  const card = el('div', { class: 'card info-card alert-card' });
+  const box = el('input', { type: 'checkbox' });
+  const text = el('input', {
+    type: 'text', maxlength: String(LIMIT), dir: 'auto',
+    placeholder: 'For example: the server is moving on Friday night'
+  });
+  const count = el('span', { class: 'faint num alert-count' });
+  const save = el('button', { class: 'btn primary', text: 'Save', onclick: () => saveAlert().catch(() => {}) });
+  const preview = el('div', { class: 'alert-preview', dir: 'auto' });
+  const body = el('div', { class: 'alert-body' }, [
+    el('div', { class: 'input-row' }, [text, save]),
+    el('div', { class: 'between alert-foot' }, [
+      el('div', { class: 'hint', text: 'One line. Apps cut it at about 200 characters, and it reaches each person the next time their app refreshes the subscription.' }),
+      count
+    ]),
+    preview
+  ]);
+
+  let saved = '';
+  const paint = () => {
+    const length = [...text.value].length;
+    count.textContent = `${length}/${LIMIT}`;
+    preview.textContent = text.value.trim();
+    preview.hidden = !text.value.trim();
+    body.hidden = !box.checked;
+    save.disabled = text.value.trim() === saved;
+  };
+
+  async function saveAlert(patch) {
+    const send = Object.assign({ enable: box.checked, text: text.value }, patch);
+    try {
+      await api.put('/settings', { subAlert: send });
+      saved = send.text.replace(/\s+/g, ' ').trim();
+      if (state.settings) state.settings.subAlert = { enable: send.enable, text: saved };
+      toast(send.enable ? (saved ? 'The alert is on' : 'The alert is on, but it has no text yet') : 'The alert is off');
+    } catch (err) {
+      toast(err.message, 'err');
+      throw err;
+    }
+    paint();
+  }
+
+  box.addEventListener('change', async () => {
+    box.disabled = true;
+    try { await saveAlert(); } catch (_) { box.checked = !box.checked; }
+    box.disabled = false;
+    paint();
+    if (box.checked && !text.value) text.focus();
+  });
+  text.addEventListener('input', paint);
+  text.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !save.disabled) { event.preventDefault(); save.click(); }
+  });
+
+  card.append(
+    el('div', { class: 'info-head' }, [
+      el('span', { class: 'info-icon', html: icon('bell', 18) }),
+      el('div', { class: 'info-text' }, [
+        el('strong', { text: 'Alert' }),
+        el('div', { class: 'muted', text: 'A notice shown above every subscription, in the apps that show one and on the subscription page.' })
+      ]),
+      el('label', { class: 'switch', title: t('Show it') }, [box, el('span', { class: 'track' })])
+    ]),
+    body
+  );
+  paint();
+
+  /* the settings arrive after the page is drawn, so the card fills itself in */
+  (async () => {
+    let s = state.settings;
+    if (!s || s.subAlert === undefined) {
+      try { s = await api.get('/settings'); state.settings = s; } catch (_) { return; }
+    }
+    const a = s.subAlert || {};
+    box.checked = !!a.enable;
+    saved = a.text || '';
+    text.value = saved;
+    paint();
+  })();
+
+  return card;
+}
+
 /** The tg:// link for one MTProto inbound, with its QR. */
 function showProxyLink(inb, proxy) {
   if (!proxy || !proxy.links || !proxy.links.https) {
@@ -2644,7 +2740,7 @@ async function renderInbounds(view) {
    * being an inbound at all: nothing listens for it, it is one of the real
    * ones wearing a different name.
    */
-  view.append(infoRowCard());
+  view.append(infoRowCard(), alertCard());
 
   await loadProtocols();
   state.inbounds = await api.get('/inbounds');

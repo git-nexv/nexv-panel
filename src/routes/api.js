@@ -3562,6 +3562,7 @@ function settingsView() {
   s.remarkTemplate = s.remarkTemplate || links.DEFAULT_REMARK;
   s.infoTemplate = s.infoTemplate || links.DEFAULT_INFO;
   s.infoRow = s.infoRow || { enable: false };
+  s.subAlert = Object.assign({ enable: false, text: '' }, s.subAlert);
   s.remarkTokens = links.REMARK_TOKENS;
   return s;
 }
@@ -3633,6 +3634,19 @@ router.put('/settings', async (req, res) => {
      Settings - it is about what a subscription carries, not about the panel */
   if (req.body.infoRow && typeof req.body.infoRow === 'object') {
     s.infoRow = Object.assign({}, s.infoRow, { enable: !!req.body.infoRow.enable });
+  }
+  /*
+   * The alert: a line of the admin's own words that client apps show above the
+   * subscription. It travels in an HTTP header, so it is one line and short -
+   * the apps that show it cut it at about two hundred characters anyway.
+   */
+  if (req.body.subAlert && typeof req.body.subAlert === 'object') {
+    const next = Object.assign({ enable: false, text: '' }, s.subAlert);
+    if (req.body.subAlert.enable !== undefined) next.enable = !!req.body.subAlert.enable;
+    if (req.body.subAlert.text !== undefined) {
+      next.text = [...String(req.body.subAlert.text).replace(/\s+/g, ' ').trim()].slice(0, 200).join('');
+    }
+    s.subAlert = next;
   }
   if (s.subPath && !s.subPath.startsWith('/')) s.subPath = `/${s.subPath}`;
   db.saveNow();

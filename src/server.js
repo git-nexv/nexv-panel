@@ -197,6 +197,12 @@ app.use((req, res, next) => {
 });
 
 /* ------------------------------ subscription ---------------------------- */
+/** The admin's alert for every subscription, or '' when it is off or empty. */
+function subAlertText() {
+  const a = db.settings.subAlert;
+  return a && a.enable && a.text ? String(a.text) : '';
+}
+
 /** Public endpoint: clients fetch their config list here, no auth. */
 function serveSubscription(req, res) {
   const configured = db.settings.subPath || '/sub/';
@@ -233,6 +239,14 @@ function serveSubscription(req, res) {
    */
   const title = db.settings.subTitle || 'NexV';
   res.setHeader('Profile-Title', `base64:${Buffer.from(title, 'utf8').toString('base64')}`);
+  /*
+   * The alert, for the apps that show one above a subscription (V2Box, Happ,
+   * v2RayTun and others draw it as a highlighted line). Same form as the
+   * title: "base64:" and the text, since a header cannot carry Persian as is.
+   * An app that does not know the header ignores it.
+   */
+  const alert = subAlertText();
+  if (alert) res.setHeader('Announce', `base64:${Buffer.from(alert, 'utf8').toString('base64')}`);
 
   const body = list.join('\n');
   // most clients expect the base64 form; ?plain=1 returns the raw links
@@ -294,6 +308,7 @@ async function subscriptionInfo(subId) {
 
   return {
     title: db.settings.subTitle || 'NexV',
+    alert: subAlertText(),
     name: clients[0].email,
     used,
     total: totalGB * 1024 ** 3,

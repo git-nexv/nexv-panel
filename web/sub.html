@@ -88,6 +88,13 @@
     backdrop-filter: blur(18px);
   }
   .between { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .alert {
+    margin-bottom: 14px; padding: 12px 16px; border-radius: 16px;
+    color: var(--warn); font-size: 13.5px; font-weight: 600; line-height: 1.6;
+    background: color-mix(in srgb, var(--warn) 13%, transparent);
+    border: 1px solid color-mix(in srgb, var(--warn) 38%, transparent);
+    overflow-wrap: anywhere;
+  }
 
   .chip {
     display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
@@ -281,6 +288,9 @@
       +   '<div><h1>' + esc(info.name) + '</h1>'
       +   '<div class="sub">' + esc(info.title) + ' subscription</div></div>'
       + '</div>'
+
+      /* the alert the panel's owner wrote for everybody, when there is one */
+      + (info.alert ? '<div class="alert" dir="auto">' + esc(info.alert) + '</div>' : '')
 
       + '<div class="card">'
       +   '<div class="between"><div class="chip">Usage</div>' + state + '</div>'

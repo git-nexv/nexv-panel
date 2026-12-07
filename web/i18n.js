@@ -1588,6 +1588,17 @@ const FA = {
   'Telegram link and QR': 'لینک تلگرام و QR',
   'Info line': 'خط اطلاعات',
 
+  /* ------------------------------ the alert ---------------------------- */
+  'Alert': 'اعلان',
+  'A notice shown above every subscription, in the apps that show one and on the subscription page.':
+    'یک نوشته که بالای هر ساب نمایش داده می‌شود؛ در برنامه‌هایی که اعلان را نشان می‌دهند و در صفحهٔ ساب.',
+  'For example: the server is moving on Friday night': 'مثلاً: جمعه‌شب سرور جابه‌جا می‌شود',
+  'One line. Apps cut it at about 200 characters, and it reaches each person the next time their app refreshes the subscription.':
+    'یک خط. برنامه‌ها حدود ۲۰۰ کاراکتر را نشان می‌دهند و هر کاربر دفعهٔ بعد که برنامه‌اش ساب را به‌روز کند آن را می‌بیند.',
+  'The alert is on': 'اعلان روشن شد',
+  'The alert is off': 'اعلان خاموش شد',
+  'The alert is on, but it has no text yet': 'اعلان روشن است، ولی هنوز متنی ندارد',
+
   /* ------------------------------ the glass ---------------------------- */
   'Glass': 'شیشه',
   'How see-through the panes are. Matte has the highest contrast.': 'میزان شفافیت شیشه‌ها. «مات» بیشترین کنتراست را دارد.',
