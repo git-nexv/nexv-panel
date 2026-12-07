@@ -57,6 +57,8 @@
   };
   html.dataset.theme = get('nexv-theme', 'dark');
   html.dataset.skin = get('nexv-skin', 'glass');
+  /* how thick the glass is: clear, frosted or matte */
+  html.dataset.glass = get('nexv-glass-level', 'frosted');
   var early = document.querySelector('meta[name="theme-color"]');
   if (early) early.setAttribute('content', html.dataset.theme === 'light' ? '#eef1f8' : '#070912');
 
@@ -121,7 +123,6 @@
 </div>
 
 <script src="i18n-core.js"></script>
-<script src="glass.js"></script>
 <script>
 /* The panel may live under a secret base path, injected by the server. */
 const BASE = window.__NEXV_BASE__ || './';

@@ -1,20 +1,22 @@
 /*
- * Liquid glass.
+ * Glass, kept calm.
  *
- * The page paints one thing of its own: a deep ground with four coloured
- * lights drifting slowly under it. Everything above that is glass. The panes
- * that float - the header, the navigation dock, dialogs, menus and toasts -
- * are true glass: they blur and saturate whatever passes beneath them, carry a
- * bright specular rim where the light catches the edge, and on browsers that
- * can do it (glass.js) the rim bends the light behind it the way a lens does.
+ * The page paints one thing of its own: a deep ground with four dim lights
+ * drifting slowly under it. Everything above that is glass, and the glass is
+ * the browser's own: the panes that float - the header, the navigation dock,
+ * dialogs, menus and toasts - blur and saturate whatever passes behind them,
+ * so a list scrolling under the header is frosted by it rather than printed
+ * across it, and it stays right while a finger flings the page because the
+ * compositor draws it, not a script. Each carries a tint, a lit top edge and
+ * a one-pixel rim, bright where the light falls.
+ *
  * The panes that sit in the page - cards, lists, the dashboard - are tinted
- * glass: translucent, lit from the top edge, with the same rim, but without a
- * live blur of their own, so a list of five hundred clients still scrolls at
- * full speed on a phone.
+ * glass without a live blur of their own, so a list of five hundred clients
+ * still scrolls at full speed on a phone.
  *
- * Dark stays dark: the ground is ink and the lights are colour, not glare.
- * Each skin swaps the ground, the lights and the accent; light and dark are a
- * separate switch on top of whichever skin is chosen.
+ * How thick the tint is, is the one thing a person can choose (Settings >
+ * Theme): clear, frosted or matte. Each skin swaps the ground, the lights and
+ * the accent; light and dark are a separate switch on top.
  */
 
 /*
@@ -109,14 +111,17 @@
  */
 :root,
 [data-skin] {
+  /* what the glass is made of: the ground with a little light stirred in */
+  --glass-base: color-mix(in srgb, var(--bg) 90%, #ffffff);
+  --pane-base: color-mix(in srgb, var(--bg) 94%, #ffffff);
   /* floating chrome: the header, the dock, toasts */
-  --tint: color-mix(in srgb, var(--bg) 52%, transparent);
+  --tint: color-mix(in srgb, var(--glass-base) var(--tint-a), transparent);
   /* dialogs and menus: thicker, so the page behind cannot be read through */
-  --tint-strong: color-mix(in srgb, var(--bg) 80%, transparent);
-  --chrome-sheen: linear-gradient(180deg, rgba(255, 255, 255, .075), rgba(255, 255, 255, .012) 62%);
+  --tint-strong: color-mix(in srgb, var(--glass-base) var(--strong-a), transparent);
+  --chrome-sheen: linear-gradient(180deg, rgba(255, 255, 255, .06), rgba(255, 255, 255, .01) 62%);
   /* panes in the page */
-  --pane: color-mix(in srgb, var(--bg) 50%, transparent);
-  --pane-sheen: linear-gradient(160deg, rgba(255, 255, 255, .085), rgba(255, 255, 255, .03) 38%, rgba(255, 255, 255, .012) 72%);
+  --pane: color-mix(in srgb, var(--pane-base) var(--pane-a), transparent);
+  --pane-sheen: linear-gradient(160deg, rgba(255, 255, 255, .06), rgba(255, 255, 255, .02) 38%, rgba(255, 255, 255, .008) 72%);
   /* a control sitting on a pane, at rest and under the pointer */
   --raised: rgba(255, 255, 255, .065);
   --raised-2: rgba(255, 255, 255, .11);
@@ -125,27 +130,27 @@
   --hair: rgba(255, 255, 255, .08);
   --hair-2: rgba(255, 255, 255, .15);
   /* the specular rim: bright where the light falls, faint on the far side */
-  --rim-hi: rgba(255, 255, 255, .46);
-  --rim-mid: rgba(255, 255, 255, .07);
-  --rim-lo: rgba(255, 255, 255, .15);
-  --sheen: rgba(255, 255, 255, .18);
-  --sheen-soft: rgba(255, 255, 255, .09);
+  --rim-hi: rgba(255, 255, 255, .30);
+  --rim-mid: rgba(255, 255, 255, .06);
+  --rim-lo: rgba(255, 255, 255, .11);
+  --sheen: rgba(255, 255, 255, .15);
+  --sheen-soft: rgba(255, 255, 255, .075);
   --shade: rgba(0, 0, 0, .32);
   --shadow: 0 16px 36px -22px rgba(0, 0, 0, .8), 0 2px 6px -3px rgba(0, 0, 0, .35);
   --shadow-float: 0 20px 44px -16px rgba(0, 0, 0, .75), 0 4px 12px -6px rgba(0, 0, 0, .45);
   --scrim: rgba(3, 4, 10, .56);
-  --blur: 20px;
-  --sat: 185%;
-  --glow-opacity: 1;
+  --sat: 180%;
+  /* the lights are colour under the glass, not lamps: dimmed so a long look
+     at the page is easy on the eyes */
+  --glow-opacity: .7;
 }
 
 /* glass in daylight: white frost that lightens what is under it */
 :root[data-theme="light"],
 [data-theme="light"] [data-skin] {
-  --tint: color-mix(in srgb, #ffffff 56%, transparent);
-  --tint-strong: color-mix(in srgb, #ffffff 82%, transparent);
+  --glass-base: #ffffff;
+  --pane-base: #ffffff;
   --chrome-sheen: linear-gradient(180deg, rgba(255, 255, 255, .6), rgba(255, 255, 255, .08) 62%);
-  --pane: color-mix(in srgb, #ffffff 58%, transparent);
   --pane-sheen: linear-gradient(160deg, rgba(255, 255, 255, .7), rgba(255, 255, 255, .22) 40%, rgba(255, 255, 255, .06));
   --raised: rgba(255, 255, 255, .62);
   --raised-2: rgba(255, 255, 255, .9);
@@ -161,6 +166,30 @@
   --shadow: 0 16px 34px -22px rgba(30, 36, 70, .36), 0 2px 6px -3px rgba(30, 36, 70, .12);
   --shadow-float: 0 18px 40px -18px rgba(30, 36, 70, .4), 0 3px 10px -5px rgba(30, 36, 70, .16);
   --scrim: rgba(30, 34, 52, .3);
+  --glow-opacity: .85;
+}
+
+/*
+ * How thick the glass is. Frosted is the default; the choice lives on the root
+ * (Settings > Theme) and everything above is worked out from these four.
+ */
+:root {
+  --tint-a: 72%;
+  --strong-a: 88%;
+  --pane-a: 58%;
+  --blur: 24px;
+}
+:root[data-glass="clear"] {
+  --tint-a: 52%;
+  --strong-a: 78%;
+  --pane-a: 38%;
+  --blur: 18px;
+}
+:root[data-glass="matte"] {
+  --tint-a: 92%;
+  --strong-a: 96%;
+  --pane-a: 86%;
+  --blur: 30px;
 }
 
 :root {
@@ -539,12 +568,11 @@ h1, h2, h3 { letter-spacing: -.02em; }
 /* ================================= dock ================================= */
 
 /*
- * The navigation, after the liquid-glass engine's spring dock: a glass bar of
- * the main pages and a round More key beside it. A droplet of glass - the
- * bubble - sits on the current page. Press and it follows the finger on a
- * spring, stretches with its speed and lands on the nearest page. The bar's
- * own icons are masked out from under it and a magnified copy is shown in
- * their place, which is how a lens can enlarge the words beneath it.
+ * The navigation: a glass bar of the main pages and a round More key beside
+ * it, floating over the foot of the screen. A capsule marks the page you are
+ * on. Press and it lifts out of the bar as a lens; drag and it follows the
+ * finger like a drop of liquid - app.js works out every frame of that and
+ * hands it over as --x, --w and the two scales.
  */
 .dock {
   position: fixed;
@@ -563,7 +591,7 @@ h1, h2, h3 { letter-spacing: -.02em; }
 .dock-solo,
 .dock-more { pointer-events: auto; }
 .dock *,
-.dock-more * { -webkit-user-select: none; user-select: none; }
+.dock-more * { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 
 .dock-bar {
   position: relative;
@@ -576,23 +604,11 @@ h1, h2, h3 { letter-spacing: -.02em; }
   align-items: stretch;
   border-radius: 999px;
   touch-action: none;
-  cursor: grab;
-  transition: height .32s var(--spring), padding .32s var(--spring);
 }
-.dock-bar.pressing { cursor: grabbing; }
-
-/* the bar's own keys; whatever sits under the bubble is masked away */
-.dock-base {
-  display: flex;
-  align-items: stretch;
-  height: 100%;
-  translate: var(--lg-px, 0) var(--lg-py, 0);
-  -webkit-mask-image: linear-gradient(90deg, #000 0, #000 var(--b0, 0px), transparent var(--b1, 0px), transparent var(--b2, 0px), #000 var(--b3, 0px), #000 100%);
-  mask-image: linear-gradient(90deg, #000 0, #000 var(--b0, 0px), transparent var(--b1, 0px), transparent var(--b2, 0px), #000 var(--b3, 0px), #000 100%);
-}
-.dock-item,
-.dock-lens-item {
-  flex: 0 0 auto;
+.dock-item {
+  position: relative;
+  z-index: 2;
+  flex: 0 1 72px;
   width: 72px;
   min-width: 0;
   display: flex;
@@ -601,77 +617,89 @@ h1, h2, h3 { letter-spacing: -.02em; }
   justify-content: center;
   gap: 3px;
   padding: 0 2px;
-  font-size: 10.5px;
-  font-weight: 650;
-  line-height: 1.15;
-  transition: width .32s var(--spring);
-}
-.dock-item {
-  position: relative;
   border: 0;
   border-radius: 999px;
   background: none;
   cursor: pointer;
   color: var(--muted);
-  font-family: inherit;
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 650;
+  line-height: 1.15;
+  transition: color .25s var(--glide);
 }
-.dock-item svg,
-.dock-lens-item svg { width: 22px; height: 22px; flex: none; }
-.dock-item span,
-.dock-lens-item span { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dock-item svg {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  transition: transform .4s var(--spring), color .25s var(--glide);
+}
+.dock-item span {
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: transform .4s var(--spring);
+}
+.dock-item.active,
 .dock-item.under { color: var(--text); }
+.dock-item.active svg,
+.dock-item.under svg { color: var(--accent-text); }
+/* what is under the lens swells, the way a lens enlarges it */
+.dock-item.under svg { transform: translateY(-1px) scale(1.2); }
+.dock-item.under span { transform: scale(1.06); }
 
-/* the bubble, and the magnified copy of the bar it carries */
-.dock-bubble {
+/* the capsule under the current page, and the lens it becomes under a finger */
+.dock-thumb {
   position: absolute;
-  z-index: 3;
-  top: 0;
+  z-index: 1;
+  top: 5px;
+  bottom: 5px;
   left: 0;
-  width: 72px;
-  height: calc(var(--dock-h) - 10px);
+  width: var(--w, 72px);
   border-radius: 999px;
+  transform: translate3d(var(--x, 0px), 0, 0) scale(var(--sx, 1), var(--sy, 1));
+  background: linear-gradient(180deg, rgba(255, 255, 255, .13), rgba(255, 255, 255, .05));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .16), inset 0 0 0 1px rgba(255, 255, 255, .06);
+  opacity: 0;
   pointer-events: none;
   will-change: transform, width;
-  transition: opacity .22s var(--glide);
-  /* the frosted droplet, for when there is no WebGL to draw the real one */
-  background: linear-gradient(180deg, rgba(255, 255, 255, .16), rgba(255, 255, 255, .04)), color-mix(in srgb, var(--brand) 18%, transparent);
+  /* where it is and how long it is are set frame by frame; only the lift,
+     and the change of material that comes with it, are eased here */
+  transition: opacity .25s var(--glide), top .36s var(--spring), bottom .36s var(--spring),
+              left .36s var(--spring), right .36s var(--spring),
+              background .25s var(--glide), box-shadow .25s var(--glide);
+}
+:root[data-theme="light"] .dock-thumb {
+  background: linear-gradient(180deg, #ffffff, rgba(255, 255, 255, .72));
+  box-shadow: 0 2px 8px -2px rgba(30, 36, 70, .22), inset 0 0 0 1px rgba(20, 24, 40, .05);
+}
+.dock-thumb.on { opacity: 1; }
+/* lifted: a clear drop standing proud of the bar, bright along its top edge,
+   brightening and deepening the colour of whatever it passes over */
+.dock-thumb.lifted {
+  z-index: 3;
+  top: -7px;
+  bottom: -7px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, .16), rgba(255, 255, 255, .03) 46%, rgba(255, 255, 255, .09));
+  -webkit-backdrop-filter: saturate(170%) brightness(1.14);
+  backdrop-filter: saturate(170%) brightness(1.14);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, .45),
-    inset 0 0 0 1px rgba(255, 255, 255, .16),
-    inset 0 -6px 12px -8px rgba(255, 255, 255, .25),
-    0 8px 18px -10px rgba(0, 0, 0, .55);
+    0 14px 28px -12px rgba(0, 0, 0, .6),
+    0 2px 6px -2px rgba(0, 0, 0, .3),
+    inset 0 1.5px 0 rgba(255, 255, 255, .6),
+    inset 0 0 0 1px rgba(255, 255, 255, .2),
+    inset 0 -8px 14px -8px rgba(255, 255, 255, .3),
+    inset 0 10px 16px -12px rgba(255, 255, 255, .22);
 }
-:root[data-theme="light"] .dock-bubble {
-  background: linear-gradient(180deg, rgba(255, 255, 255, .95), rgba(255, 255, 255, .55));
-  box-shadow: inset 0 1px 0 #ffffff, inset 0 0 0 1px rgba(20, 24, 40, .08), 0 8px 18px -10px rgba(30, 36, 70, .35);
+:root[data-theme="light"] .dock-thumb.lifted {
+  background: linear-gradient(180deg, rgba(255, 255, 255, .7), rgba(255, 255, 255, .25) 46%, rgba(255, 255, 255, .5));
+  box-shadow:
+    0 14px 28px -12px rgba(30, 36, 70, .4),
+    inset 0 1.5px 0 #ffffff,
+    inset 0 0 0 1px rgba(255, 255, 255, .8),
+    inset 0 -8px 14px -8px rgba(20, 24, 40, .12);
 }
-.dock-bubble.off { opacity: 0; }
-.dock-lens {
-  position: absolute;
-  inset: 0;
-  overflow: hidden;
-  border-radius: inherit;
-  -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 14%, #000 86%, transparent 100%);
-  mask-image: linear-gradient(90deg, transparent 0%, #000 14%, #000 86%, transparent 100%);
-}
-.dock-lens-track {
-  position: absolute;
-  top: 0;
-  left: 0;
-  display: flex;
-  align-items: stretch;
-  will-change: transform;
-}
-.dock-lens-item { color: var(--text); font-weight: 720; }
-.dock-lens-item svg { color: var(--accent-text); }
-
-/* scrolling down the page folds the dock to its icons; scrolling up opens it */
-.dock.is-compact { --dock-h: 52px; }
-.dock.is-compact .dock-bar { padding: 4px; }
-.dock.is-compact .dock-item,
-.dock.is-compact .dock-lens-item { width: 58px; }
-.dock.is-compact .dock-item span,
-.dock.is-compact .dock-lens-item span { display: none; }
 
 /* More: a round key of its own, set apart the way iOS separates search */
 .dock-solo {
@@ -687,7 +715,7 @@ h1, h2, h3 { letter-spacing: -.02em; }
   cursor: pointer;
   color: var(--muted);
   font: inherit;
-  transition: color .24s var(--glide), transform .34s var(--spring), width .32s var(--spring), height .32s var(--spring), flex-basis .32s var(--spring);
+  transition: color .24s var(--glide), transform .34s var(--spring);
 }
 .dock-solo svg { width: 22px; height: 22px; transition: transform .4s var(--spring); }
 .dock-solo.open svg { transform: rotate(90deg); }
@@ -696,8 +724,7 @@ h1, h2, h3 { letter-spacing: -.02em; }
 
 /*
  * The More sheet: the same bar, stood on end. Rows read across - icon, then
- * the whole name - and the bubble slides down them the way it slides along
- * the bar.
+ * the whole name - and the same drop slides down them.
  */
 .dock-more {
   position: fixed;
@@ -709,6 +736,7 @@ h1, h2, h3 { letter-spacing: -.02em; }
   flex-direction: column;
   padding: 6px;
   border-radius: 28px;
+  background: var(--chrome-sheen), var(--tint-strong);
   transform-origin: bottom right;
   opacity: 0;
   transform: scale(.88) translateY(14px);
@@ -724,14 +752,21 @@ h1, h2, h3 { letter-spacing: -.02em; }
   pointer-events: auto;
   transition: opacity .15s linear, transform .42s var(--spring);
 }
-.dock-more-base {
-  display: flex;
-  flex-direction: column;
-  -webkit-mask-image: linear-gradient(180deg, #000 0, #000 var(--b0, 0px), transparent var(--b1, 0px), transparent var(--b2, 0px), #000 var(--b3, 0px), #000 100%);
-  mask-image: linear-gradient(180deg, #000 0, #000 var(--b0, 0px), transparent var(--b1, 0px), transparent var(--b2, 0px), #000 var(--b3, 0px), #000 100%);
+.dock-more .dock-thumb {
+  top: 0;
+  bottom: auto;
+  left: 6px;
+  right: 6px;
+  width: auto;
+  height: var(--h, 46px);
+  border-radius: 22px;
+  transform: translate3d(0, var(--y, 0px), 0) scale(var(--sx, 1), var(--sy, 1));
+  will-change: transform, height;
 }
+.dock-more .dock-thumb.lifted { top: 0; bottom: auto; left: 0; right: 0; }
 .dock-row {
   position: relative;
+  z-index: 2;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -750,29 +785,19 @@ h1, h2, h3 { letter-spacing: -.02em; }
   text-align: start;
   white-space: nowrap;
 }
-.dock-row svg { width: 20px; height: 20px; flex: none; color: var(--muted); }
+.dock-row svg { width: 20px; height: 20px; flex: none; color: var(--muted); transition: transform .4s var(--spring), color .25s var(--glide); }
 .dock-row span { overflow: hidden; text-overflow: ellipsis; }
-.dock-more .dock-bubble { width: auto; height: 46px; border-radius: 22px; }
-.dock-more .dock-lens {
-  -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 12%, #000 88%, transparent 100%);
-  mask-image: linear-gradient(180deg, transparent 0%, #000 12%, #000 88%, transparent 100%);
-}
-.dock-more .dock-lens-track { flex-direction: column; }
-.dock-more .dock-lens-item {
-  width: auto;
-  flex-direction: row;
-  justify-content: flex-start;
-  gap: 12px;
-  padding: 0 16px;
-  font-size: 14px;
-  font-weight: 650;
-}
-.dock-more .dock-lens-item svg { width: 20px; height: 20px; }
+.dock-row.active svg,
+.dock-row.under svg { color: var(--accent-text); }
+.dock-row.under svg { transform: scale(1.18); }
 /* the way out is the one row that is not a page */
 .dock-row[data-page=""],
-.dock-row[data-page=""] svg,
-.dock-lens-item.out,
-.dock-lens-item.out svg { color: var(--danger); }
+.dock-row[data-page=""] svg { color: var(--danger); }
+.dock-more.open .dock-row { animation: dock-row-in .24s var(--glide) both; }
+@keyframes dock-row-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to   { opacity: 1; transform: none; }
+}
 
 /* a wide screen shows every page at once, and the bar moves to the top */
 @media (min-width: 981px) {
@@ -783,10 +808,8 @@ h1, h2, h3 { letter-spacing: -.02em; }
     left: 24px;
     right: 24px;
   }
-  .dock-item,
-  .dock-lens-item { width: 86px; font-size: 11px; }
-  .dock-item svg,
-  .dock-lens-item svg { width: 21px; height: 21px; }
+  .dock-item { flex: 0 1 86px; width: 86px; font-size: 11px; }
+  .dock-item svg { width: 21px; height: 21px; }
   .topbar {
     top: calc(max(14px, env(safe-area-inset-top)) + var(--dock-h) + 12px);
     margin-top: calc(max(14px, env(safe-area-inset-top)) + var(--dock-h) + 12px);
@@ -2751,304 +2774,49 @@ input.search-input:focus {
 }
 
 /*
- * Installed on a phone the page runs under a see-through status bar. A veil
- * of the ground - blurred, fading out downward - keeps whatever scrolls up
- * there from running into the clock. In a browser tab the inset is zero and
- * the veil has no height at all.
+ * The scroll edges. What scrolls towards the header or the dock dissolves
+ * into the ground before it gets there - dimmed and blurred a little more
+ * with every pixel - so a line of a list never runs across the words on a
+ * bar, whatever the glass above it manages to blur. They sit inside the
+ * page's own layer: above its content, below the header; the dock is above
+ * all of it. Installed on a phone the top one also covers the status bar.
  */
-body::before {
+.app::before,
+.app::after {
   content: '';
   position: fixed;
   z-index: 39;
   left: 0;
   right: 0;
+  pointer-events: none;
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+}
+.app::before {
   top: 0;
-  height: env(safe-area-inset-top);
-  pointer-events: none;
-  background: linear-gradient(to bottom, color-mix(in srgb, var(--bg) 80%, transparent), transparent);
-  -webkit-backdrop-filter: blur(14px);
-  backdrop-filter: blur(14px);
-  -webkit-mask-image: linear-gradient(to bottom, #000 55%, transparent);
-  mask-image: linear-gradient(to bottom, #000 55%, transparent);
+  height: calc(max(12px, env(safe-area-inset-top)) + 84px);
+  background: linear-gradient(to bottom,
+    color-mix(in srgb, var(--bg) 92%, transparent) 0%,
+    color-mix(in srgb, var(--bg) 78%, transparent) 55%,
+    transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 62%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 0%, #000 62%, transparent 100%);
 }
-
-/* --------------------- the liquid glass settings ----------------------- */
-
-.lg-panel { margin-top: 16px; }
-.lg-panel-head { margin-bottom: 12px; }
-.lg-panel-title { font-size: 16px; font-weight: 740; letter-spacing: -.01em; margin-bottom: 2px; }
-.lg-status { margin-bottom: 16px; }
-.lg-block { margin-bottom: 16px; }
-.lg-label {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 9px;
-  color: var(--muted);
-  font-size: 12.5px;
-  font-weight: 650;
+.app::after {
+  bottom: 0;
+  height: calc(max(12px, calc(env(safe-area-inset-bottom) - 6px)) + var(--dock-h) + 30px);
+  background: linear-gradient(to top,
+    color-mix(in srgb, var(--bg) 94%, transparent) 0%,
+    color-mix(in srgb, var(--bg) 80%, transparent) 60%,
+    transparent 100%);
+  -webkit-mask-image: linear-gradient(to top, #000 0%, #000 66%, transparent 100%);
+  mask-image: linear-gradient(to top, #000 0%, #000 66%, transparent 100%);
 }
-.lg-custom { height: 22px; padding: 0 9px; font-size: 11px; }
-.lg-presets { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 136px), 1fr)); gap: 8px; }
-.lg-preset {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 44px;
-  padding: 0 14px;
-  border: 0;
-  border-radius: 16px;
-  cursor: pointer;
-  color: var(--text);
-  font: inherit;
-  font-size: 13px;
-  font-weight: 620;
-  text-align: start;
-  background: var(--raised);
-  box-shadow: inset 0 0 0 1px var(--hair);
-  transition: background .2s var(--ease), box-shadow .2s var(--ease), transform .18s var(--spring);
+/* on a wide screen the dock sits above the header, and nothing is at the foot */
+@media (min-width: 981px) {
+  .app::before { height: calc(max(14px, env(safe-area-inset-top)) + var(--dock-h) + 96px); }
+  .app::after { content: none; }
 }
-.lg-preset:hover { background: var(--raised-2); }
-.lg-preset:active { transform: scale(.97); }
-.lg-preset.on {
-  background: color-mix(in srgb, var(--brand) 18%, var(--raised));
-  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--brand) 80%, transparent), 0 8px 18px -10px var(--brand-glow);
-}
-.lg-dot {
-  flex: none;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: radial-gradient(circle at 32% 28%, rgba(255, 255, 255, .7), rgba(255, 255, 255, 0) 55%), var(--dot);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .22), 0 2px 6px rgba(0, 0, 0, .35);
-}
-.lg-seg { display: flex; flex-wrap: wrap; }
-.lg-seg button { flex: 1 1 auto; }
-.lg-group {
-  margin-top: 12px;
-  border-radius: 20px;
-  background: var(--raised);
-  box-shadow: inset 0 0 0 1px var(--hair);
-}
-.lg-group > summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 14px 16px;
-  cursor: pointer;
-  list-style: none;
-  font-size: 13.5px;
-  font-weight: 680;
-  -webkit-user-select: none;
-  user-select: none;
-}
-.lg-group > summary::-webkit-details-marker { display: none; }
-.lg-group > summary::after {
-  content: '';
-  flex: none;
-  width: 8px;
-  height: 8px;
-  margin-inline-end: 4px;
-  border-right: 2px solid var(--muted);
-  border-bottom: 2px solid var(--muted);
-  transform: translateY(-2px) rotate(45deg);
-  transition: transform .25s var(--spring);
-}
-.lg-group[open] > summary::after { transform: translateY(2px) rotate(-135deg); }
-.lg-group-body { display: grid; gap: 14px; padding: 2px 16px 16px; }
-.lg-group-body > .lg-label { margin-bottom: -6px; }
-.lg-slider { display: grid; gap: 6px; cursor: pointer; }
-.lg-slider-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 10px;
-  color: var(--muted);
-  font-size: 12.5px;
-  font-weight: 600;
-}
-.lg-value { color: var(--text); font-size: 12.5px; font-weight: 720; }
-/* a glass track that fills with the accent, and a white drop for a thumb */
-.lg-slider input[type="range"] {
-  --pct: 50%;
-  -webkit-appearance: none;
-  appearance: none;
-  width: 100%;
-  height: 26px;
-  margin: 0;
-  direction: ltr;
-  background: transparent;
-  cursor: pointer;
-}
-.lg-slider input[type="range"]:focus { box-shadow: none; }
-.lg-slider input[type="range"]::-webkit-slider-runnable-track {
-  height: 8px;
-  border-radius: 99px;
-  background: linear-gradient(90deg, var(--brand), var(--brand-2) var(--pct), var(--raised-2) var(--pct));
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, .3);
-}
-.lg-slider input[type="range"]::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  width: 26px;
-  height: 26px;
-  margin-top: -9px;
-  border: 0;
-  border-radius: 50%;
-  background: radial-gradient(circle at 35% 30%, #ffffff, #e8ebf3 70%);
-  box-shadow: 0 3px 9px rgba(0, 0, 0, .38), inset 0 -1px 1px rgba(0, 0, 0, .08);
-}
-.lg-slider input[type="range"]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 4px color-mix(in srgb, var(--brand) 40%, transparent), 0 3px 9px rgba(0, 0, 0, .38); }
-.lg-slider input[type="range"]::-moz-range-track { height: 8px; border-radius: 99px; background: var(--raised-2); }
-.lg-slider input[type="range"]::-moz-range-progress { height: 8px; border-radius: 99px; background: linear-gradient(90deg, var(--brand), var(--brand-2)); }
-.lg-slider input[type="range"]::-moz-range-thumb {
-  width: 26px;
-  height: 26px;
-  border: 0;
-  border-radius: 50%;
-  background: #ffffff;
-  box-shadow: 0 3px 9px rgba(0, 0, 0, .38);
-}
-.lg-switch { font-size: 13px; color: var(--text); }
-.lg-swatches { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; }
-.lg-swatch {
-  width: 30px;
-  height: 30px;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  cursor: pointer;
-  background: radial-gradient(circle at 32% 28%, rgba(255, 255, 255, .55), rgba(255, 255, 255, 0) 55%), var(--sw);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .25), 0 2px 7px rgba(0, 0, 0, .35);
-  transition: transform .18s var(--spring), box-shadow .2s var(--ease);
-}
-.lg-swatch:active { transform: scale(.9); }
-.lg-swatch.on,
-.lg-picker.on { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--brand); }
-.lg-auto {
-  height: 30px;
-  padding: 0 12px;
-  border: 0;
-  border-radius: 999px;
-  cursor: pointer;
-  color: var(--muted);
-  font: inherit;
-  font-size: 12px;
-  font-weight: 650;
-  background: var(--raised-2);
-  box-shadow: inset 0 0 0 1px var(--hair);
-}
-.lg-auto.on { color: var(--text); box-shadow: inset 0 0 0 1.5px var(--brand); }
-.lg-picker {
-  width: 32px;
-  min-height: 0;
-  height: 32px;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  overflow: hidden;
-  cursor: pointer;
-  background: conic-gradient(#ff5a5a, #ffd25a, #5aff8c, #5ad7ff, #8c5aff, #ff5ad7, #ff5a5a);
-  box-shadow: 0 2px 7px rgba(0, 0, 0, .35);
-}
-.lg-picker::-webkit-color-swatch-wrapper { padding: 0; opacity: 0; }
-.lg-picker::-moz-color-swatch { opacity: 0; }
-.lg-foot { margin-top: 16px; }
-
-/* ============================ liquid glass ============================== */
-
-/*
- * Which elements are glass, and what kind (glass.js reads this): a pane in the
- * page is a "card", a small capsule a "pill", the header and the dock a "bar",
- * the round More key an "orb", and the dock's sliding lens a "bubble". It is
- * decided here, beside the layouts, so a list row can be a card on a phone and
- * a line in a table on a desk without the script knowing either layout.
- */
-@property --lg {
-  syntax: '*';
-  inherits: false;
-}
-.card,
-.crow,
-.irow,
-.hero,
-.login-card,
-.list-panel .empty,
-.table-wrap > .empty { --lg: card; }
-.stat-strip .stat { --lg: pill; }
-.topbar,
-.dock-bar,
-.dock-more { --lg: bar; }
-.dock-solo { --lg: orb; }
-.dock-bubble { --lg: bubble; }
-/* a pane inside a pane is drawn by the stylesheet, not glassed twice */
-.card .card,
-.card.soft,
-.hero .card,
-.ribbon .card { --lg: none; }
-@media (min-width: 801px) { .ribbon { --lg: card; } }
-@media (max-width: 800px) { .ribbon .card.stat { --lg: card; } }
-@media (min-width: 761px) { .table-wrap { --lg: card; } }
-@media (max-width: 760px) { tbody tr { --lg: card; } }
-.modal .table-wrap,
-.modal tbody tr { --lg: none; }
-@container list (min-width: 1000px) {
-  .clist { --lg: card; }
-  .clist > .crow { --lg: none; }
-}
-@container list (min-width: 760px) {
-  .ilist { --lg: card; }
-  .ilist > .irow { --lg: none; }
-}
-
-/*
- * With WebGL running, the glass is drawn, not styled: the ground is a canvas,
- * the panes in the page are drawn into a canvas behind their words, and the
- * floating panes into one between the page and the header. A pane the script
- * has taken (data-lg) gives up its own fill, shadow and rim to it.
- */
-.lg-ground,
-.lg-page-wrap,
-.lg-chrome { display: none; }
-html.lg-gl .lg-ground {
-  display: block;
-  position: fixed;
-  left: 0;
-  z-index: 0;
-  pointer-events: none;
-}
-html.lg-gl .lg-page-wrap {
-  display: block;
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  overflow: hidden;
-  pointer-events: none;
-}
-.lg-page { position: absolute; left: 0; top: 0; display: block; }
-html.lg-gl .lg-chrome {
-  display: block;
-  position: fixed;
-  left: 0;
-  top: 0;
-  z-index: 35;
-  pointer-events: none;
-}
-html.lg-gl .bg-glow,
-html.lg-gl .bg-dots { display: none; }
-html.lg-gl [data-lg] {
-  background: transparent !important;
-  box-shadow: none !important;
-  -webkit-backdrop-filter: none !important;
-  backdrop-filter: none !important;
-}
-html.lg-gl [data-lg]::after { content: none !important; }
-/* the picked filter still says so, as a ring inside its glass */
-html.lg-gl .stat-strip .stat.on[data-lg] {
-  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--brand) 72%, transparent), 0 0 18px -6px var(--brand-glow) !important;
-}
-/* the words on the header lean a little with the glass under the pointer */
-.topbar > * { translate: var(--lg-px, 0) var(--lg-py, 0); }
 
 /* ============================ simple (flat) ============================= */
 
@@ -3059,7 +2827,7 @@ html.lg-gl .stat-strip .stat.on[data-lg] {
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
 }
-:root[data-skin="flat"] body::before { content: none; }
+
 :root[data-skin="flat"] .hero { background: var(--pane); }
 
 /* ============================ accessibility ============================= */

@@ -32,6 +32,8 @@
   };
   html.dataset.theme = get('nexv-theme', 'dark');
   html.dataset.skin = get('nexv-skin', 'glass');
+  /* how thick the glass is: clear, frosted or matte */
+  html.dataset.glass = get('nexv-glass-level', 'frosted');
   /* before the stylesheet is applied, so the phone does not paint a black
      bar over the first frame of an installed app */
   var early = document.querySelector('meta[name="theme-color"]');
@@ -130,7 +132,6 @@ setTimeout(function () {
 </script>
 <script src="i18n-core.js"></script>
 <script src="i18n.js"></script>
-<script src="glass.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

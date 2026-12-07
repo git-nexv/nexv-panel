@@ -576,6 +576,8 @@ const state = {
 
 function navigate(page) {
   if (!visiblePages().some((p) => p.id === page)) page = 'dashboard';
+  /* a new page starts at its top, not wherever the last one was left */
+  if (page !== state.page) window.scrollTo(0, 0);
   state.page = page;
   location.hash = page;
   document.getElementById('pageTitle').textContent = t((PAGES.find((p) => p.id === page) || {}).label || '');
@@ -5737,7 +5739,7 @@ async function renderSettings(view) {
     view.append(el('div', { class: 'between', style: 'margin-bottom:16px' }, [
       el('div', { class: 'muted', text: 'How the panel looks on this device.' })
     ]));
-    view.append(el('div', { class: 'card' }, [skinPicker()]), glassSettings());
+    view.append(el('div', { class: 'card' }, [skinPicker()]), glassPicker());
     return;
   }
   const s = await api.get('/settings');
@@ -6025,7 +6027,7 @@ async function renderSettings(view) {
   const tlsWarn = el('div');
   drawCertWarning(tlsWarn);
   panels.TLS.append(tlsWarn, el('div', { class: 'card' }, [tls, saveRow()]));
-  panels.Theme.append(el('div', { class: 'card' }, [skinPicker()]), glassSettings());
+  panels.Theme.append(el('div', { class: 'card' }, [skinPicker()]), glassPicker());
   naming.append(saveRow());
 
   /* ---- Backup ---- */
@@ -9123,6 +9125,10 @@ function buildDock() {
   if (dock.host) dock.host.remove();
   if (dock.more) dock.more.remove();
 
+  const host = el('div', { class: 'dock' });
+  const bar = el('div', { class: 'dock-bar glass' });
+  bar.append(el('span', { class: 'dock-thumb' }));
+
   // on a wide screen every page fits in the bar, so nothing is hidden away
   const wide = WIDE();
   const pages = visiblePages();
@@ -9133,24 +9139,12 @@ function buildDock() {
     : DOCK_PAGES.map((id) => pages.find((p) => p.id === id)).filter(Boolean);
   const rest = pages.filter((p) => !entries.includes(p));
 
-  /*
-   * The bar: its keys, and the bubble that sits on the current one. The bubble
-   * carries a copy of the keys, shown magnified through it, while the keys
-   * themselves are masked out from under it - glass.js does both as it moves.
-   */
-  const host = el('div', { class: 'dock' });
-  const bar = el('div', { class: 'dock-bar glass', role: 'tablist' });
-  const base = el('div', { class: 'dock-base' });
-  const track = el('div', { class: 'dock-lens-track', 'aria-hidden': 'true' });
   for (const page of entries) {
-    const face = `${icon(page.icon, 22)}<span>${page.label}</span>`;
-    base.append(el('button', { class: 'dock-item', type: 'button', role: 'tab', 'data-page': page.id, html: face }));
-    track.append(el('div', { class: 'dock-lens-item', html: face }));
+    bar.append(el('button', {
+      class: 'dock-item', type: 'button', 'data-page': page.id,
+      html: `${icon(page.icon, 22)}<span>${page.label}</span>`
+    }));
   }
-  const bubble = el('div', { class: 'dock-bubble off', 'aria-hidden': 'true' }, [
-    el('div', { class: 'dock-lens' }, [track])
-  ]);
-  bar.append(base, bubble);
 
   const moreItem = el('button', {
     class: 'dock-solo glass', type: 'button', title: 'More', html: icon('more', 22)
@@ -9158,69 +9152,38 @@ function buildDock() {
 
   /* the More sheet is the same bar, stood on end */
   const more = el('div', { class: 'dock-more glass' });
-  const moreBase = el('div', { class: 'dock-more-base' });
-  const moreTrack = el('div', { class: 'dock-lens-track', 'aria-hidden': 'true' });
+  more.append(el('span', { class: 'dock-thumb' }));
+
   const rows = [
     ...rest.map((page) => ({ page: page.id, icon: page.icon, label: page.label })),
     { icon: 'logout', label: 'Sign out', run: () => signOut() }
   ];
   for (const entry of rows) {
-    const face = `${icon(entry.icon, 18)}<span>${entry.label}</span>`;
-    const row = el('button', { class: 'dock-row', type: 'button', 'data-page': entry.page || '', html: face });
+    const row = el('button', {
+      class: 'dock-row', type: 'button', 'data-page': entry.page || '',
+      html: `${icon(entry.icon, 20)}<span>${entry.label}</span>`
+    });
     row.run = entry.run;
-    moreBase.append(row);
-    moreTrack.append(el('div', { class: `dock-lens-item ${entry.page ? '' : 'out'}`.trim(), html: face }));
+    more.append(row);
   }
-  const moreBubble = el('div', { class: 'dock-bubble off', 'aria-hidden': 'true' }, [
-    el('div', { class: 'dock-lens' }, [moreTrack])
-  ]);
-  more.append(moreBase, moreBubble);
 
   host.append(bar);
   if (!wide) host.append(moreItem);
   host.classList.toggle('no-more', wide);
-  host.classList.toggle('is-compact', !wide && dock.compact === true);
   document.body.append(host, more);
-  Object.assign(dock, { host, bar, base, more, moreBase, moreItem, wide });
+  Object.assign(dock, { host, bar, more, moreItem, wide });
 
   moreItem.addEventListener('click', (event) => { event.stopPropagation(); toggleMore(); });
 
-  const pickPage = (item) => {
+  dock.barLens = liquidLens(bar, '.dock-item', 'x', (item) => {
     closeMore();
-    if (item.dataset.page && item.dataset.page !== state.page) navigate(item.dataset.page);
-  };
-  const pickRow = (row) => {
+    if (item.dataset.page !== state.page) navigate(item.dataset.page);
+  });
+  dock.moreLens = liquidLens(more, '.dock-row', 'y', (row) => {
     closeMore();
     if (typeof row.run === 'function') return row.run();
     if (row.dataset.page && row.dataset.page !== state.page) navigate(row.dataset.page);
-  };
-  const indexIn = (container, selector) => () =>
-    [...container.querySelectorAll(selector)].findIndex((n) => n.dataset.page === state.page);
-
-  const Spring = window.NexvGlass && window.NexvGlass.SpringBubble;
-  if (Spring) {
-    dock.barSpring = new Spring(bar, bubble, base, {
-      axis: 'x', selector: '.dock-item', onPick: pickPage, currentIndex: indexIn(base, '.dock-item')
-    });
-    dock.moreSpring = new Spring(more, moreBubble, moreBase, {
-      axis: 'y', selector: '.dock-row', onPick: pickRow, currentIndex: indexIn(moreBase, '.dock-row')
-    });
-  } else {
-    /* glass.js did not load: the keys still work, just without the bubble */
-    const plain = (selector, pick) => (event) => {
-      const item = event.target.closest(selector);
-      if (item) pick(item);
-    };
-    bar.addEventListener('click', plain('.dock-item', pickPage));
-    more.addEventListener('click', plain('.dock-row', pickRow));
-    const still = (container, selector) => ({
-      setActive(idx) {
-        [...container.querySelectorAll(selector)].forEach((n, i) => n.classList.toggle('active', i === idx));
-      }
-    });
-    dock.barSpring = still(base, '.dock-item');
-    dock.moreSpring = still(moreBase, '.dock-row');
-  }
+  });
 
   if (!dock.wired) {
     dock.wired = true;
@@ -9234,34 +9197,10 @@ function buildDock() {
       if (WIDE() !== dock.wide) return rebuildDock();
       syncDock(false);
     });
-    /*
-     * Scrolling down folds the dock to its icons and scrolling back up opens
-     * it again, the engine's compact-on-scroll. Only on a phone: on a wide
-     * screen the bar sits at the top, out of the way of what you read.
-     */
-    let lastY = window.scrollY;
-    window.addEventListener('scroll', () => {
-      const y = window.scrollY;
-      const dy = y - lastY;
-      lastY = y;
-      const allowed = !dock.wide && (!window.NexvGlass || window.NexvGlass.state.compactOnScroll);
-      if (!allowed || y < 60) return setCompact(false);
-      if (dy > 6) setCompact(true);
-      else if (dy < -6) setCompact(false);
-    }, { passive: true });
   }
 }
 
-/** Fold the dock to its icons, or open it back up. */
-function setCompact(on) {
-  if (dock.compact === on || !dock.host) return;
-  dock.compact = on;
-  if (dock.moreOpen && on) closeMore();
-  dock.host.classList.toggle('is-compact', on);
-  if (window.NexvGlass) window.NexvGlass.markMoving(500, 'chrome');
-}
-
-/** Build it again over the top of itself, and put the bubble back. */
+/** Build it again over the top of itself, and put the capsule back. */
 function rebuildDock() {
   buildDock();
   syncDock(false);
@@ -9283,12 +9222,12 @@ function openMore() {
   }
   dock.more.classList.add('open');
   dock.moreItem.classList.add('active', 'open');
-  /* measured once the sheet is laid out, so the bubble lands on its row */
-  requestAnimationFrame(() => {
-    const rows = [...dock.moreBase.querySelectorAll('.dock-row')];
-    dock.moreSpring.setActive(rows.findIndex((r) => r.dataset.page === state.page), false);
-  });
-  if (window.NexvGlass) window.NexvGlass.markMoving(500, 'chrome');
+
+  // bottom row first, so the sheet unrolls up out of the button
+  const rows = Array.from(dock.more.querySelectorAll('.dock-row'));
+  rows.forEach((row, i) => { row.style.animationDelay = `${(rows.length - 1 - i) * 14}ms`; });
+
+  requestAnimationFrame(() => dock.moreLens.select(state.page, false));
 }
 
 function closeMore() {
@@ -9296,19 +9235,324 @@ function closeMore() {
   dock.moreOpen = false;
   dock.more.classList.remove('open');
   dock.moreItem.classList.remove('active', 'open');
-  if (window.NexvGlass) window.NexvGlass.markMoving(400, 'chrome');
 }
 
-/** Put the bubbles on the current page. */
+/** Park both capsules on the current page. */
 function syncDock(animate = true) {
-  if (!dock.barSpring) return;
-  const items = [...dock.base.querySelectorAll('.dock-item')];
-  dock.barSpring.setActive(items.findIndex((n) => n.dataset.page === state.page), animate);
-  const rows = [...dock.moreBase.querySelectorAll('.dock-row')];
-  dock.moreSpring.setActive(rows.findIndex((n) => n.dataset.page === state.page), animate);
+  if (!dock.barLens) return;
+  dock.barLens.select(state.page, animate);
+  dock.moreLens.select(state.page, animate);
   if (dock.wide) return;
   const inBar = isReseller() || DOCK_PAGES.includes(state.page);
   dock.moreItem.classList.toggle('active', dock.moreOpen || !inBar);
+}
+
+/**
+ * The drop of liquid that marks the current item and follows a finger.
+ *
+ * At rest it is a capsule under the current page. Press, and it lifts out of
+ * the bar as a lens, wider than the item it sits on. Drag, and it is pulled
+ * after the finger on a spring - so it trails a little, stretches along the
+ * way it is travelling the faster it goes, thins as it stretches the way a
+ * drop keeps its volume, and overshoots and wobbles when it lands.
+ *
+ * Every frame of that is worked out here rather than left to CSS transitions:
+ * a transition cannot be re-aimed mid-flight without a jolt, and a finger
+ * re-aims it sixty times a second. Coordinates come from layout offsets,
+ * never from rects: the bar's padding and any in-flight transform both throw
+ * a rect off.
+ */
+function liquidLens(container, selector, axis, onPick) {
+  const vertical = axis === 'y';
+  const thumb = container.querySelector('.dock-thumb');
+  const items = () => Array.from(container.querySelectorAll(selector));
+
+  const size = (el2) => (vertical ? el2.offsetHeight : el2.offsetWidth);
+  const start = (el2) => (vertical ? el2.offsetTop : el2.offsetLeft);
+  const centre = (el2) => start(el2) + size(el2) / 2;
+  const calm = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  let activeIdx = -1;
+  let pressing = false;
+  let dragging = false;
+  let pointerId = null;
+  let startPos = 0;
+  let lensSize = 0;
+  let stuckTimer = 0;
+  /*
+   * Item positions cannot change while a finger is down, so they are measured
+   * once on press. Reading offsetLeft inside the animation frame - right after
+   * writing the thumb's transform - forced a synchronous layout of the whole
+   * bar on every frame, which is what made dragging stutter on a desktop.
+   */
+  let held = null;
+
+  /* ---- the drop itself: where it is, how wide, and how it is wobbling ---- */
+  const drop = {
+    pos: 0, vel: 0, target: 0,        // along the bar
+    size: 0, vsize: 0, tsize: 0,      // its length along the bar
+    jelly: 0, vjelly: 0,              // the wobble: + is long and thin, - short and fat
+    placed: false, raf: 0, last: 0
+  };
+
+  const paint = () => {
+    /* stretched by its speed, and thinned by the same amount it lengthens */
+    const stretch = Math.min(0.28, Math.abs(drop.vel) * 0.00042);
+    const along = (1 + stretch) * (1 + drop.jelly);
+    const across = (1 - drop.jelly * 0.75) / Math.sqrt(1 + stretch);
+    thumb.style.setProperty(vertical ? '--y' : '--x', `${drop.pos.toFixed(2)}px`);
+    thumb.style.setProperty(vertical ? '--h' : '--w', `${Math.max(8, drop.size).toFixed(2)}px`);
+    thumb.style.setProperty('--sx', (vertical ? across : along).toFixed(3));
+    thumb.style.setProperty('--sy', (vertical ? along : across).toFixed(3));
+  };
+
+  const frame = (now) => {
+    drop.raf = 0;
+    const dt = Math.min(0.032, Math.max(0.001, (now - drop.last) / 1000));
+    drop.last = now;
+    /* held tighter while a finger leads it, looser when it is left to settle -
+       loose enough to run past where it is going and come back */
+    const k = dragging ? 560 : 400;
+    const c = dragging ? 36 : 24;
+    for (let i = 0; i < 2; i++) {
+      const h = dt / 2;
+      drop.vel += ((drop.target - drop.pos) * k - drop.vel * c) * h;
+      drop.pos += drop.vel * h;
+      drop.vsize += ((drop.tsize - drop.size) * k - drop.vsize * c) * h;
+      drop.size += drop.vsize * h;
+      drop.vjelly += (-drop.jelly * 320 - drop.vjelly * 13) * h;
+      drop.jelly += drop.vjelly * h;
+    }
+    drop.jelly = Math.max(-0.22, Math.min(0.22, drop.jelly));
+
+    const still = Math.abs(drop.target - drop.pos) < 0.05 && Math.abs(drop.vel) < 0.6
+      && Math.abs(drop.tsize - drop.size) < 0.05 && Math.abs(drop.vsize) < 0.6
+      && Math.abs(drop.jelly) < 0.002 && Math.abs(drop.vjelly) < 0.02;
+    if (still) {
+      drop.pos = drop.target; drop.size = drop.tsize;
+      drop.vel = drop.vsize = drop.jelly = drop.vjelly = 0;
+    }
+    paint();
+    if (!still) drop.raf = requestAnimationFrame(frame);
+  };
+
+  const run = () => {
+    if (drop.raf) return;
+    drop.last = performance.now();
+    drop.raf = requestAnimationFrame(frame);
+  };
+
+  /** Send the drop somewhere; `animate` false (or nothing to come from) puts it there. */
+  const moveTo = (pos, length, animate) => {
+    drop.target = pos;
+    drop.tsize = length;
+    if (!animate || !drop.placed || calm()) {
+      cancelAnimationFrame(drop.raf);
+      drop.raf = 0;
+      drop.pos = pos; drop.size = length;
+      drop.vel = drop.vsize = drop.jelly = drop.vjelly = 0;
+      drop.placed = true;
+      paint();
+      return;
+    }
+    run();
+  };
+
+  /** A kick to the wobble: + stretches it first, - squashes it first. */
+  const wobble = (amount) => {
+    if (calm()) return;
+    drop.vjelly += amount;
+    run();
+  };
+
+  const measure = () => items().map((item) => ({ item, start: start(item), size: size(item) }));
+
+  /*
+   * The lowest and highest item CENTRE on the axis. These cannot be read off
+   * the ends of the list: in Persian the bar lays out right to left, so the
+   * first item in the DOM is the one drawn furthest right and the naive
+   * `list[0]` reading of the minimum comes out ABOVE the maximum - which made
+   * every clamp collapse onto one point and the capsule sit still under a
+   * moving finger. Geometry decides, not document order.
+   */
+  const extent = (list) => {
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (const entry of list) {
+      const mid = entry.start + entry.size / 2;
+      if (mid < lo) lo = mid;
+      if (mid > hi) hi = mid;
+    }
+    return { lo, hi };
+  };
+
+  const nearest = (pos) => {
+    const list = held || measure();
+    let best = 0;
+    let dist = Infinity;
+    list.forEach((entry, i) => {
+      const d = Math.abs(entry.start + entry.size / 2 - pos);
+      if (d < dist) { dist = d; best = i; }
+    });
+    return best;
+  };
+
+  /*
+   * The distance between the viewport and the origin offsetLeft/offsetTop are
+   * measured from. Taken once on press - it cannot move while a finger is
+   * down, and reading a rect on every pointermove is another forced layout.
+   */
+  let localOrigin = 0;
+  const readOrigin = () => {
+    const first = items()[0];
+    if (!first) return 0;
+    const box = first.getBoundingClientRect();
+    return vertical ? box.top - first.offsetTop : box.left - first.offsetLeft;
+  };
+  const toLocal = (event) => (vertical ? event.clientY : event.clientX) - localOrigin;
+
+  function select(pageId, animate = true) {
+    const list = items();
+    const idx = list.findIndex((item) => item.dataset.page === pageId);
+    activeIdx = idx;
+    list.forEach((item, i) => item.classList.toggle('active', i === idx));
+    if (idx < 0) { thumb.classList.remove('on'); drop.placed = false; return; }
+    moveTo(start(list[idx]), size(list[idx]), animate);
+    thumb.classList.add('on');
+  }
+
+  container.addEventListener('pointerdown', (event) => {
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    const item = event.target.closest(selector);
+    if (!item) return;
+    /*
+     * A press left over from a gesture that never ended - the browser swallowed
+     * the pointerup, the tab went to the background mid-drag, a second finger
+     * landed - would otherwise sit here holding the bar hostage: every later
+     * tap is read as part of it and nothing happens. Clear it and start fresh.
+     */
+    if (pressing) finish(null, true);
+    const list = items();
+    const i = list.indexOf(item);
+
+    pressing = true;
+    dragging = false;
+    held = measure();
+    pointerId = event.pointerId;
+    try { container.setPointerCapture(event.pointerId); } catch (_) { /* older browsers */ }
+
+    // the lens is wider than the item it sits on, the way iOS draws it
+    localOrigin = readOrigin();
+    lensSize = size(item) * (vertical ? 1.08 : 1.3);
+    startPos = vertical ? event.clientY : event.clientX;
+
+    clearTimeout(stuckTimer);
+    // nobody holds a navigation key for six seconds; if it looks like they are,
+    // the release was lost and the bar should let go of it
+    stuckTimer = setTimeout(() => { if (pressing) finish(null, true); }, 6000);
+
+    /* with no page of this bar current there is nowhere to fly in from */
+    if (activeIdx < 0 || !drop.placed) moveTo(start(item), size(item), false);
+    thumb.classList.add('on', 'lifted');
+    container.classList.add('pressing');
+    moveTo(centre(item) - lensSize / 2, lensSize, true);
+    wobble(-2.4);     // it squashes a little as it is picked up
+    list.forEach((other, k) => other.classList.toggle('under', k === i));
+  });
+
+  container.addEventListener('pointermove', (event) => {
+    if (!pressing || event.pointerId !== pointerId) return;
+    const pos = vertical ? event.clientY : event.clientX;
+    if (!dragging && Math.abs(pos - startPos) > 6) dragging = true;
+    if (!dragging) return;
+    // clamp the lens CENTRE, not its edge: it is wider than an item, so
+    // clamping the edge stops it short of the last one
+    const list = held || measure();
+    const { lo, hi } = extent(list);
+    const at = Math.max(lo, Math.min(hi, toLocal(event)));
+    drop.target = at - lensSize / 2;
+    run();
+    // the drop trails on purpose, the highlight must not: it has to name the
+    // item a release would land on, which is the one under the finger
+    const under = nearest(at);
+    list.forEach((entry, i) => entry.item.classList.toggle('under', i === under));
+    event.preventDefault();
+  });
+
+  function finish(event, cancelled) {
+    if (!pressing || (event && event.pointerId !== pointerId)) return;
+    pressing = false;
+    clearTimeout(stuckTimer);
+    try { if (pointerId !== null) container.releasePointerCapture(pointerId); } catch (_) { /* already gone */ }
+    pointerId = null;
+
+    const list = items();
+    held = null;
+    let idx;
+    if (dragging) {
+      /*
+       * `target` is the finger, `pos` is the drop a few frames behind it. A
+       * quick drag ends while the drop is still in transit, so landing on
+       * `pos` picks whatever it happened to be passing - one item short of
+       * where the finger actually was.
+       */
+      idx = nearest(drop.target + lensSize / 2);
+    } else {
+      const under = event && document.elementFromPoint(event.clientX, event.clientY);
+      idx = list.indexOf((under && under.closest(selector)) || null);
+    }
+
+    const wasDrag = dragging;
+    dragging = false;
+    list.forEach((item) => item.classList.remove('under'));
+    thumb.classList.remove('lifted');
+    container.classList.remove('pressing');
+
+    if (cancelled || idx < 0) {
+      const currentId = list[activeIdx] && list[activeIdx].dataset.page;
+      return select(currentId, true);
+    }
+
+    const picked = list[idx];
+    activeIdx = idx;
+    list.forEach((item, i) => item.classList.toggle('active', i === idx));
+    moveTo(start(picked), size(picked), true);
+    thumb.classList.add('on');
+    wobble(wasDrag ? 3.4 : 2.6);   // and lands like a drop: long, fat, then still
+    if (navigator.vibrate) { try { navigator.vibrate(8); } catch (_) { /* unsupported */ } }
+
+    // let the drop land before the page changes under it
+    setTimeout(() => {
+      try { onPick(picked); } catch (err) { toast(err.message, 'err'); }
+    }, wasDrag ? 140 : 90);
+  }
+
+  container.addEventListener('pointerup', (event) => finish(event, false));
+  container.addEventListener('pointercancel', (event) => finish(event, true));
+  container.addEventListener('lostpointercapture', (event) => { if (pressing) finish(event, false); });
+  container.addEventListener('contextmenu', (event) => event.preventDefault());
+
+  /*
+   * The same press, ended from outside. Pointer capture usually brings the
+   * release back to the bar, but not always: a gesture the browser takes over
+   * for a scroll, a finger lifted over the address bar, an alert stealing the
+   * page. Each of these leaves the bar looking dead until something else
+   * resets it - which is what "I have to press More to get it back" was.
+   */
+  const bail = () => { if (pressing) finish(null, true); };
+  window.addEventListener('pointerup', bail);
+  window.addEventListener('pointercancel', bail);
+  window.addEventListener('blur', bail);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) bail(); });
+
+  // keyboard activation never produces a pointer event
+  container.addEventListener('click', (event) => {
+    if (event.detail !== 0) return;
+    const item = event.target.closest(selector);
+    if (item) onPick(item);
+  });
+
+  return { select };
 }
 
 /* --------------------------------- boot ---------------------------------- *//* --------------------------------- boot ---------------------------------- */
@@ -9392,184 +9636,35 @@ function skinPicker() {
 }
 
 /*
- * The liquid glass, tuned by hand.
+ * How see-through the glass is.
  *
- * Every control here is one of the engine's own (Liquid Glass System v3.0 by
- * HM-dev3): its eight presets, its optics with the same ranges, its colours,
- * its material and light, its springs, its power modes and its dock that
- * folds on scroll. They live in this browser, beside the look, and every
- * change is drawn the moment it is made.
+ * One choice, three answers. The glass itself is the stylesheet's - a blur of
+ * whatever passes behind a pane, a tint and a lit edge - and this only says
+ * how thick the tint is: Clear shows the most of what is behind it, Matte the
+ * least, and is the one to pick for the highest contrast.
  */
-function glassSettings() {
-  const G = window.NexvGlass;
-  const card = el('div', { class: 'card lg-panel' });
-  card.append(el('div', { class: 'lg-panel-head' }, [
-    el('div', { class: 'lg-panel-title', text: 'Liquid glass' }),
-    el('div', { class: 'hint', text: 'Real refraction, colour dispersion and spring physics, after Liquid Glass System by HM-dev3. Kept in this browser.' })
-  ]));
-  if (!G) {
-    card.append(el('div', { class: 'notice warn', text: 'The glass engine did not load in this browser, so the panel uses its plain frosted glass.' }));
-    return card;
-  }
+const GLASS_LEVELS = [
+  { value: 'clear', label: 'Clear' },
+  { value: 'frosted', label: 'Frosted' },
+  { value: 'matte', label: 'Matte' }
+];
 
-  const refreshers = [];
-  const refresh = (st) => { for (const fn of refreshers) fn(st || G.state); };
-  /* listening only while the panel is on the page: once it has been shown and
-     is gone again, the page was left and the listener goes with it */
-  const unsubscribe = G.onChange((st) => {
-    if (card.isConnected) card.dataset.shown = '1';
-    else if (card.dataset.shown) { unsubscribe(); return; }
-    refresh(st);
-  });
+function applyGlass(level) {
+  const id = GLASS_LEVELS.some((g) => g.value === level) ? level : 'frosted';
+  document.documentElement.dataset.glass = id;
+  store.set('nexv-glass-level', id);
+  return id;
+}
 
-  /* what the engine is doing right now, said plainly */
-  const status = el('div', { class: 'notice lg-status' });
-  refreshers.push((st) => {
-    const why = G.active ? '' : G.reason;
-    let kind = 'ok';
-    let text = 'Drawn live with WebGL. Nothing is drawn while nothing moves.';
-    if (why === 'flat') { kind = 'warn'; text = 'The Simple look has no glass. Pick another look above to see these settings at work.'; }
-    else if (why === 'css') { kind = ''; text = 'CSS only: the frosted glass the stylesheet draws, with no WebGL and no refraction.'; }
-    else if (why === 'software') { kind = 'warn'; text = 'This browser is drawing without a graphics card, where live glass would make every scroll stutter - so the frosted CSS glass is used.'; }
-    else if (why === 'slow') { kind = 'warn'; text = 'Live glass was too slow on this device, so the frosted glass is used for now. Pick Eco or Ultra to try again.'; }
-    else if (why === 'reduced') { kind = ''; text = 'This device asks for less transparency, so the panes are solid.'; }
-    else if (why) { kind = 'warn'; text = 'This browser cannot run WebGL here, so the frosted CSS glass is shown instead.'; }
-    status.className = `notice lg-status ${kind}`.trim();
-    status.textContent = t(text);
-  });
-  card.append(status);
-
-  /* a row of capsules, one of which is the current value */
-  const choice = (options, key) => {
-    const box = el('div', { class: 'seg lg-seg' });
-    const buttons = options.map((opt) => el('button', {
-      type: 'button', text: opt.label, title: opt.title || '',
-      onclick: () => G.set({ [key]: opt.value })
-    }));
-    box.append(...buttons);
-    refreshers.push((st) => buttons.forEach((b, i) => b.classList.toggle('active', st[key] === options[i].value)));
-    return box;
-  };
-
-  const slider = (spec) => {
-    const input = el('input', {
-      type: 'range', min: spec.min, max: spec.max, step: spec.step, value: G.state[spec.key], 'aria-label': spec.label
-    });
-    const out = el('span', { class: 'lg-value num' });
-    const paint = (v) => {
-      const n = Number(v);
-      out.textContent = `${n.toFixed(spec.decimals)}${spec.unit || ''}`;
-      input.style.setProperty('--pct', `${(((n - spec.min) / (spec.max - spec.min)) * 100).toFixed(2)}%`);
-    };
-    input.addEventListener('input', () => { paint(input.value); G.set({ [spec.key]: Number(input.value) }); });
-    refreshers.push((st) => {
-      if (document.activeElement !== input) input.value = st[spec.key];
-      paint(st[spec.key]);
-    });
-    return el('label', { class: 'lg-slider' }, [
-      el('span', { class: 'lg-slider-head' }, [el('span', { text: spec.label }), out]),
-      input
-    ]);
-  };
-
-  const toggle = (label, key) => {
-    const box = el('input', { type: 'checkbox' });
-    box.addEventListener('change', () => G.set({ [key]: box.checked }));
-    refreshers.push((st) => { box.checked = !!st[key]; });
-    return el('label', { class: 'switch lg-switch' }, [box, el('span', { class: 'track' }), el('span', { text: label })]);
-  };
-
-  const swatches = (list, key, autoLabel) => {
-    const row = el('div', { class: 'lg-swatches' });
-    let auto = null;
-    if (autoLabel) {
-      auto = el('button', { type: 'button', class: 'lg-auto', text: autoLabel, onclick: () => G.set({ [key]: '' }) });
-      row.append(auto);
-    }
-    const buttons = list.map((hex) => {
-      const b = el('button', { type: 'button', class: 'lg-swatch', title: hex, 'aria-label': hex, style: `--sw:${hex}`, onclick: () => G.set({ [key]: hex }) });
-      row.append(b);
-      return [hex, b];
-    });
-    const picker = el('input', { type: 'color', class: 'lg-picker', title: 'Any colour', 'aria-label': 'Any colour' });
-    picker.addEventListener('input', () => G.set({ [key]: picker.value.toUpperCase() }));
-    row.append(picker);
-    refreshers.push((st) => {
-      const value = (st[key] || '').toUpperCase();
-      for (const [hex, b] of buttons) b.classList.toggle('on', value === hex);
-      if (auto) auto.classList.toggle('on', !value);
-      picker.classList.toggle('on', !!value && !list.includes(value));
-      if (value) picker.value = value.toLowerCase();
-    });
-    return row;
-  };
-
-  const group = (title, children, open) => {
-    const box = el('details', { class: 'lg-group' });
-    if (open) box.open = true;
-    box.append(el('summary', { text: title }), el('div', { class: 'lg-group-body' }, children));
-    return box;
-  };
-  const sliders = (title) => (G.controls.find((g) => g.title === title) || { items: [] }).items.map(slider);
-
-  /* the eight presets, each a dot of its colour and its name */
-  const presets = el('div', { class: 'lg-presets' });
-  const presetButtons = G.presets.map((p) => {
-    const b = el('button', {
-      type: 'button', class: 'lg-preset',
-      onclick: () => { G.applyPreset(p.id); toast(`${t('Glass')}: ${t(p.name)}`); }
-    }, [el('span', { class: 'lg-dot', style: `--dot:${p.dot}` }), el('span', { text: p.name })]);
-    presets.append(b);
-    return [p.id, b];
-  });
-  const custom = el('span', { class: 'lg-custom chip', text: 'Custom' });
-  refreshers.push((st) => {
-    for (const [id, b] of presetButtons) b.classList.toggle('on', st.preset === id);
-    custom.hidden = st.preset !== 'custom';
-  });
-
-  card.append(
-    el('div', { class: 'lg-block' }, [
-      el('div', { class: 'lg-label' }, [el('span', { text: 'Presets' }), custom]),
-      presets
+function glassPicker() {
+  const current = applyGlass(store.get('nexv-glass-level'));
+  return el('div', { class: 'card glass-pick' }, [
+    el('div', { class: 'glass-pick-text' }, [
+      el('strong', { text: 'Glass' }),
+      el('div', { class: 'hint', text: 'How see-through the panes are. Matte has the highest contrast.' })
     ]),
-    el('div', { class: 'lg-block' }, [
-      el('div', { class: 'lg-label', text: 'Power' }),
-      choice([
-        { value: 'eco', label: 'Eco', title: 'Draws only when something changes' },
-        { value: 'ultra', label: 'Ultra', title: 'Sharper, and the droplets keep moving' },
-        { value: 'css', label: 'CSS', title: 'No WebGL: plain frosted glass' }
-      ], 'power')
-    ]),
-    group('Refraction & lens', sliders('Refraction & lens'), true),
-    group('Colour & tint', [
-      el('div', { class: 'lg-label', text: 'Tint' }),
-      swatches(G.tints, 'tint'),
-      el('div', { class: 'lg-label', text: 'Accent' }),
-      swatches(G.accents, 'accent', 'From the look')
-    ], true),
-    group('Material, edge & light', [
-      el('div', { class: 'lg-label', text: 'Surface style' }),
-      choice([
-        { value: -1, label: 'Auto' },
-        { value: 0, label: 'Prism' },
-        { value: 1, label: 'Hydro' },
-        { value: 2, label: 'Velvet' }
-      ], 'surfaceStyle'),
-      ...sliders('Material, edge & light'),
-      toggle('Light follows the pointer', 'followCursor')
-    ], false),
-    group('Motion & spring physics', sliders('Motion & spring physics'), false),
-    group('Dock', [toggle('Fold the dock to icons while scrolling down', 'compactOnScroll')], false),
-    el('div', { class: 'row lg-foot' }, [
-      el('button', {
-        class: 'btn', html: `${icon('refresh')} Reset the glass`,
-        onclick: () => { G.reset(); toast('Glass reset'); }
-      })
-    ])
-  );
-  refresh(G.state);
-  return card;
+    segmented(GLASS_LEVELS, current, (value) => applyGlass(value))
+  ]);
 }
 
 function applyTheme(theme) {
@@ -9836,6 +9931,9 @@ async function boot() {
   });
 
   applySkin(store.get('nexv-skin') || 'glass');
+  applyGlass(store.get('nexv-glass-level'));
+  /* what the WebGL glass of 5.19.20 and 5.20 kept; nothing reads it now */
+  try { localStorage.removeItem('nexv-glass'); localStorage.removeItem('nexv-liquid'); } catch (_) { /* private window */ }
   applyTheme(store.get('nexv-theme') || 'dark');
   hydrateIcons();
   buildDock();
