@@ -3330,7 +3330,7 @@ tbody tr:has(.popup:not([hidden])) { z-index: 40; }
 
 @media (max-width: 980px) {
   .content {
-    padding-bottom: calc(156px + env(safe-area-inset-bottom));
+    padding-bottom: calc(220px + env(safe-area-inset-bottom));
   }
 }
 
@@ -3375,4 +3375,97 @@ tbody tr:has(.popup:not([hidden])) { z-index: 40; }
     min-height: 100dvh;
     min-height: -webkit-fill-available;
   }
+}
+
+/* The liquid-glass shader paints these panes. Their own fill, shadow and
+   ::before would sit on top of it as a square fringe, so they step aside
+   only while the shader is actually running. The Simple skin never sets
+   lg-on, and a browser without WebGL never does either. */
+#lg-stage {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  display: block;
+}
+html.lg-on .hero,
+html.lg-on .login-card,
+html.lg-on .card,
+html.lg-on .ribbon,
+html.lg-on .ribbon .stat,
+html.lg-on .meters .stat,
+html.lg-on .stat-strip .stat {
+  background: transparent !important;
+  background-image: none !important;
+  box-shadow: none !important;
+  border-color: transparent !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+html.lg-on .topbar::before,
+html.lg-on .dock-bar::before,
+html.lg-on .dock-solo::before,
+html.lg-on .dock-more::before,
+html.lg-on .card::before,
+html.lg-on .hero::before,
+html.lg-on .login-card::before,
+html.lg-on .ribbon::before,
+html.lg-on .ribbon .stat::before,
+html.lg-on .meters .stat::before,
+html.lg-on .stat-strip .stat::before,
+html.lg-on tbody tr::before {
+  content: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+@media (max-width: 760px) {
+  html.lg-on .client-table tbody tr {
+    background: transparent !important;
+    background-image: none !important;
+    box-shadow: none !important;
+    border-color: transparent !important;
+  }
+}
+
+.lg-controls { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.lg-presets { display: flex; flex-wrap: wrap; gap: 6px; }
+.lg-presets .btn { padding: 6px 12px; font-size: 12.5px; }
+.lg-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; align-items: center; min-width: 0; }
+.lg-row label { font-size: 13px; }
+.lg-row .num { font-variant-numeric: tabular-nums; color: var(--muted); }
+.lg-row input[type="range"] { grid-column: 1 / -1; width: 100%; margin: 0; accent-color: var(--brand); }
+.lg-tint { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.lg-tint input[type="color"] {
+  width: 36px; height: 36px; padding: 0;
+  border: 1px solid color-mix(in srgb, var(--text) 22%, transparent);
+  border-radius: 999px;
+  background: transparent;
+  overflow: hidden;
+}
+.lg-tint input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; border-radius: 999px; }
+.lg-tint input[type="color"]::-webkit-color-swatch { border: none; border-radius: 999px; }
+
+/* The shader sits behind the page, so a transparent island lets the cards
+   slide under the title in perfect focus. The island and the dock carry
+   their own ground, darker than the page and nearly solid, and only a
+   little of what is behind them gets through. */
+html.lg-on .topbar {
+  background: color-mix(in srgb, color-mix(in srgb, var(--bg) 68%, #000) 96%, transparent) !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+html.lg-on .dock-bar,
+html.lg-on .dock-solo,
+html.lg-on .dock-more {
+  background: color-mix(in srgb, color-mix(in srgb, var(--bg) 58%, #000) 98%, transparent) !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+/* the dock is a grey bar in daylight, and the muted grey disappeared on it */
+:root[data-theme="light"] .dock-item,
+:root[data-theme="light"] .dock-row,
+:root[data-theme="light"] .dock-solo {
+  color: color-mix(in srgb, var(--text) 72%, #000);
 }
