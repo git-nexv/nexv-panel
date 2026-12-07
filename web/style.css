@@ -3463,3 +3463,9 @@ html.lg-on .dock-more {
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
 }
+/* the dock is a grey bar in daylight, and the muted grey disappeared on it */
+:root[data-theme="light"] .dock-item,
+:root[data-theme="light"] .dock-row,
+:root[data-theme="light"] .dock-solo {
+  color: color-mix(in srgb, var(--text) 72%, #000);
+}
