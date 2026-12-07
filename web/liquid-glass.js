@@ -142,8 +142,10 @@
 
       float d = shapeSDF(p, halfExt, effRad, inset, wobble);
       float aa = max(1.35 / max(u_size.y, 24.0), 0.007);
-      float alpha = 1.0 - smoothstep(-aa, aa, d);
-      if (alpha <= 0.001) discard;
+      /* Stay inside the rounded rect. The quad is square, and a soft alpha
+         in the corners reads as a dot or a fringe on a light ground. */
+      if (d > 0.0) discard;
+      float alpha = 1.0 - smoothstep(-aa, 0.0, d);
 
       float minDim = min(u_size.x, u_size.y);
       float bevelPx = mix(5.0, min(26.0, minDim * 0.44), u_bevel);
@@ -623,7 +625,9 @@
         nodes.push(el);
       });
     };
-    add('.topbar, .dock-bar, .dock-solo, .dock-thumb, .dock-more, .hero, .login-card, .meters .stat, .stat-strip .stat');
+    /* the active pill is the bar's own capsule. A refractive lens on top of
+       it redraws the label a second time. */
+    add('.topbar, .dock-bar, .dock-solo, .dock-more, .hero, .login-card, .meters .stat, .stat-strip .stat');
     if (window.matchMedia('(max-width: 800px)').matches) add('.ribbon .stat');
     else add('.ribbon');
     document.querySelectorAll('#view .card').forEach(function (el) {
