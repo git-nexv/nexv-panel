@@ -5660,6 +5660,7 @@ async function renderSettings(view) {
       el('div', { class: 'muted', text: 'How the panel looks on this device.' })
     ]));
     view.append(el('div', { class: 'card' }, [skinPicker()]));
+    view.append(el('div', { class: 'card' }, [liquidGlassControls()]));
     return;
   }
   const s = await api.get('/settings');
@@ -5947,7 +5948,10 @@ async function renderSettings(view) {
   const tlsWarn = el('div');
   drawCertWarning(tlsWarn);
   panels.TLS.append(tlsWarn, el('div', { class: 'card' }, [tls, saveRow()]));
-  panels.Theme.append(el('div', { class: 'card' }, [skinPicker()]));
+  panels.Theme.append(
+    el('div', { class: 'card' }, [skinPicker()]),
+    el('div', { class: 'card' }, [liquidGlassControls()])
+  );
   naming.append(saveRow());
 
   /* ---- Backup ---- */
@@ -9441,6 +9445,7 @@ function applySkin(skin) {
   document.documentElement.dataset.skin = id;
   store.set('nexv-skin', id);
   paintStatusBar();
+  if (window.NEXV_LIQUID) NEXV_LIQUID.sync();
   return id;
 }
 
@@ -9499,10 +9504,112 @@ function skinPicker() {
   ]);
 }
 
+/**
+ * The liquid-glass inspector, under Theme. Each control is one of the
+ * optics the shader actually reads. Moving it saves to this browser and
+ * the panes redraw immediately.
+ */
+function liquidGlassControls() {
+  const glass = window.NEXV_LIQUID;
+  if (!glass) return el('div');
+  const state = glass.state;
+  const presetRow = el('div', { class: 'lg-presets' });
+  const sliders = [];
+
+  const paintPresets = () => {
+    for (const button of presetRow.querySelectorAll('button')) {
+      const on = button.dataset.preset === state.presetId;
+      button.classList.toggle('primary', on);
+      button.setAttribute('aria-pressed', on ? 'true' : 'false');
+    }
+  };
+
+  const format = (control) => {
+    const value = Number(state[control.key]);
+    const shown = value.toFixed(control.decimals);
+    return control.unit ? shown + control.unit : shown;
+  };
+
+  for (const preset of glass.presets) {
+    presetRow.append(el('button', {
+      type: 'button',
+      class: 'btn',
+      'data-preset': preset.id,
+      text: preset.name,
+      onclick: () => {
+        glass.set(Object.assign({ presetId: preset.id }, preset.patch));
+        for (const row of sliders) row.sync();
+        tint.value = state.tint;
+        paintPresets();
+      }
+    }));
+  }
+
+  const stack = el('div', { class: 'lg-controls' });
+  for (const control of glass.controls) {
+    const readout = el('span', { class: 'num', text: format(control) });
+    const range = el('input', {
+      type: 'range',
+      min: String(control.min),
+      max: String(control.max),
+      step: String(control.step),
+      value: String(state[control.key]),
+      'aria-label': control.label,
+      oninput: () => {
+        const patch = { presetId: 'custom' };
+        patch[control.key] = Number(range.value);
+        glass.set(patch);
+        readout.textContent = format(control);
+        paintPresets();
+      }
+    });
+    sliders.push({ sync: () => { range.value = String(state[control.key]); readout.textContent = format(control); } });
+    stack.append(el('div', { class: 'lg-row' }, [
+      el('label', { text: control.label }),
+      readout,
+      range
+    ]));
+  }
+
+  const tint = el('input', {
+    type: 'color',
+    value: /^#[0-9a-fA-F]{6}$/.test(state.tint) ? state.tint : '#ffffff',
+    'aria-label': 'Tint',
+    oninput: () => {
+      glass.set({ presetId: 'custom', tint: tint.value });
+      paintPresets();
+    }
+  });
+
+  paintPresets();
+  return el('div', {}, [
+    el('div', { class: 'hint', style: 'margin-bottom:12px', text: 'Refraction, frost and the other optics. Kept in this browser and applied as you move each control. Simple leaves the panes solid.' }),
+    presetRow,
+    el('div', { class: 'lg-tint', style: 'margin-top:14px' }, [
+      el('label', { text: 'Tint' }),
+      tint
+    ]),
+    stack,
+    el('div', { class: 'row', style: 'margin-top:8px' }, [
+      el('button', {
+        type: 'button', class: 'btn', text: 'Reset glass',
+        onclick: () => {
+          glass.reset();
+          for (const row of sliders) row.sync();
+          tint.value = /^#[0-9a-fA-F]{6}$/.test(state.tint) ? state.tint : '#ffffff';
+          paintPresets();
+          toast('Glass reset');
+        }
+      })
+    ])
+  ]);
+}
+
 function applyTheme(theme) {
   document.documentElement.dataset.theme = theme;
   store.set('nexv-theme', theme);
   paintStatusBar();
+  if (window.NEXV_LIQUID) NEXV_LIQUID.sync();
   const face = document.querySelector('#themeToggle .ts-face');
   if (face) face.innerHTML = icon(theme === 'light' ? 'sun' : 'theme', 14);
   const toggle = document.getElementById('themeToggle');
