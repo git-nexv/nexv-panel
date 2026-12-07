@@ -347,6 +347,15 @@ function fmtDate(ts) {
   } catch (_) { return new Date(ts).toLocaleString(); }
 }
 
+/** The day alone - a list has no room for the minute, and the tooltip has it. */
+function fmtDay(ts) {
+  if (!ts) return t('Never');
+  const locale = (window.NEXV_I18N && window.NEXV_I18N.lang() === 'fa') ? 'fa-IR' : 'en-GB';
+  try {
+    return new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }).format(new Date(ts));
+  } catch (_) { return new Date(ts).toLocaleDateString(); }
+}
+
 /** Just the clock, to the second - "since 10:31:04", not a whole date. */
 function fmtTime(ts) {
   if (!ts) return t('Never');
@@ -2021,8 +2030,7 @@ async function xrayAction(action, button) {
 
 /** Shared table scaffolding: header row, loading state, empty state. */
 function tableShell(view, { intro, addLabel, onAdd }) {
-  view.append(el('div', { class: 'between', style: 'margin-bottom:16px' }, [
-    el('div', { class: 'muted', text: intro }),
+  view.append(pageHead(intro, [
     onAdd ? el('button', { class: 'btn primary', html: `${icon('plus')} ${addLabel}`, onclick: onAdd }) : null
   ]));
   const wrap = el('div', { class: 'table-wrap', style: 'margin-bottom:16px' });
@@ -2472,7 +2480,7 @@ function deleteInbound(inb) {
  * that is where every other name in the subscription is set.
  */
 function infoRowCard() {
-  const card = el('div', { class: 'card', style: 'margin-bottom:16px' });
+  const card = el('div', { class: 'card info-card' });
   const box = el('input', { type: 'checkbox' });
   const sample = el('div', { class: 'link-box', style: 'margin-top:10px' });
   const note = el('div', { class: 'hint', style: 'margin-top:8px' });
@@ -2498,12 +2506,13 @@ function infoRowCard() {
   });
 
   card.append(
-    el('div', { class: 'between' }, [
-      el('div', {}, [
-        el('strong', { text: 'ℹ️ Info line' }),
+    el('div', { class: 'info-head' }, [
+      el('span', { class: 'info-icon', html: icon('logs', 18) }),
+      el('div', { class: 'info-text' }, [
+        el('strong', { text: 'Info line' }),
         el('div', { class: 'muted', text: 'An entry at the top of every subscription that is read, not connected to.' })
       ]),
-      el('label', { class: 'switch' }, [box, el('span', { class: 'track' }), el('span', { class: 'muted', text: t('Show it') })])
+      el('label', { class: 'switch', title: t('Show it') }, [box, el('span', { class: 'track' })])
     ]),
     sample,
     note
@@ -2604,38 +2613,41 @@ async function showProxyHealth(inb) {
   });
 }
 
+/* two letters for each protocol, on a tile of its own colour */
+const PROTOCOL_MARKS = {
+  vless: 'VL', vmess: 'VM', trojan: 'TR', shadowsocks: 'SS', socks: 'S5', http: 'HT',
+  'dokodemo-door': 'DD', wireguard: 'WG', mtproto: 'TG', hysteria2: 'HY', tun: 'TN'
+};
+
 async function renderInbounds(view) {
-  view.append(el('div', { class: 'between', style: 'margin-bottom:16px' }, [
-    el('div', { class: 'muted', text: 'Each inbound is one port and one protocol that clients connect to.' }),
-    el('div', { class: 'row' }, [
-      popupMenu([
-        { label: 'Import an inbound', onClick: importInboundText },
-        'sep',
-        { label: 'Export all URLs', onClick: () => showUrls('links', null) },
-        { label: 'Export all URLs — subscription', onClick: () => showUrls('sub', null) },
-        'sep',
-        { label: 'Reset traffic for all inbounds', danger: true, onClick: () => resetTraffic(null, 'every inbound') }
-      ], { class: 'btn ghost', html: icon('menu'), title: 'Inbound actions' }),
-      el('button', { class: 'btn primary', html: `${icon('plus')} New inbound`, onclick: () => inboundForm(null) })
-    ])
+  view.append(pageHead('Each inbound is one port and one protocol that clients connect to.', [
+    popupMenu([
+      { label: 'Import an inbound', onClick: importInboundText },
+      'sep',
+      { label: 'Export all URLs', onClick: () => showUrls('links', null) },
+      { label: 'Export all URLs — subscription', onClick: () => showUrls('sub', null) },
+      'sep',
+      { label: 'Reset traffic for all inbounds', danger: true, onClick: () => resetTraffic(null, 'every inbound') }
+    ], { class: 'btn icon ghost', html: icon('menu'), title: 'Inbound actions' }),
+    el('button', { class: 'btn primary', html: `${icon('plus')} New inbound`, onclick: () => inboundForm(null) })
   ]));
 
+  const list = el('div', { class: 'ilist' });
+  list.innerHTML = '<div class="list-wait"><div class="skeleton"></div><div class="skeleton"></div></div>';
+  view.append(el('div', { class: 'list-panel' }, [list]));
+
   /*
-   * The info line sits above the inbounds because that is what it looks like
+   * The info line sits under the inbounds because that is what it looks like
    * to whoever receives it - one more entry in their server list - while not
    * being an inbound at all: nothing listens for it, it is one of the real
    * ones wearing a different name.
    */
   view.append(infoRowCard());
 
-  const wrap = el('div', { class: 'table-wrap', style: 'margin-bottom:16px' });
-  wrap.innerHTML = '<div class="empty"><div class="skeleton" style="height:120px"></div></div>';
-  view.append(wrap);
-
   await loadProtocols();
   state.inbounds = await api.get('/inbounds');
   if (!state.inbounds.length) {
-    return emptyState(wrap, 'No inbounds yet. Create one to start accepting connections.');
+    return emptyState(list, 'No inbounds yet. Create one to start accepting connections.');
   }
 
   /*
@@ -2650,64 +2662,69 @@ async function renderInbounds(view) {
   }
   const mtFor = (id) => (mt.inbounds || []).find((x) => x.id === id) || null;
 
-  const table = el('table');
-  table.innerHTML = `<thead><tr>
-    <th>Name</th><th>Protocol</th><th>Port</th><th>Transport</th>
-    <th>Clients</th><th>Traffic</th><th>Status</th><th></th>
-  </tr></thead>`;
-  const tbody = el('tbody');
+  list.innerHTML = '';
+  list.append(el('div', { class: 'list-head', 'aria-hidden': 'true' },
+    ['Inbound', 'Clients', 'Traffic', 'Status', ''].map((name) => el('span', { text: name }))));
 
   for (const inb of state.inbounds) {
     const proxy = inb.protocol === 'mtproto' ? mtFor(inb.id) : null;
+    const off = inb.enable === false;
     /* for a proxy the question is whether its daemon is up, which "Enabled"
        does not answer: an inbound switched on whose service died reads wrong
        every other way of putting it */
     const statusChip = proxy
-      ? (inb.enable === false
+      ? (off
         ? el('span', { class: 'chip', html: '<i></i>Disabled' })
         : el('span', {
           class: `chip ${proxy.running ? 'ok' : 'danger'}`,
           html: `<i></i>${proxy.running ? 'Running' : (proxy.installed ? 'Stopped' : 'Installing…')}`
         }))
-      : el('span', {
-        class: `chip ${inb.enable === false ? '' : 'ok'}`,
-        html: `<i></i>${inb.enable === false ? 'Disabled' : 'Enabled'}`
-      });
+      : el('span', { class: `chip ${off ? '' : 'ok'}`, html: `<i></i>${off ? 'Disabled' : 'Enabled'}` });
 
-    tbody.append(el('tr', {}, [
-      el('td', {}, [el('strong', { text: inb.remark })]),
-      el('td', {}, [el('span', { class: 'chip brand', text: inb.protocol })]),
-      el('td', { class: 'mono', text: String(inb.port) }),
-      el('td', { class: 'muted', text: proxy
-        ? `FakeTLS · ${proxy.domain || '—'}`
-        : `${inb.network}${inb.security !== 'none' ? ` · ${inb.security}` : ''}` }),
-      el('td', { text: proxy ? '—'
-        : inb.resellerCount
-          ? `${inb.clientCount} + ${inb.resellerCount}`
-          : String(inb.clientCount),
-      title: inb.resellerCount ? `${inb.resellerCount} belong to admin panels` : '' }),
-      el('td', { class: 'muted num', text: proxy ? '—' : bytes(inb.up + inb.down) }),
-      el('td', {}, [statusChip]),
-      el('td', {}, [el('div', { class: 'row-actions' }, [
-        proxy ? el('button', {
-          class: 'btn icon ghost', title: 'Telegram link and QR', html: icon('qr'),
-          onclick: () => showProxyLink(inb, proxy)
-        }) : null,
+    const transport = proxy
+      ? `FakeTLS · ${proxy.domain || '—'}`
+      : `${inb.network}${inb.security && inb.security !== 'none' ? ` · ${inb.security}` : ''}`;
+    const clients = proxy ? null : (inb.resellerCount
+      ? `${inb.clientCount} + ${inb.resellerCount}`
+      : String(inb.clientCount));
+
+    list.append(el('div', { class: `irow ${off ? 'is-off' : ''}`, 'data-proto': inb.protocol }, [
+      el('div', { class: 'i-who' }, [
+        el('span', { class: 'i-badge', 'aria-hidden': 'true', text: PROTOCOL_MARKS[inb.protocol] || String(inb.protocol || '?').slice(0, 2).toUpperCase() }),
+        el('div', { class: 'i-id' }, [
+          el('strong', { class: 'i-name user-text', text: inb.remark, title: inb.remark }),
+          el('span', { class: 'i-sub' }, [
+            el('span', { class: 'i-proto', text: inb.protocol }),
+            el('span', { text: transport }),
+            el('span', { class: 'i-port', dir: 'ltr', text: `:${inb.port}` })
+          ])
+        ])
+      ]),
+      el('div', { class: 'i-stat' }, [statusChip]),
+      el('div', { class: 'i-foot' }, [
+      el('div', { class: 'i-cli', title: inb.resellerCount ? t(`${inb.resellerCount} belong to admin panels`) : '' }, clients === null
+        ? [el('span', { class: 'faint', text: '—' })]
+        : [el('span', { class: 'i-ic', html: icon('clients', 15) }), el('b', { class: 'num', text: clients }), el('span', { class: 'i-unit', text: 'clients' })]),
+      el('div', { class: 'i-traffic' }, proxy
+        ? [el('span', { class: 'faint', text: '—' })]
+        : [el('span', { class: 'i-ic', html: icon('activity', 15) }), el('b', { class: 'num', text: bytes(inb.up + inb.down) })]),
+      el('div', { class: 'i-act' }, [
+        proxy ? iconKey('qr', 'Telegram link and QR', () => showProxyLink(inb, proxy)) : null,
         /* only when it is not up: a healthy proxy does not need explaining,
            and a row of buttons that are never pressed is a row nobody reads */
-        proxy && !proxy.running && inb.enable !== false ? el('button', {
-          class: 'btn icon ghost', title: 'Why is it not running?', html: icon('activity'),
-          onclick: () => showProxyHealth(inb)
-        }) : null,
-        el('button', { class: 'btn icon ghost', title: 'Edit', html: icon('edit'), onclick: () => inboundForm(inb) }),
-        el('button', {
-          class: 'btn icon ghost', title: 'Enable / disable', html: icon('power'),
-          onclick: async () => {
+        proxy && !proxy.running && !off ? iconKey('activity', 'Why is it not running?', () => showProxyHealth(inb)) : null,
+        iconKey('edit', 'Edit', () => inboundForm(inb)),
+        onOffSwitch(!off, async (on, revert) => {
+          try {
             const out = await api.post(`/inbounds/${inb.id}/toggle`);
             if (out && out.proxyDown) toast(`${t('The Telegram proxy did not start')}: ${out.proxyDown}`, 'err');
+            else toast(on ? 'Inbound enabled' : 'Inbound disabled');
             render();
+          } catch (err) {
+            revert();
+            toast(err.message, 'err');
           }
-        }),
+        }, 'Enable / disable'),
         /* a proxy has no clients to attach, no URLs to export and no traffic
            to reset - every one of those is an Xray idea */
         popupMenu(proxy ? [
@@ -2726,12 +2743,10 @@ async function renderInbounds(view) {
           { label: 'Reset traffic', onClick: () => resetTraffic(inb.id, `"${inb.remark}"`) },
           'sep',
           { label: 'Delete', danger: true, onClick: () => deleteInbound(inb) }
-        ])
+        ], { class: 'btn icon ghost', title: 'More actions' })
       ])])
     ]));
   }
-  table.append(tbody);
-  mountTable(wrap, table);
 }
 
 /** Does this protocol have per-client accounts at all? */
@@ -2826,6 +2841,7 @@ function tabbed(names) {
         tabs.forEach((t) => t.classList.remove('active'));
         tab.classList.add('active');
         for (const [key, node] of Object.entries(panels)) node.hidden = key !== name;
+        revealTab(bar, tab);
       }
     });
     tabs.push(tab);
@@ -2859,6 +2875,25 @@ function tabbed(names) {
   };
 
   return { wrap, panels, showTab };
+}
+
+/*
+ * Bring a picked tab fully into its strip, centred where the strip allows.
+ *
+ * Settings and the bot have more tabs than a phone is wide, and tapping one
+ * that sat half off the edge left it half off the edge - picked, but reading
+ * as if it had not been. Rects and scrollBy are both physical, so the same
+ * sum is right whichever way the strip reads; scrollIntoView would also have
+ * scrolled the page itself.
+ */
+function revealTab(bar, tab) {
+  if (!bar || !tab || bar.scrollWidth - bar.clientWidth <= 1) return;
+  const strip = bar.getBoundingClientRect();
+  const box = tab.getBoundingClientRect();
+  const offset = (box.left + box.width / 2) - (strip.left + strip.width / 2);
+  if (Math.abs(offset) < 2) return;
+  const still = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  bar.scrollBy({ left: offset, behavior: still ? 'auto' : 'smooth' });
 }
 
 /** Segmented control, the way 3x-ui presents Security and certificate source. */
@@ -3784,20 +3819,51 @@ function purgeClients(scope) {
   });
 }
 
+/*
+ * The heading every list page opens with: one line saying what the page is
+ * for, and the keys that act on the whole list beside it.
+ */
+function pageHead(intro, actions) {
+  return el('div', { class: 'page-head' }, [
+    el('div', { class: 'page-intro', text: intro }),
+    el('div', { class: 'page-actions' }, actions)
+  ]);
+}
+
+/* the first letter of a name, for the round badge in front of it - the first
+   letter a reader would say, so a leading digit or symbol is skipped */
+function initialOf(name) {
+  const chars = [...String(name || '').trim()];
+  const letter = chars.find((ch) => /\p{L}/u.test(ch)) || chars[0] || '?';
+  return letter.toLocaleUpperCase();
+}
+
+/** A round icon key, the shape every row action takes. */
+function iconKey(name, title, onClick, extra = '') {
+  return el('button', { class: `btn icon ghost ${extra}`.trim(), type: 'button', title, html: icon(name), onclick: onClick });
+}
+
+/**
+ * The client list.
+ *
+ * One row per client, built as a row rather than a table so the same element
+ * can be two things: on a phone a card, read top to bottom - who, how much is
+ * left, when it ends, whether it is on right now - and on a wide screen a
+ * line in a table whose columns are drawn by the stylesheet. The width of the
+ * list decides which, not the width of the window, so a desktop with the
+ * sidebar open and a tablet both get whichever actually fits.
+ */
 async function renderClients(view) {
-  view.append(el('div', { class: 'between', style: 'margin-bottom:16px' }, [
-    el('div', { class: 'muted', text: 'Clients of each inbound, with their quota and expiry.' }),
-    el('div', { class: 'row' }, [
-      isReseller() ? null : popupMenu([
-        { label: 'Delete expired clients', danger: true, onClick: () => purgeClients('expired') },
-        { label: 'Delete clients out of quota', danger: true, onClick: () => purgeClients('depleted') },
-        { label: 'Delete expired and out of quota', danger: true, onClick: () => purgeClients('finished') },
-        { label: 'Delete disabled clients', danger: true, onClick: () => purgeClients('disabled') },
-        'sep',
-        { label: 'Delete every client', danger: true, onClick: () => purgeClients('all') }
-      ], { class: 'btn ghost', html: icon('menu'), title: 'Client actions' }),
-      el('button', { class: 'btn primary', html: `${icon('plus')} New client`, onclick: () => clientForm(null) })
-    ])
+  view.append(pageHead('Clients of each inbound, with their quota and expiry.', [
+    isReseller() ? null : popupMenu([
+      { label: 'Delete expired clients', danger: true, onClick: () => purgeClients('expired') },
+      { label: 'Delete clients out of quota', danger: true, onClick: () => purgeClients('depleted') },
+      { label: 'Delete expired and out of quota', danger: true, onClick: () => purgeClients('finished') },
+      { label: 'Delete disabled clients', danger: true, onClick: () => purgeClients('disabled') },
+      'sep',
+      { label: 'Delete every client', danger: true, onClick: () => purgeClients('all') }
+    ], { class: 'btn icon ghost', html: icon('menu'), title: 'Client actions' }),
+    el('button', { class: 'btn primary', html: `${icon('plus')} New client`, onclick: () => clientForm(null) })
   ]));
 
   const stats = el('div', { class: 'stat-strip' });
@@ -3806,14 +3872,15 @@ async function renderClients(view) {
     autocomplete: 'off', spellcheck: 'false'
   });
   const tools = el('div', { class: 'list-tools', hidden: 'hidden' }, [
-    stats,
-    el('div', { class: 'search-box' }, [el('span', { class: 'search-icon', html: icon('search', 16) }), search])
+    el('div', { class: 'search-box' }, [el('span', { class: 'search-icon', html: icon('search', 16) }), search]),
+    stats
   ]);
   view.append(tools);
 
-  const wrap = el('div', { class: 'table-wrap', style: 'margin-bottom:16px' });
-  wrap.innerHTML = '<div class="empty"><div class="skeleton" style="height:120px"></div></div>';
-  view.append(wrap);
+  const list = el('div', { class: 'clist' });
+  const panel = el('div', { class: 'list-panel' }, [list]);
+  list.innerHTML = '<div class="list-wait"><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div></div>';
+  view.append(panel);
 
   await loadProtocols();
   /* a reseller reads the inbound list too now: it comes back as the ones the
@@ -3842,7 +3909,7 @@ async function renderClients(view) {
   if (!isReseller()) {
     const elsewhere = Number((state.status && state.status.counts && state.status.counts.resellerClients) || 0);
     if (elsewhere) {
-      view.append(el('div', { class: 'hint', style: 'margin-bottom:12px' }, [
+      view.append(el('div', { class: 'hint list-note' }, [
         `${elsewhere} ${t('more clients belong to admin panels and are managed there.')} `,
         el('a', {
           href: '#admins', text: t('Open Admins'),
@@ -3852,13 +3919,13 @@ async function renderClients(view) {
     }
   }
 
-  if (!isReseller() && !inbounds.length) return emptyState(wrap, 'Create an inbound first, then add clients to it.');
+  if (!isReseller() && !inbounds.length) return emptyState(list, 'Create an inbound first, then add clients to it.');
   if (!clients.length) {
     tools.hidden = true;
-    return emptyState(wrap, isReseller() ? 'No clients yet. Make your first one.' : 'No clients yet.');
+    return emptyState(list, isReseller() ? 'No clients yet. Make your first one.' : 'No clients yet.');
   }
 
-  /* the summary box, and the same boxes double as filters */
+  /* the summary boxes, which double as the filters */
   let picked = CLIENT_STATES.some((s) => s.id === state.clientFilter) ? state.clientFilter : 'all';
   const buttons = new Map();
   for (const spec of CLIENT_STATES) {
@@ -3869,8 +3936,8 @@ async function renderClients(view) {
       title: spec.id === 'all' ? 'Show everyone' : `Show only the ${spec.label.toLowerCase()} ones`,
       onclick: () => { picked = picked === spec.id ? 'all' : spec.id; state.clientFilter = picked; applyFilter(); }
     }, [
-      el('div', { class: 'stat-num', text: String(count) }),
-      el('div', { class: 'stat-label', text: spec.label })
+      el('span', { class: 'stat-num', text: String(count) }),
+      el('span', { class: 'stat-label', text: spec.label })
     ]);
     buttons.set(spec.id, button);
     stats.append(button);
@@ -3878,12 +3945,18 @@ async function renderClients(view) {
   tools.hidden = false;
 
   const withLinks = (state.protocols && state.protocols.withLinks) || [];
-  const table = el('table', { class: 'client-table' });
-  table.innerHTML = `<thead><tr>
-    <th>Client</th><th>Inbounds</th><th>Now</th><th>Last seen</th><th>Used</th><th>Quota</th>
-    <th>Expires</th><th>Status</th><th></th>
-  </tr></thead>`;
-  const tbody = el('tbody');
+  list.innerHTML = '';
+  list.append(el('div', { class: 'list-head', 'aria-hidden': 'true' },
+    ['Client', 'Inbounds', 'Now', 'Usage', 'Expires', 'Status', ''].map((name) => el('span', { text: name }))));
+
+  /* how the row reads at a glance: the badge, the chip and the bar all say it */
+  const paintState = (row, c, chipNode) => {
+    const st = clientState(c);
+    const chip = CLIENT_CHIPS[st];
+    row.className = `crow s-${st}`;
+    chipNode.className = chip.class;
+    chipNode.innerHTML = `<i></i>${t(chip.label)}`;
+  };
 
   const makeRow = (c) => {
     const used = (c.up || 0) + (c.down || 0);
@@ -3891,91 +3964,114 @@ async function renderClients(view) {
     const percent = quota ? (used / quota) * 100 : 0;
     const left = daysLeft(c.expiryTime);
     const shareable = withLinks.includes(c.protocol) && !!c.link;
+    const statusChip = el('span');
 
-    const chip = CLIENT_CHIPS[clientState(c)];
-    const statusChip = el('span', { class: chip.class, html: `<i></i>${chip.label}` });
+    /* where it lives: the first inbound by name, and how many more there are */
+    const mine = c.inbounds || (c.inboundRemark ? [{ remark: c.inboundRemark, protocol: c.protocol, enable: true }] : []);
+    const where = mine.length
+      ? [mine[0].enable === false ? `${mine[0].remark} (${t('off')})` : mine[0].remark,
+        mine.length > 1 ? el('b', { class: 'c-more', text: `+${mine.length - 1}` }) : null]
+      : [el('span', { class: 'faint', text: 'not attached' })];
 
-    const row = el('tr', {}, [
-      el('td', {}, [
-        el('div', { class: 'cell-stack lead' }, [
-          el('strong', { class: 'user-text', text: c.email }),
-          el('div', { class: 'faint mono sub', text: c.protocol })
+    /* when it ends, said two ways: the date, and what that date means */
+    let ends;
+    let meaning = null;
+    let tone = '';
+    if (waitingToStart(c)) {
+      ends = t('Not started');
+      meaning = `${c.expiryDays} ${t('days on first use')}`;
+    } else if (!c.expiryTime) {
+      ends = t('Never');
+    } else {
+      ends = fmtDay(c.expiryTime);
+      meaning = left > 0 ? `${left} days left` : 'past due';
+      tone = left <= 0 ? 'bad-text' : (clientState(c) === 'soon' && left <= ((state.settings || {}).expireWarnDays || 0) ? 'warn-text' : '');
+    }
+
+    const row = el('div', {}, [
+      el('div', { class: 'c-who' }, [
+        el('span', { class: 'c-av', 'aria-hidden': 'true', text: initialOf(c.email) }),
+        el('div', { class: 'c-id' }, [
+          el('strong', { class: 'c-name user-text', text: c.email, title: c.email }),
+          el('span', { class: 'c-sub' }, [el('span', { class: 'c-proto', text: c.protocol }), el('span', { class: 'c-where' }, where)])
         ])
       ]),
-      el('td', { class: 'muted' }, [inboundCell(c)]),
-      el('td', {}, [liveCell(c)]),
-      el('td', { class: 'muted' }, [lastSeenCell(c)]),
-      el('td', {}, [
-        el('div', { class: 'cell-stack' }, [
-          el('div', { class: 'num', text: bytes(used) }),
-          quota ? el('div', { class: `bar ${percent > 90 ? 'danger' : percent > 70 ? 'warn' : ''}`, html: `<i style="width:${Math.min(100, percent)}%"></i>` }) : null
-        ])
+      el('div', { class: 'c-inb' }, [inboundCell(c)]),
+      el('div', { class: 'c-use' }, [
+        el('div', { class: 'c-use-text' }, [
+          el('b', { class: 'num', text: bytes(used) }),
+          /* the quota is its own left-to-right piece, so a Persian line reads
+             «۱۲٫۴ GB از 50 GB» and never «GB 50 از» */
+          el('span', { class: 'c-of' }, quota
+            ? [t('of'), ' ', el('span', { class: 'num', text: quotaText(c.totalGB) })]
+            : [t('no limit')])
+        ]),
+        el('div', {
+          class: `bar ${quota ? '' : 'open'} ${percent > 90 ? 'danger' : percent > 70 ? 'warn' : ''}`,
+          html: `<i style="width:${quota ? Math.max(2, Math.min(100, percent)) : 100}%"></i>`
+        })
       ]),
-      el('td', { class: 'muted num', text: quotaText(c.totalGB) }),
-      el('td', { class: 'muted' }, [
-        el('div', { class: 'cell-stack' }, [
-          el('div', { text: waitingToStart(c) ? 'Not started' : fmtDate(c.expiryTime) }),
-          waitingToStart(c)
-            ? el('div', { class: 'faint sub', text: `${c.expiryDays} days on first use` })
-            : (left !== null ? el('div', { class: 'faint sub', text: left > 0 ? `${left} days left` : 'past due' }) : null)
-        ])
+      el('div', { class: `c-exp ${meaning ? 'has-left' : ''}`, title: c.expiryTime ? fmtDate(c.expiryTime) : '' }, [
+        el('span', { class: 'c-date', text: ends }),
+        meaning ? el('span', { class: `c-left ${tone}`, text: meaning }) : null
       ]),
-      el('td', {}, [statusChip]),
-      el('td', {}, [el('div', { class: 'row-actions' }, [
-        shareable ? el('button', { class: 'btn icon ghost', title: 'QR code and links', html: icon('qr'), onclick: () => showClientLink(c) }) : null,
-        el('button', {
-          class: 'btn icon ghost', title: 'Copy the subscription link', html: icon('copy'),
-          /* the subscription, not the raw config: it survives the config being
-             changed, carries the quota and expiry back to the app, and is the
-             one link worth giving anybody */
-          onclick: () => copy(c.subLink || c.link)
-        }),
+      el('div', { class: 'c-stat' }, [statusChip]),
+      /* on a card the line saying whether it is on right now and the keys
+         share the foot of it; in the table each is a column of its own */
+      el('div', { class: 'c-foot' }, [liveNow(c), el('div', { class: 'c-act' }, [
+        shareable ? iconKey('qr', 'QR code and links', () => showClientLink(c)) : null,
+        /* the subscription, not the raw config: it survives the config being
+           changed, carries the quota and expiry back to the app, and is the one
+           link worth giving anybody */
+        iconKey('copy', 'Copy the subscription link', () => copy(c.subLink || c.link)),
         /* addresses yes, sites no: which apps somebody opened is the leader's
            to see, not the reseller's */
-        isReseller() ? null : el('button', {
-          class: 'btn icon ghost', title: 'Where its traffic goes',
-          html: icon('activity'), onclick: () => showClientActivity(c)
-        }),
-        el('button', { class: 'btn icon ghost', title: 'Edit', html: icon('edit'), onclick: () => clientForm(c) }),
+        isReseller() ? null : iconKey('activity', 'Where its traffic goes', () => showClientActivity(c), 'wide-only'),
+        iconKey('edit', 'Edit', () => clientForm(c)),
         onOffSwitch(c.enable !== false, async (on, revert) => {
           try {
             await api.post(`/clients/${c.id}/toggle`);
             toast(on ? `${c.email} is on` : `${c.email} is off`);
             c.enable = on;
-            statusChip.className = `chip ${on ? 'ok' : ''}`;
-            statusChip.innerHTML = `<i></i>${on ? 'Active' : 'Disabled'}`;
+            paintState(row, c, statusChip);
+            row.dataset.buckets = CLIENT_STATES.filter((spec) => spec.match(c)).map((spec) => spec.id).join(' ');
           } catch (err) {
             revert();
             toast(err.message, 'err');
           }
         }),
-        el('button', {
-          class: 'btn icon danger', title: 'Delete', html: icon('trash'),
-          onclick: () => confirmDialog(deleteClientAsk(c), async () => {
-            try {
-              const gone = await api.del(`/clients/${c.id}`);
-              toast(gone && gone.refunded
-                ? `Client deleted — ${gone.refunded.toLocaleString()} back`
-                : 'Client deleted');
-              render();
-            } catch (err) { toast(err.message, 'err'); }
-          })
-        })
+        popupMenu([
+          isReseller() ? null : { label: 'Where its traffic goes', onClick: () => showClientActivity(c) },
+          { label: 'Connected addresses', onClick: () => showClientActivity(c, 'Addresses') },
+          shareable ? { label: 'QR code and links', onClick: () => showClientLink(c) } : null,
+          'sep',
+          {
+            label: 'Delete', danger: true,
+            onClick: () => confirmDialog(deleteClientAsk(c), async () => {
+              try {
+                const gone = await api.del(`/clients/${c.id}`);
+                toast(gone && gone.refunded
+                  ? `Client deleted — ${gone.refunded.toLocaleString()} back`
+                  : 'Client deleted');
+                render();
+              } catch (err) { toast(err.message, 'err'); }
+            })
+          }
+        ], { class: 'btn icon ghost', title: 'More actions' })
       ])])
     ]);
+    paintState(row, c, statusChip);
     row.dataset.name = c.email.toLowerCase();
     row.dataset.buckets = CLIENT_STATES.filter((spec) => spec.match(c)).map((spec) => spec.id).join(' ');
     return row;
   };
 
   /*
-   * Filtering hides rows rather than rebuilding the table: a rebuild on every
+   * Filtering hides rows rather than rebuilding the list: a rebuild on every
    * keystroke would cost a round of link building per client and throw away
    * the scroll position while the admin is still typing.
    */
-  const nothing = el('tr', { class: 'filter-empty', hidden: 'hidden' }, [
-    el('td', { colspan: '9', class: 'muted', text: 'No client matches that.' })
-  ]);
+  const nothing = el('div', { class: 'list-empty', hidden: 'hidden', text: 'No client matches that.' });
 
   const matches = (row, needle) => row.dataset.buckets.split(' ').includes(picked)
     && (!needle || row.dataset.name.includes(needle));
@@ -3983,10 +4079,10 @@ async function renderClients(view) {
   function applyFilter() {
     const needle = search.value.trim().toLowerCase();
     let shown = 0;
-    for (const row of tbody.querySelectorAll('tr[data-name]')) {
+    for (const row of list.querySelectorAll('.crow[data-name]')) {
       const ok = matches(row, needle);
       // only touching the rows that actually change: setting `hidden` to what
-      // it already is still makes the browser work out the whole table again
+      // it already is still makes the browser work out the whole list again
       if (row.hidden === ok) row.hidden = !ok;
       if (ok) shown++;
     }
@@ -4000,91 +4096,71 @@ async function renderClients(view) {
    * Five hundred clients is twenty-odd thousand nodes, and building them in
    * one go left the page blank for about three seconds on a phone - the panel
    * looked frozen, because it was. The first chunk goes up straight away and
-   * the rest arrive over the following frames, so the table is readable
+   * the rest arrive over the following frames, so the list is readable
    * immediately and the browser is free to answer a tap in between.
    */
   const FIRST = 30;    // enough to fill a screen, and no more
   const CHUNK = 120;   // then in blocks, with a frame between for anything waiting
   let cursor = 0;
-  let label = null;    // set by mountTable, below
   const buildChunk = () => {
+    if (!list.isConnected && cursor) return;   // the page was left half-built
     const needle = search.value.trim().toLowerCase();
     const frag = document.createDocumentFragment();
-    /* the first pass is deliberately small - what matters is that something
-       readable is up at once. The rest follows in blocks with a frame between
-       them, which keeps the whole list quick to finish while still letting a
-       tap or a keystroke through on the way. */
     const limit = Math.min(clients.length, cursor + (cursor === 0 ? FIRST : CHUNK));
     for (; cursor < limit; cursor++) {
       const row = makeRow(clients[cursor]);
       // decided as it is made, so the first paint is already filtered
       if (!matches(row, needle)) row.hidden = true;
-      if (label) label(row);
       frag.append(row);
     }
-    if (nothing.parentNode === tbody) tbody.insertBefore(frag, nothing);
-    else tbody.append(frag);
+    list.insertBefore(frag, nothing.parentNode === list ? nothing : null);
     if (cursor < clients.length) requestAnimationFrame(buildChunk);
     else applyFilter();   // the counts under the boxes, once everyone is in
   };
 
-  // a keystroke must not run the whole table on every letter
+  // a keystroke must not run the whole list on every letter
   let typing = null;
   search.addEventListener('input', () => {
     clearTimeout(typing);
     typing = setTimeout(applyFilter, 120);
   });
-  table.append(tbody);
+  list.append(nothing);
   buildChunk();
-  /* mountTable labels what is already there and hands back the labeller, so
-     the rows that arrive over the next few frames are built the same way */
-  label = mountTable(wrap, table);
-  tbody.append(nothing);   // after mountTable: it is a notice, not a row with columns
+  hydrateIcons(list);
   applyFilter();
 }
 
-
 /**
- * The green dot 3x-ui shows, plus what it is actually doing: a client counts as
- * live while it is moving traffic or has opened a connection in the last
- * minute, and the addresses it is connected from sit behind the dot.
- */
-function liveCell(client) {
-  const speed = (client.speed && (client.speed.up + client.speed.down)) || 0;
-  const dot = el('span', { class: `live-dot ${client.online ? 'on' : ''}` });
-  const box = el('div', { class: 'live' }, [
-    dot,
-    el('div', {}, [
-      el('div', { class: 'live-rate', text: client.online ? (speed ? `${bytes(speed)}/s` : 'idle') : 'offline' }),
-      client.ipCount
-        ? el('button', {
-          class: `live-ips ${client.overIps ? 'over' : ''}`, type: 'button',
-          title: client.limitIp ? `${client.limitIp} allowed at once` : 'no limit set',
-          text: client.limitIp
-            ? `${client.ipCount} / ${client.limitIp} IP`
-            : `${client.ipCount} IP${client.ipCount > 1 ? 's' : ''}`,
-          onclick: () => showClientActivity(client, 'Addresses')
-        })
-        : null
-    ])
-  ]);
-  return box;
-}
-
-/**
- * When this client last had a connection accepted.
+ * Whether a client is on right now, and since when it has not been.
  *
- * A column of its own rather than a line tucked under "offline": on a phone
- * every column becomes a labelled field in the card, and a value with no label
- * beside five that have one reads as a stray note rather than an answer. An
- * online client's answer is "now", said plainly so the field is never blank.
+ * The green dot 3x-ui shows, plus what it is actually doing: a client counts
+ * as live while it is moving traffic or has opened a connection in the last
+ * minute. Off, the same place says when it was last seen - "3 hours ago" is
+ * what anybody wants from this at a glance; the exact moment is the tooltip.
+ * The addresses it connects from sit behind the dot, and open the list.
  */
-function lastSeenCell(client) {
-  if (client.online) return el('div', { class: 'ok-text', text: 'now' });
-  if (!client.lastSeen) return el('div', { class: 'faint', text: 'never used' });
-  return el('div', { class: 'cell-stack' }, [
-    el('div', { text: ago(client.lastSeen) }),
-    el('div', { class: 'faint sub', text: fmtDate(client.lastSeen) })
+function liveNow(client) {
+  const speed = (client.speed && (client.speed.up + client.speed.down)) || 0;
+  const on = !!client.online;
+  const said = on
+    ? (speed ? `${bytes(speed)}/s` : 'idle')
+    : (client.lastSeen ? ago(client.lastSeen) : 'never used');
+  return el('div', {
+    class: `c-live ${on ? 'on' : ''}`,
+    title: client.lastSeen ? `${t('Last seen')}: ${fmtDate(client.lastSeen)}` : ''
+  }, [
+    el('span', { class: `live-dot ${on ? 'on' : ''}` }),
+    el('span', { class: `live-rate ${on && speed ? 'num' : ''}`, text: said }),
+    client.ipCount
+      ? el('button', {
+        class: `live-ips ${client.overIps ? 'over' : ''}`, type: 'button', dir: 'ltr',
+        title: client.limitIp ? `${client.limitIp} allowed at once` : 'no limit set',
+        text: client.limitIp
+          ? `${client.ipCount}/${client.limitIp} IP`
+          : `${client.ipCount} IP`,
+        onclick: () => showClientActivity(client, 'Addresses')
+      })
+      : null
   ]);
 }
 
@@ -4358,7 +4434,9 @@ async function drawSites(client, into) {
 
   into.append(
     el('div', { class: 'hint', style: 'margin-top:12px', text: 'These are connection counts, not traffic. Xray records which host a connection went to but never how many bytes went through it, so there is no per-site figure to show — one video stream is a single connection carrying gigabytes, while a page of adverts is two hundred carrying almost nothing.' }),
-    data.sniffing ? null : el('div', { class: 'hint', style: 'margin-top:6px', text: 'Sniffing is off on this inbound, so some destinations are addresses rather than names.' }),
+    /* append() writes a null out as the word "null", so the missing line is an
+       empty text node rather than nothing at all */
+    data.sniffing ? '' : el('div', { class: 'hint', style: 'margin-top:6px', text: 'Sniffing is off on this inbound, so some destinations are addresses rather than names.' }),
     el('div', { class: 'row', style: 'margin-top:12px' }, [
       el('button', {
         class: 'btn', text: 'Clear this history',
@@ -5659,7 +5737,7 @@ async function renderSettings(view) {
     view.append(el('div', { class: 'between', style: 'margin-bottom:16px' }, [
       el('div', { class: 'muted', text: 'How the panel looks on this device.' })
     ]));
-    view.append(el('div', { class: 'card' }, [skinPicker()]));
+    view.append(el('div', { class: 'card' }, [skinPicker()]), glassSettings());
     return;
   }
   const s = await api.get('/settings');
@@ -5947,7 +6025,7 @@ async function renderSettings(view) {
   const tlsWarn = el('div');
   drawCertWarning(tlsWarn);
   panels.TLS.append(tlsWarn, el('div', { class: 'card' }, [tls, saveRow()]));
-  panels.Theme.append(el('div', { class: 'card' }, [skinPicker()]));
+  panels.Theme.append(el('div', { class: 'card' }, [skinPicker()]), glassSettings());
   naming.append(saveRow());
 
   /* ---- Backup ---- */
@@ -6735,7 +6813,7 @@ async function adminDetail(id) {
     ]),
     data.ledger.length
       ? el('div', { class: 'section-title', text: 'History' })
-      : null
+      : ''   // append() would print a null as the word "null"
   );
 
   if (data.ledger.length) {
@@ -9045,10 +9123,6 @@ function buildDock() {
   if (dock.host) dock.host.remove();
   if (dock.more) dock.more.remove();
 
-  const host = el('div', { class: 'dock' });
-  const bar = el('div', { class: 'dock-bar glass' });
-  bar.append(el('span', { class: 'dock-thumb' }));
-
   // on a wide screen every page fits in the bar, so nothing is hidden away
   const wide = WIDE();
   const pages = visiblePages();
@@ -9059,12 +9133,24 @@ function buildDock() {
     : DOCK_PAGES.map((id) => pages.find((p) => p.id === id)).filter(Boolean);
   const rest = pages.filter((p) => !entries.includes(p));
 
+  /*
+   * The bar: its keys, and the bubble that sits on the current one. The bubble
+   * carries a copy of the keys, shown magnified through it, while the keys
+   * themselves are masked out from under it - glass.js does both as it moves.
+   */
+  const host = el('div', { class: 'dock' });
+  const bar = el('div', { class: 'dock-bar glass', role: 'tablist' });
+  const base = el('div', { class: 'dock-base' });
+  const track = el('div', { class: 'dock-lens-track', 'aria-hidden': 'true' });
   for (const page of entries) {
-    bar.append(el('button', {
-      class: 'dock-item', type: 'button', 'data-page': page.id,
-      html: `${icon(page.icon, 22)}<span>${page.label}</span>`
-    }));
+    const face = `${icon(page.icon, 22)}<span>${page.label}</span>`;
+    base.append(el('button', { class: 'dock-item', type: 'button', role: 'tab', 'data-page': page.id, html: face }));
+    track.append(el('div', { class: 'dock-lens-item', html: face }));
   }
+  const bubble = el('div', { class: 'dock-bubble off', 'aria-hidden': 'true' }, [
+    el('div', { class: 'dock-lens' }, [track])
+  ]);
+  bar.append(base, bubble);
 
   const moreItem = el('button', {
     class: 'dock-solo glass', type: 'button', title: 'More', html: icon('more', 22)
@@ -9072,42 +9158,69 @@ function buildDock() {
 
   /* the More sheet is the same bar, stood on end */
   const more = el('div', { class: 'dock-more glass' });
-  more.append(el('span', { class: 'dock-thumb' }));
-
+  const moreBase = el('div', { class: 'dock-more-base' });
+  const moreTrack = el('div', { class: 'dock-lens-track', 'aria-hidden': 'true' });
   const rows = [
     ...rest.map((page) => ({ page: page.id, icon: page.icon, label: page.label })),
-    {
-      icon: 'logout',
-      label: 'Sign out',
-      run: () => signOut()
-    }
+    { icon: 'logout', label: 'Sign out', run: () => signOut() }
   ];
   for (const entry of rows) {
-    const row = el('button', {
-      class: 'dock-row', type: 'button', 'data-page': entry.page || '',
-      html: `${icon(entry.icon, 18)}<span>${entry.label}</span>`
-    });
+    const face = `${icon(entry.icon, 18)}<span>${entry.label}</span>`;
+    const row = el('button', { class: 'dock-row', type: 'button', 'data-page': entry.page || '', html: face });
     row.run = entry.run;
-    more.append(row);
+    moreBase.append(row);
+    moreTrack.append(el('div', { class: `dock-lens-item ${entry.page ? '' : 'out'}`.trim(), html: face }));
   }
+  const moreBubble = el('div', { class: 'dock-bubble off', 'aria-hidden': 'true' }, [
+    el('div', { class: 'dock-lens' }, [moreTrack])
+  ]);
+  more.append(moreBase, moreBubble);
 
   host.append(bar);
   if (!wide) host.append(moreItem);
   host.classList.toggle('no-more', wide);
+  host.classList.toggle('is-compact', !wide && dock.compact === true);
   document.body.append(host, more);
-  Object.assign(dock, { host, bar, more, moreItem, wide });
+  Object.assign(dock, { host, bar, base, more, moreBase, moreItem, wide });
 
   moreItem.addEventListener('click', (event) => { event.stopPropagation(); toggleMore(); });
 
-  dock.barLens = liquidLens(bar, '.dock-item', 'x', (item) => {
+  const pickPage = (item) => {
     closeMore();
-    if (item.dataset.page !== state.page) navigate(item.dataset.page);
-  });
-  dock.moreLens = liquidLens(more, '.dock-row', 'y', (row) => {
+    if (item.dataset.page && item.dataset.page !== state.page) navigate(item.dataset.page);
+  };
+  const pickRow = (row) => {
     closeMore();
     if (typeof row.run === 'function') return row.run();
     if (row.dataset.page && row.dataset.page !== state.page) navigate(row.dataset.page);
-  });
+  };
+  const indexIn = (container, selector) => () =>
+    [...container.querySelectorAll(selector)].findIndex((n) => n.dataset.page === state.page);
+
+  const Spring = window.NexvGlass && window.NexvGlass.SpringBubble;
+  if (Spring) {
+    dock.barSpring = new Spring(bar, bubble, base, {
+      axis: 'x', selector: '.dock-item', onPick: pickPage, currentIndex: indexIn(base, '.dock-item')
+    });
+    dock.moreSpring = new Spring(more, moreBubble, moreBase, {
+      axis: 'y', selector: '.dock-row', onPick: pickRow, currentIndex: indexIn(moreBase, '.dock-row')
+    });
+  } else {
+    /* glass.js did not load: the keys still work, just without the bubble */
+    const plain = (selector, pick) => (event) => {
+      const item = event.target.closest(selector);
+      if (item) pick(item);
+    };
+    bar.addEventListener('click', plain('.dock-item', pickPage));
+    more.addEventListener('click', plain('.dock-row', pickRow));
+    const still = (container, selector) => ({
+      setActive(idx) {
+        [...container.querySelectorAll(selector)].forEach((n, i) => n.classList.toggle('active', i === idx));
+      }
+    });
+    dock.barSpring = still(base, '.dock-item');
+    dock.moreSpring = still(moreBase, '.dock-row');
+  }
 
   if (!dock.wired) {
     dock.wired = true;
@@ -9121,10 +9234,34 @@ function buildDock() {
       if (WIDE() !== dock.wide) return rebuildDock();
       syncDock(false);
     });
+    /*
+     * Scrolling down folds the dock to its icons and scrolling back up opens
+     * it again, the engine's compact-on-scroll. Only on a phone: on a wide
+     * screen the bar sits at the top, out of the way of what you read.
+     */
+    let lastY = window.scrollY;
+    window.addEventListener('scroll', () => {
+      const y = window.scrollY;
+      const dy = y - lastY;
+      lastY = y;
+      const allowed = !dock.wide && (!window.NexvGlass || window.NexvGlass.state.compactOnScroll);
+      if (!allowed || y < 60) return setCompact(false);
+      if (dy > 6) setCompact(true);
+      else if (dy < -6) setCompact(false);
+    }, { passive: true });
   }
 }
 
-/** Build it again over the top of itself, and put the capsule back. */
+/** Fold the dock to its icons, or open it back up. */
+function setCompact(on) {
+  if (dock.compact === on || !dock.host) return;
+  dock.compact = on;
+  if (dock.moreOpen && on) closeMore();
+  dock.host.classList.toggle('is-compact', on);
+  if (window.NexvGlass) window.NexvGlass.markMoving(500, 'chrome');
+}
+
+/** Build it again over the top of itself, and put the bubble back. */
 function rebuildDock() {
   buildDock();
   syncDock(false);
@@ -9134,17 +9271,24 @@ function toggleMore() { dock.moreOpen ? closeMore() : openMore(); }
 
 function openMore() {
   dock.moreOpen = true;
+  /* the sheet hangs over the key from whichever side of the screen the key is
+     on: the right in English, the left in Persian, where the dock is mirrored */
   const solo = dock.moreItem.getBoundingClientRect();
-  dock.more.style.right = `${Math.round(window.innerWidth - solo.right)}px`;
-  dock.more.style.left = 'auto';
+  if (solo.left + solo.width / 2 < window.innerWidth / 2) {
+    dock.more.style.left = `${Math.round(solo.left)}px`;
+    dock.more.style.right = 'auto';
+  } else {
+    dock.more.style.right = `${Math.round(window.innerWidth - solo.right)}px`;
+    dock.more.style.left = 'auto';
+  }
   dock.more.classList.add('open');
   dock.moreItem.classList.add('active', 'open');
-
-  // bottom row first, so the sheet unrolls up out of the button
-  const rows = Array.from(dock.more.querySelectorAll('.dock-row'));
-  rows.forEach((row, i) => { row.style.animationDelay = `${(rows.length - 1 - i) * 12}ms`; });
-
-  requestAnimationFrame(() => dock.moreLens.select(state.page, false));
+  /* measured once the sheet is laid out, so the bubble lands on its row */
+  requestAnimationFrame(() => {
+    const rows = [...dock.moreBase.querySelectorAll('.dock-row')];
+    dock.moreSpring.setActive(rows.findIndex((r) => r.dataset.page === state.page), false);
+  });
+  if (window.NexvGlass) window.NexvGlass.markMoving(500, 'chrome');
 }
 
 function closeMore() {
@@ -9152,271 +9296,19 @@ function closeMore() {
   dock.moreOpen = false;
   dock.more.classList.remove('open');
   dock.moreItem.classList.remove('active', 'open');
+  if (window.NexvGlass) window.NexvGlass.markMoving(400, 'chrome');
 }
 
-/** Park both capsules on the current page. */
+/** Put the bubbles on the current page. */
 function syncDock(animate = true) {
-  if (!dock.barLens) return;
-  dock.barLens.select(state.page, animate);
-  dock.moreLens.select(state.page, animate);
+  if (!dock.barSpring) return;
+  const items = [...dock.base.querySelectorAll('.dock-item')];
+  dock.barSpring.setActive(items.findIndex((n) => n.dataset.page === state.page), animate);
+  const rows = [...dock.moreBase.querySelectorAll('.dock-row')];
+  dock.moreSpring.setActive(rows.findIndex((n) => n.dataset.page === state.page), animate);
   if (dock.wide) return;
   const inBar = isReseller() || DOCK_PAGES.includes(state.page);
   dock.moreItem.classList.toggle('active', dock.moreOpen || !inBar);
-}
-
-/**
- * The lens that marks the current item and follows a finger.
- *
- * Pressing lifts it out of the bar and widens it past the item, it then trails
- * the finger by a frame or two, stretches along the direction of travel with
- * its speed, and lands with a jelly bounce. Coordinates come from layout
- * offsets, never from rects: the bar's padding and any in-flight transform
- * both throw a rect off.
- */
-function liquidLens(container, selector, axis, onPick) {
-  const vertical = axis === 'y';
-  const thumb = container.querySelector('.dock-thumb');
-  const items = () => Array.from(container.querySelectorAll(selector));
-
-  const size = (el2) => (vertical ? el2.offsetHeight : el2.offsetWidth);
-  const start = (el2) => (vertical ? el2.offsetTop : el2.offsetLeft);
-  const centre = (el2) => start(el2) + size(el2) / 2;
-
-  let activeIdx = -1;
-  let pressing = false;
-  let dragging = false;
-  let pointerId = null;
-  let startPos = 0;
-  let target = 0;
-  let cur = 0;
-  let last = 0;
-  let lensSize = 0;
-  let raf = 0;
-  let stuckTimer = 0;
-  /*
-   * Item positions cannot change while a finger is down, so they are measured
-   * once on press. Reading offsetLeft inside the animation frame - right after
-   * writing the thumb's transform - forced a synchronous layout of the whole
-   * bar on every frame, which is what made dragging stutter on a desktop.
-   */
-  let held = null;
-
-  const put = (pos, s) => {
-    thumb.style.setProperty(vertical ? '--y' : '--x', `${pos.toFixed(2)}px`);
-    if (s != null) thumb.style.setProperty(vertical ? '--h' : '--w', `${s.toFixed(2)}px`);
-  };
-
-  const measure = () => items().map((item) => ({ item, start: start(item), size: size(item) }));
-
-  /*
-   * The lowest and highest item CENTRE on the axis. These cannot be read off
-   * the ends of the list: in Persian the bar lays out right to left, so the
-   * first item in the DOM is the one drawn furthest right and the naive
-   * `list[0]` reading of the minimum comes out ABOVE the maximum - which made
-   * every clamp collapse onto one point and the capsule sit still under a
-   * moving finger. Geometry decides, not document order.
-   */
-  const extent = (list) => {
-    let lo = Infinity;
-    let hi = -Infinity;
-    for (const entry of list) {
-      const mid = entry.start + entry.size / 2;
-      if (mid < lo) lo = mid;
-      if (mid > hi) hi = mid;
-    }
-    return { lo, hi };
-  };
-
-  const nearest = (pos) => {
-    const list = held || measure();
-    let best = 0;
-    let dist = Infinity;
-    list.forEach((entry, i) => {
-      const d = Math.abs(entry.start + entry.size / 2 - pos);
-      if (d < dist) { dist = d; best = i; }
-    });
-    return best;
-  };
-
-  /*
-   * The distance between the viewport and the origin offsetLeft/offsetTop are
-   * measured from. Taken once on press - it cannot move while a finger is
-   * down, and reading a rect on every pointermove is another forced layout.
-   */
-  let localOrigin = 0;
-  const readOrigin = () => {
-    const first = items()[0];
-    if (!first) return 0;
-    const box = first.getBoundingClientRect();
-    return vertical ? box.top - first.offsetTop : box.left - first.offsetLeft;
-  };
-  const toLocal = (event) => (vertical ? event.clientY : event.clientX) - localOrigin;
-
-  function select(pageId, animate = true) {
-    const list = items();
-    const idx = list.findIndex((item) => item.dataset.page === pageId);
-    activeIdx = idx;
-    list.forEach((item, i) => item.classList.toggle('active', i === idx));
-    if (idx < 0) { thumb.classList.remove('on'); return; }
-    if (!animate) thumb.classList.add('dragging');
-    put(start(list[idx]), size(list[idx]));
-    thumb.classList.add('on');
-    if (!animate) requestAnimationFrame(() => thumb.classList.remove('dragging'));
-  }
-
-  function frame() {
-    // trail the finger instead of snapping to it: this is what reads as liquid
-    cur += (target - cur) * 0.32;
-    const velocity = cur - last;
-    last = cur;
-    const stretch = Math.min(0.24, Math.abs(velocity) * 0.018);
-    thumb.style.setProperty('--sx', (vertical ? 1 - stretch * 0.55 : 1 + stretch).toFixed(3));
-    thumb.style.setProperty('--sy', (vertical ? 1 + stretch : 1 - stretch * 0.55).toFixed(3));
-    put(cur);
-    // the capsule trails on purpose, the highlight must not: it has to name the
-    // item a release would land on, which is the one under the finger
-    const under = nearest(target + lensSize / 2);
-    (held || measure()).forEach((entry, i) => entry.item.classList.toggle('under', i === under));
-    if (pressing) raf = requestAnimationFrame(frame);
-  }
-
-  container.addEventListener('pointerdown', (event) => {
-    if (event.pointerType === 'mouse' && event.button !== 0) return;
-    const item = event.target.closest(selector);
-    if (!item) return;
-    /*
-     * A press left over from a gesture that never ended - the browser swallowed
-     * the pointerup, the tab went to the background mid-drag, a second finger
-     * landed - would otherwise sit here holding the bar hostage: every later
-     * tap is read as part of it and nothing happens. Clear it and start fresh.
-     */
-    if (pressing) finish(null, true);
-    const list = items();
-    const i = list.indexOf(item);
-
-    pressing = true;
-    dragging = false;
-    held = measure();
-    pointerId = event.pointerId;
-    try { container.setPointerCapture(event.pointerId); } catch (_) { /* older browsers */ }
-
-    // the lens is wider than the item it sits on, the way iOS draws it
-    localOrigin = readOrigin();
-    lensSize = size(item) * (vertical ? 1.12 : 1.32);
-    const lensStart = centre(item) - lensSize / 2;
-    startPos = vertical ? event.clientY : event.clientX;
-
-    thumb.classList.remove('release', 'dragging');
-    clearTimeout(stuckTimer);
-    // nobody holds a navigation key for six seconds; if it looks like they are,
-    // the release was lost and the bar should let go of it
-    stuckTimer = setTimeout(() => { if (pressing) finish(null, true); }, 6000);
-    if (activeIdx < 0) put(start(item), size(item));
-    requestAnimationFrame(() => {
-      thumb.classList.add('on', 'lifted');
-      put(lensStart, lensSize);
-    });
-    cur = last = target = lensStart;
-    list.forEach((other, k) => other.classList.toggle('under', k === i));
-  });
-
-  container.addEventListener('pointermove', (event) => {
-    if (!pressing || event.pointerId !== pointerId) return;
-    const pos = vertical ? event.clientY : event.clientX;
-    if (!dragging && Math.abs(pos - startPos) > 6) {
-      dragging = true;
-      thumb.classList.add('dragging');
-      cancelAnimationFrame(raf);
-      raf = requestAnimationFrame(frame);
-    }
-    if (dragging) {
-      // clamp the lens CENTRE, not its edge: it is wider than an item, so
-      // clamping the edge stops it short of the last one
-      const { lo, hi } = extent(held || measure());
-      target = Math.max(lo, Math.min(hi, toLocal(event))) - lensSize / 2;
-      event.preventDefault();
-    }
-  });
-
-  function finish(event, cancelled) {
-    if (!pressing || (event && event.pointerId !== pointerId)) return;
-    pressing = false;
-    clearTimeout(stuckTimer);
-    cancelAnimationFrame(raf);
-    try { if (pointerId !== null) container.releasePointerCapture(pointerId); } catch (_) { /* already gone */ }
-    pointerId = null;
-
-    const list = items();
-    held = null;
-    let idx;
-    if (dragging) {
-      /*
-       * `target` is the finger, `cur` is the capsule a few frames behind it. A
-       * quick drag ends while the capsule is still in transit, so landing on
-       * `cur` picks whatever it happened to be passing - one item short of
-       * where the finger actually was.
-       */
-      idx = nearest(target + lensSize / 2);
-    } else {
-      const under = event && document.elementFromPoint(event.clientX, event.clientY);
-      idx = list.indexOf((under && under.closest(selector)) || null);
-    }
-
-    list.forEach((item) => item.classList.remove('under'));
-    thumb.classList.remove('lifted', 'dragging');
-    thumb.style.setProperty('--sx', 1);
-    thumb.style.setProperty('--sy', 1);
-
-    if (cancelled || idx < 0) {
-      const currentId = list[activeIdx] && list[activeIdx].dataset.page;
-      return select(currentId, true);
-    }
-
-    const picked = list[idx];
-    activeIdx = idx;
-    list.forEach((item, i) => item.classList.toggle('active', i === idx));
-    put(start(picked), size(picked));
-    thumb.classList.add('on');
-    // restart the bounce even when the same item is picked twice
-    thumb.classList.remove('release');
-    void thumb.offsetWidth;
-    thumb.classList.add('release');
-    if (navigator.vibrate) { try { navigator.vibrate(8); } catch (_) { /* unsupported */ } }
-
-    // let the capsule land before the page changes under it
-    const wasDrag = dragging;
-    dragging = false;
-    setTimeout(() => {
-      try { onPick(picked); } catch (err) { toast(err.message, 'err'); }
-    }, wasDrag ? 140 : 90);
-  }
-
-  container.addEventListener('pointerup', (event) => finish(event, false));
-  container.addEventListener('pointercancel', (event) => finish(event, true));
-  container.addEventListener('lostpointercapture', (event) => { if (pressing) finish(event, false); });
-  container.addEventListener('contextmenu', (event) => event.preventDefault());
-
-  /*
-   * The same press, ended from outside. Pointer capture usually brings the
-   * release back to the bar, but not always: a gesture the browser takes over
-   * for a scroll, a finger lifted over the address bar, an alert stealing the
-   * page. Each of these leaves the bar looking dead until something else
-   * resets it - which is what "I have to press More to get it back" was.
-   */
-  const bail = () => { if (pressing) finish(null, true); };
-  window.addEventListener('pointerup', bail);
-  window.addEventListener('pointercancel', bail);
-  window.addEventListener('blur', bail);
-  document.addEventListener('visibilitychange', () => { if (document.hidden) bail(); });
-
-  // keyboard activation never produces a pointer event
-  container.addEventListener('click', (event) => {
-    if (event.detail !== 0) return;
-    const item = event.target.closest(selector);
-    if (item) onPick(item);
-  });
-
-  return { select };
 }
 
 /* --------------------------------- boot ---------------------------------- *//* --------------------------------- boot ---------------------------------- */
@@ -9497,6 +9389,187 @@ function skinPicker() {
     el('div', { class: 'hint', style: 'margin-bottom:12px', text: 'The look is kept in this browser, so each person signing in can have their own. Light and dark stay on the switch up top.' }),
     grid
   ]);
+}
+
+/*
+ * The liquid glass, tuned by hand.
+ *
+ * Every control here is one of the engine's own (Liquid Glass System v3.0 by
+ * HM-dev3): its eight presets, its optics with the same ranges, its colours,
+ * its material and light, its springs, its power modes and its dock that
+ * folds on scroll. They live in this browser, beside the look, and every
+ * change is drawn the moment it is made.
+ */
+function glassSettings() {
+  const G = window.NexvGlass;
+  const card = el('div', { class: 'card lg-panel' });
+  card.append(el('div', { class: 'lg-panel-head' }, [
+    el('div', { class: 'lg-panel-title', text: 'Liquid glass' }),
+    el('div', { class: 'hint', text: 'Real refraction, colour dispersion and spring physics, after Liquid Glass System by HM-dev3. Kept in this browser.' })
+  ]));
+  if (!G) {
+    card.append(el('div', { class: 'notice warn', text: 'The glass engine did not load in this browser, so the panel uses its plain frosted glass.' }));
+    return card;
+  }
+
+  const refreshers = [];
+  const refresh = (st) => { for (const fn of refreshers) fn(st || G.state); };
+  /* listening only while the panel is on the page: once it has been shown and
+     is gone again, the page was left and the listener goes with it */
+  const unsubscribe = G.onChange((st) => {
+    if (card.isConnected) card.dataset.shown = '1';
+    else if (card.dataset.shown) { unsubscribe(); return; }
+    refresh(st);
+  });
+
+  /* what the engine is doing right now, said plainly */
+  const status = el('div', { class: 'notice lg-status' });
+  refreshers.push((st) => {
+    const why = G.active ? '' : G.reason;
+    let kind = 'ok';
+    let text = 'Drawn live with WebGL. Nothing is drawn while nothing moves.';
+    if (why === 'flat') { kind = 'warn'; text = 'The Simple look has no glass. Pick another look above to see these settings at work.'; }
+    else if (why === 'css') { kind = ''; text = 'CSS only: the frosted glass the stylesheet draws, with no WebGL and no refraction.'; }
+    else if (why === 'software') { kind = 'warn'; text = 'This browser is drawing without a graphics card, where live glass would make every scroll stutter - so the frosted CSS glass is used.'; }
+    else if (why === 'slow') { kind = 'warn'; text = 'Live glass was too slow on this device, so the frosted glass is used for now. Pick Eco or Ultra to try again.'; }
+    else if (why === 'reduced') { kind = ''; text = 'This device asks for less transparency, so the panes are solid.'; }
+    else if (why) { kind = 'warn'; text = 'This browser cannot run WebGL here, so the frosted CSS glass is shown instead.'; }
+    status.className = `notice lg-status ${kind}`.trim();
+    status.textContent = t(text);
+  });
+  card.append(status);
+
+  /* a row of capsules, one of which is the current value */
+  const choice = (options, key) => {
+    const box = el('div', { class: 'seg lg-seg' });
+    const buttons = options.map((opt) => el('button', {
+      type: 'button', text: opt.label, title: opt.title || '',
+      onclick: () => G.set({ [key]: opt.value })
+    }));
+    box.append(...buttons);
+    refreshers.push((st) => buttons.forEach((b, i) => b.classList.toggle('active', st[key] === options[i].value)));
+    return box;
+  };
+
+  const slider = (spec) => {
+    const input = el('input', {
+      type: 'range', min: spec.min, max: spec.max, step: spec.step, value: G.state[spec.key], 'aria-label': spec.label
+    });
+    const out = el('span', { class: 'lg-value num' });
+    const paint = (v) => {
+      const n = Number(v);
+      out.textContent = `${n.toFixed(spec.decimals)}${spec.unit || ''}`;
+      input.style.setProperty('--pct', `${(((n - spec.min) / (spec.max - spec.min)) * 100).toFixed(2)}%`);
+    };
+    input.addEventListener('input', () => { paint(input.value); G.set({ [spec.key]: Number(input.value) }); });
+    refreshers.push((st) => {
+      if (document.activeElement !== input) input.value = st[spec.key];
+      paint(st[spec.key]);
+    });
+    return el('label', { class: 'lg-slider' }, [
+      el('span', { class: 'lg-slider-head' }, [el('span', { text: spec.label }), out]),
+      input
+    ]);
+  };
+
+  const toggle = (label, key) => {
+    const box = el('input', { type: 'checkbox' });
+    box.addEventListener('change', () => G.set({ [key]: box.checked }));
+    refreshers.push((st) => { box.checked = !!st[key]; });
+    return el('label', { class: 'switch lg-switch' }, [box, el('span', { class: 'track' }), el('span', { text: label })]);
+  };
+
+  const swatches = (list, key, autoLabel) => {
+    const row = el('div', { class: 'lg-swatches' });
+    let auto = null;
+    if (autoLabel) {
+      auto = el('button', { type: 'button', class: 'lg-auto', text: autoLabel, onclick: () => G.set({ [key]: '' }) });
+      row.append(auto);
+    }
+    const buttons = list.map((hex) => {
+      const b = el('button', { type: 'button', class: 'lg-swatch', title: hex, 'aria-label': hex, style: `--sw:${hex}`, onclick: () => G.set({ [key]: hex }) });
+      row.append(b);
+      return [hex, b];
+    });
+    const picker = el('input', { type: 'color', class: 'lg-picker', title: 'Any colour', 'aria-label': 'Any colour' });
+    picker.addEventListener('input', () => G.set({ [key]: picker.value.toUpperCase() }));
+    row.append(picker);
+    refreshers.push((st) => {
+      const value = (st[key] || '').toUpperCase();
+      for (const [hex, b] of buttons) b.classList.toggle('on', value === hex);
+      if (auto) auto.classList.toggle('on', !value);
+      picker.classList.toggle('on', !!value && !list.includes(value));
+      if (value) picker.value = value.toLowerCase();
+    });
+    return row;
+  };
+
+  const group = (title, children, open) => {
+    const box = el('details', { class: 'lg-group' });
+    if (open) box.open = true;
+    box.append(el('summary', { text: title }), el('div', { class: 'lg-group-body' }, children));
+    return box;
+  };
+  const sliders = (title) => (G.controls.find((g) => g.title === title) || { items: [] }).items.map(slider);
+
+  /* the eight presets, each a dot of its colour and its name */
+  const presets = el('div', { class: 'lg-presets' });
+  const presetButtons = G.presets.map((p) => {
+    const b = el('button', {
+      type: 'button', class: 'lg-preset',
+      onclick: () => { G.applyPreset(p.id); toast(`${t('Glass')}: ${t(p.name)}`); }
+    }, [el('span', { class: 'lg-dot', style: `--dot:${p.dot}` }), el('span', { text: p.name })]);
+    presets.append(b);
+    return [p.id, b];
+  });
+  const custom = el('span', { class: 'lg-custom chip', text: 'Custom' });
+  refreshers.push((st) => {
+    for (const [id, b] of presetButtons) b.classList.toggle('on', st.preset === id);
+    custom.hidden = st.preset !== 'custom';
+  });
+
+  card.append(
+    el('div', { class: 'lg-block' }, [
+      el('div', { class: 'lg-label' }, [el('span', { text: 'Presets' }), custom]),
+      presets
+    ]),
+    el('div', { class: 'lg-block' }, [
+      el('div', { class: 'lg-label', text: 'Power' }),
+      choice([
+        { value: 'eco', label: 'Eco', title: 'Draws only when something changes' },
+        { value: 'ultra', label: 'Ultra', title: 'Sharper, and the droplets keep moving' },
+        { value: 'css', label: 'CSS', title: 'No WebGL: plain frosted glass' }
+      ], 'power')
+    ]),
+    group('Refraction & lens', sliders('Refraction & lens'), true),
+    group('Colour & tint', [
+      el('div', { class: 'lg-label', text: 'Tint' }),
+      swatches(G.tints, 'tint'),
+      el('div', { class: 'lg-label', text: 'Accent' }),
+      swatches(G.accents, 'accent', 'From the look')
+    ], true),
+    group('Material, edge & light', [
+      el('div', { class: 'lg-label', text: 'Surface style' }),
+      choice([
+        { value: -1, label: 'Auto' },
+        { value: 0, label: 'Prism' },
+        { value: 1, label: 'Hydro' },
+        { value: 2, label: 'Velvet' }
+      ], 'surfaceStyle'),
+      ...sliders('Material, edge & light'),
+      toggle('Light follows the pointer', 'followCursor')
+    ], false),
+    group('Motion & spring physics', sliders('Motion & spring physics'), false),
+    group('Dock', [toggle('Fold the dock to icons while scrolling down', 'compactOnScroll')], false),
+    el('div', { class: 'row lg-foot' }, [
+      el('button', {
+        class: 'btn', html: `${icon('refresh')} Reset the glass`,
+        onclick: () => { G.reset(); toast('Glass reset'); }
+      })
+    ])
+  );
+  refresh(G.state);
+  return card;
 }
 
 function applyTheme(theme) {

@@ -14,7 +14,7 @@
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="mask-icon" href="icons/icon-mono.svg" color="#e6eaf3">
 <link rel="manifest" href="manifest.webmanifest">
-<meta name="theme-color" content="#15171c">
+<meta name="theme-color" content="#070912">
 <meta name="application-name" content="NexV Panel">
 <meta name="apple-mobile-web-app-title" content="NexV">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -35,7 +35,7 @@
   /* before the stylesheet is applied, so the phone does not paint a black
      bar over the first frame of an installed app */
   var early = document.querySelector('meta[name="theme-color"]');
-  if (early) early.setAttribute('content', html.dataset.theme === 'light' ? '#e6e3dc' : '#15171c');
+  if (early) early.setAttribute('content', html.dataset.theme === 'light' ? '#eef1f8' : '#070912');
 
   /*
    * Installed on a phone, the browser paints the bar above the page with
@@ -58,10 +58,10 @@
 </script>
 </head>
 <body dir="ltr">
-<!-- the only background there is: a still dot field, and one light that
-     drifts across it. Everything else on the page is glass over these two. -->
+<!-- the only background there is: a fine dot field, and four coloured
+     lights drifting under it. Everything else on the page is glass. -->
 <div class="bg-dots" aria-hidden="true"></div>
-<div class="bg-glow" aria-hidden="true"><i></i></div>
+<div class="bg-glow" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
 <div class="app">
   <main class="main">
     <header class="topbar">
@@ -130,6 +130,7 @@ setTimeout(function () {
 </script>
 <script src="i18n-core.js"></script>
 <script src="i18n.js"></script>
+<script src="glass.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

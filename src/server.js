@@ -425,7 +425,7 @@ function buildAsset(file) {
  * still answers immediately, and every real visitor finds the work done.
  */
 function warmAssets() {
-  const queue = ['app.js', 'i18n.js', 'i18n-core.js', 'style.css']
+  const queue = ['app.js', 'i18n.js', 'i18n-core.js', 'glass.js', 'style.css']
     .map((name) => path.join(WEB_DIR, name))
     .filter((file) => fs.existsSync(file));
   const next = () => {
@@ -496,7 +496,7 @@ function renderPage(file, base) {
   const html = fs.readFileSync(path.join(WEB_DIR, file), 'utf8')
     // static assets are cached for an hour, so an update has to change the URL
     // or browsers keep running the previous panel against the new server
-    .replace(/(href|src)="(app\.js|style\.css|i18n\.js|i18n-core\.js)"/g, `$1="$2?v=${ASSET_VERSION}"`)
+    .replace(/(href|src)="(app\.js|style\.css|i18n\.js|i18n-core\.js|glass\.js)"/g, `$1="$2?v=${ASSET_VERSION}"`)
     .replace(
       '</head>',
       `<base href="${prefix}">\n<script>window.__NEXV_BASE__=${JSON.stringify(prefix)};</script>\n</head>`

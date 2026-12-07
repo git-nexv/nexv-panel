@@ -1573,7 +1573,97 @@ const FA = {
 
   /* ------------------------------ update ------------------------------ */
   'Update': 'به‌روزرسانی',
-  'Check again': 'بررسی دوباره'
+  'Check again': 'بررسی دوباره',
+
+  /* --------------------------- the new lists --------------------------- */
+  'Show everyone': 'نمایش همه',
+  'Usage': 'مصرف',
+  'of': 'از',
+  'no limit': 'بدون محدودیت',
+  'days on first use': 'روز از اولین اتصال',
+  'clients': 'کلاینت',
+  'Connected addresses': 'آدرس‌های متصل',
+  'more clients belong to admin panels and are managed there.': 'کلاینت دیگر متعلق به پنل‌های ادمین است و همان‌جا مدیریت می‌شود.',
+  'Open Admins': 'رفتن به ادمین‌ها',
+  'Telegram link and QR': 'لینک تلگرام و QR',
+  'Info line': 'خط اطلاعات',
+
+  /* --------------------------- liquid glass ---------------------------- */
+  'Real refraction, colour dispersion and spring physics, after Liquid Glass System by HM-dev3. Kept in this browser.':
+    'شکست واقعی نور، پاشیدگی رنگ و فیزیک فنری، بر اساس Liquid Glass System ساختهٔ HM-dev3. در همین مرورگر ذخیره می‌شود.',
+  'The glass engine did not load in this browser, so the panel uses its plain frosted glass.':
+    'موتور شیشه در این مرورگر بارگذاری نشد، برای همین پنل از شیشهٔ مات ساده استفاده می‌کند.',
+  'Drawn live with WebGL. Nothing is drawn while nothing moves.':
+    'با WebGL و به‌صورت زنده کشیده می‌شود؛ تا چیزی تکان نخورد، چیزی کشیده نمی‌شود.',
+  'The Simple look has no glass. Pick another look above to see these settings at work.':
+    'ظاهر «ساده» شیشه ندارد. برای دیدن اثر این تنظیمات یکی از ظاهرهای بالا را انتخاب کنید.',
+  'CSS only: the frosted glass the stylesheet draws, with no WebGL and no refraction.':
+    'فقط CSS: شیشهٔ مات ساده، بدون WebGL و بدون شکست نور.',
+  'This browser cannot run WebGL here, so the frosted CSS glass is shown instead.':
+    'این مرورگر نمی‌تواند اینجا WebGL اجرا کند، برای همین شیشهٔ مات CSS نشان داده می‌شود.',
+  'This browser is drawing without a graphics card, where live glass would make every scroll stutter - so the frosted CSS glass is used.':
+    'این مرورگر بدون کارت گرافیک رسم می‌کند و شیشهٔ زنده اسکرول را کند می‌کرد؛ برای همین شیشهٔ مات CSS استفاده می‌شود.',
+  'Live glass was too slow on this device, so the frosted glass is used for now. Pick Eco or Ultra to try again.':
+    'شیشهٔ زنده روی این دستگاه کند بود، برای همین فعلاً شیشهٔ مات استفاده می‌شود. برای امتحان دوباره «کم‌مصرف» یا «حداکثر» را بزنید.',
+  'This device asks for less transparency, so the panes are solid.':
+    'این دستگاه شفافیت کمتری خواسته، برای همین صفحه‌ها مات و یکدست هستند.',
+  'Presets': 'پیش‌تنظیم‌ها',
+  'Custom': 'سفارشی',
+  'Power': 'حالت مصرف',
+  'Eco': 'کم‌مصرف',
+  'Ultra': 'حداکثر',
+  'CSS': 'CSS',
+  'Draws only when something changes': 'فقط وقتی چیزی تغییر کند کشیده می‌شود',
+  'Sharper, and the droplets keep moving': 'وضوح بیشتر، و قطره‌ها مدام در حرکت‌اند',
+  'No WebGL: plain frosted glass': 'بدون WebGL: شیشهٔ مات ساده',
+  'Refraction & lens': 'شکست نور و عدسی',
+  'Colour & tint': 'رنگ و ته‌رنگ',
+  'Material, edge & light': 'جنس، لبه و نور',
+  'Motion & spring physics': 'حرکت و فیزیک فنر',
+  'Dock': 'داک',
+  'Tint': 'ته‌رنگ',
+  'Accent': 'رنگ اصلی',
+  'From the look': 'از ظاهر',
+  'Any colour': 'رنگ دلخواه',
+  'Surface style': 'سبک سطح',
+  'Prism': 'منشور',
+  'Hydro': 'قطره',
+  'Velvet': 'مخمل',
+  'Refractive index (IOR)': 'ضریب شکست (IOR)',
+  'Glass thickness': 'ضخامت شیشه',
+  'Bevel curvature': 'انحنای لبه',
+  'Chromatic dispersion': 'پاشیدگی رنگ',
+  'Surface frost': 'ماتی سطح',
+  'Caustic glow': 'درخشش کاستیک',
+  'Lens magnification': 'بزرگ‌نمایی عدسی',
+  'Corner radius scale': 'مقیاس گردی گوشه',
+  'Corner contour tension': 'کشیدگی منحنی گوشه',
+  'Tint absorption': 'جذب ته‌رنگ',
+  'Card backing veil': 'پردهٔ پشت کارت',
+  'Edge hairline rim': 'خط باریک لبه',
+  'Specular gloss': 'براقی بازتاب',
+  'Fresnel glow': 'درخشش فرنل',
+  'Light angle': 'زاویهٔ نور',
+  'Light elevation': 'ارتفاع نور',
+  'Light follows the pointer': 'نور همراه نشانگر حرکت کند',
+  'Liquid motion': 'حرکت مایع',
+  'Spring stiffness': 'سختی فنر',
+  'Spring damping': 'میرایی فنر',
+  'Drag velocity stretch': 'کشیدگی با سرعت کشیدن',
+  'Click ripple': 'موج کلیک',
+  '3D tilt depth': 'عمق کج‌شدن سه‌بعدی',
+  'Text parallax': 'جابه‌جایی متن (پارالاکس)',
+  'Fold the dock to icons while scrolling down': 'هنگام اسکرول به پایین، داک فقط آیکون‌ها را نشان دهد',
+  'Reset the glass': 'بازنشانی شیشه',
+  'Glass reset': 'شیشه بازنشانی شد',
+  'Glass': 'شیشه',
+  'Obsidian': 'ابسیدین',
+  'iOS Bubble': 'حباب iOS',
+  'Crystal': 'کریستال',
+  'Burgundy': 'شرابی',
+  'Frosted': 'مات',
+  'Daylight': 'روشنایی روز',
+  'Feather Eco': 'پَر کم‌مصرف'
 };
 
 /*
