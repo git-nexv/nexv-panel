@@ -341,8 +341,36 @@ async function enable(db) {
   const sshPort = Number(((db.data || {}).server || {}).sshPort) || 0;
   if (sshPort && sshPort !== 22) await run('ufw', ['allow', `${sshPort}/tcp`]);
   const opened = await sync(db);
-  const on = await run('ufw', ['--force', 'enable']);
-  if (!on.ok) return { ok: false, reason: (on.stderr || on.stdout || on.error || 'ufw refused to start').trim().slice(0, 200) };
+  let on = await run('ufw', ['--force', 'enable']);
+  /*
+   * The two causes of a refusal that can be mended from here, tried in turn:
+   * firewalld running alongside, and IPv6 switched off in the kernel while
+   * ufw is set to filter it - ip6tables-restore fails and takes the whole
+   * start with it. Anything else is reported in ufw's own words.
+   */
+  const said = () => `${on.stderr || ''} ${on.stdout || ''}`;
+  if (!on.ok && hasSystemd() && (await run('systemctl', ['is-active', '--quiet', 'firewalld'])).ok) {
+    await run('systemctl', ['disable', '--now', 'firewalld']);
+    await run('systemctl', ['mask', 'firewalld']);
+    on = await run('ufw', ['--force', 'enable']);
+  }
+  if (!on.ok && (/ip6tables/i.test(said()) || !(await run('ip6tables', ['-L', '-n'])).ok)) {
+    try {
+      const file = '/etc/default/ufw';
+      const text = fs.readFileSync(file, 'utf8');
+      if (/^IPV6=yes/m.test(text)) {
+        fs.writeFileSync(file, text.replace(/^IPV6=yes/m, 'IPV6=no'));
+        on = await run('ufw', ['--force', 'enable']);
+      }
+    } catch (_) { /* left as it was */ }
+  }
+  if (!on.ok) {
+    let reason = (on.stderr || on.stdout || on.error || 'ufw refused to start').trim().slice(0, 200);
+    if (/can't initialize|table does not exist|ip_tables|modprobe/i.test(reason)) {
+      reason += ' - this server\'s kernel has no firewall support (usual on OpenVZ and some LXC); use the firewall in the provider\'s control panel';
+    }
+    return { ok: false, reason };
+  }
   if (hasSystemd()) await run('systemctl', ['enable', 'ufw']);
   forget();
   if (!(await isActive())) return { ok: false, reason: 'ufw says it is enabled but is not filtering' };

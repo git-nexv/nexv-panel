@@ -962,6 +962,107 @@ act_freeport() {
   return 1
 }
 
+# Clear every port this panel needs, for good.
+#
+# Asked for at install: "whatever else holds the ports, remove it, so every
+# port is open". The ports are the ones the panel actually uses - its own,
+# the subscription port, 80 and 443 for certificates, and each enabled
+# inbound's - and for each one whatever foreign program listens on it is
+# stopped and kept from coming back: its systemd unit is stopped, disabled and
+# masked, a Docker container publishing it is stopped and set not to restart,
+# and a bare process is killed. ssh, this panel, its Xray and its Telegram
+# proxies are never touched. Nothing is uninstalled; `systemctl unmask` and
+# `systemctl enable --now` bring a unit back.
+act_clear_ports() {
+  need_root
+  local spec ports entry
+  spec="$(panel_needed_ports)"
+  # extra ports from the command line: the installer names its own before the
+  # panel's database exists
+  ports="$(panel_port) 80 443 $(settings_value subPort 2096) $*"
+  for entry in $spec; do ports="$ports ${entry%%/*}"; done
+  ports="$(tr ' ' '\n' <<<"$ports" | grep -E '^[0-9]+$' | sort -un | tr '\n' ' ')"
+
+  local port pid unit name exe cleared=0 left=0
+  for port in $ports; do
+    is_port_in_use "$port" || continue
+    for pid in $(port_pids "$port"); do
+      name="$(name_of_pid "$pid")"
+      unit="$(unit_of_pid "$pid")"
+      exe="$(readlink -f /proc/"$pid"/exe 2>/dev/null)"
+      case "$unit" in
+        "$SERVICE.service"|xray.service|nexv-mtproto-*) continue ;;
+        ssh.service|sshd.service) warn "Port $port is held by ssh - leaving it"; left=1; continue ;;
+      esac
+      [[ $name == sshd ]] && { warn "Port $port is held by ssh - leaving it"; left=1; continue; }
+      # this panel or its Xray however they were started, unit or not
+      is_ours_pid "$pid" && continue
+
+      if [[ $name == docker-proxy ]] && command -v docker >/dev/null 2>&1; then
+        local c
+        for c in $(docker ps -q --filter "publish=$port" 2>/dev/null); do
+          echo "  port $port: Docker container $(docker inspect -f '{{.Name}}' "$c" 2>/dev/null | tr -d /) - stopping it for good"
+          docker update --restart=no "$c" >/dev/null 2>&1
+          docker stop "$c" >/dev/null 2>&1
+        done
+        cleared=1
+        continue
+      fi
+
+      if [[ -n $unit ]]; then
+        echo "  port $port: ${name:-?} ($unit) - stopping, disabling and masking it"
+        systemctl stop "$unit" >/dev/null 2>&1
+        systemctl disable "$unit" >/dev/null 2>&1
+        systemctl mask "$unit" >/dev/null 2>&1
+      else
+        echo "  port $port: ${name:-?} (pid $pid, ${exe:-no file}) - stopping it"
+      fi
+      kill "$pid" 2>/dev/null
+      cleared=1
+    done
+  done
+
+  (( cleared )) && sleep 2
+  for port in $ports; do
+    is_port_in_use "$port" || continue
+    for pid in $(port_pids "$port"); do
+      unit="$(unit_of_pid "$pid")"; name="$(name_of_pid "$pid")"
+      case "$unit" in "$SERVICE.service"|xray.service|nexv-mtproto-*|ssh.service|sshd.service) continue ;; esac
+      [[ $name == sshd ]] && continue
+      is_ours_pid "$pid" && continue
+      kill -9 "$pid" 2>/dev/null
+    done
+  done
+  sleep 1
+
+  for port in $ports; do
+    is_port_in_use "$port" || continue
+    local holder; holder="$(port_owner "$port")"
+    case "$holder" in *xray*|*node*|*mtg*|*sshd*) continue ;; esac
+    err "Port $port is still held by: $holder"
+    left=1
+  done
+  (( left )) || ok "Every port the panel needs is free: $ports"
+  return $left
+}
+
+# Whether a pid is this panel's server or its Xray, by what it is running.
+is_ours_pid() {
+  local cmd
+  cmd="$(tr '\0' ' ' < /proc/"$1"/cmdline 2>/dev/null)"
+  [[ $cmd == *"src/server.js"* || $cmd == *nexv* ]] && return 0
+  [[ "$(readlink -f /proc/"$1"/exe 2>/dev/null)" == "$(readlink -f /usr/local/bin/xray 2>/dev/null)" ]] && [[ -n $cmd ]] && return 0
+  return 1
+}
+
+# One value from the panel's settings, or the fallback.
+settings_value() {
+  DATA_DIR="$DATA_DIR" KEY="$1" node -e '
+    try { const v = require(process.env.DATA_DIR + "/db.json").settings[process.env.KEY];
+      if (v !== undefined && v !== null && v !== "") process.stdout.write(String(v)); } catch (e) {}
+  ' 2>/dev/null | grep . || echo "$2"
+}
+
 act_port() {
   need_root
   local port="${1:-}"
@@ -1598,7 +1699,7 @@ act_firewall_enable() {
     fi
   done
   ok "Allowed: $spec"
-  ufw --force enable >/dev/null 2>&1 || { err "ufw refused to start"; return 1; }
+  ufw_start || return 1
   # a firewall that is gone after the next reboot is not a firewall
   systemctl enable ufw >/dev/null 2>&1 || true
   if [[ $(firewall_kind) == ufw ]]; then
@@ -1607,6 +1708,63 @@ act_firewall_enable() {
     err "ufw says it is enabled but is not filtering - check: ufw status verbose"
     return 1
   fi
+}
+
+# Switch ufw on, and when it will not start, say why and mend what can be
+# mended. ufw's own words used to go to /dev/null and the admin was left with
+# "refused to start" and nothing to act on. The causes seen on rented servers,
+# in the order they are tried:
+#   - firewalld is running too: two firewalls cannot share the tables;
+#   - IPv6 is switched off in the kernel but ufw is set to filter it, so
+#     ip6tables-restore fails and takes the whole start with it;
+#   - the iptables front end does not match the kernel (nf_tables against
+#     legacy), so every rule load fails;
+#   - the virtualisation (OpenVZ, some LXC) gives the server no firewall at
+#     all - nothing here can fix that, and it is said plainly.
+ufw_start() {
+  local out
+  ufw_enable_once() { out="$(ufw --force enable 2>&1)"; }
+  ufw_enable_once && return 0
+
+  if systemctl is-active --quiet firewalld 2>/dev/null; then
+    warn "firewalld is running as well - turning it off so ufw can start"
+    systemctl stop firewalld >/dev/null 2>&1
+    systemctl disable firewalld >/dev/null 2>&1
+    systemctl mask firewalld >/dev/null 2>&1
+    ufw_enable_once && { ok "Started after turning firewalld off"; return 0; }
+  fi
+
+  if grep -qi 'ip6tables' <<<"$out" || ! ip6tables -L -n >/dev/null 2>&1; then
+    if [[ -f /etc/default/ufw ]] && grep -q '^IPV6=yes' /etc/default/ufw; then
+      warn "IPv6 filtering is failing on this server - setting ufw to IPv4 only"
+      sed -i 's/^IPV6=yes/IPV6=no/' /etc/default/ufw
+      ufw_enable_once && { ok "Started with IPv6 filtering off"; return 0; }
+    fi
+  fi
+
+  if grep -Eqi "can't initialize|table does not exist|nf_tables|Could not fetch rule set|iptables-restore|ip_tables" <<<"$out"; then
+    if command -v update-alternatives >/dev/null 2>&1; then
+      local now other
+      now="$(readlink -f "$(command -v iptables)" 2>/dev/null)"
+      if [[ $now == *legacy* ]]; then other=nft; else other=legacy; fi
+      if [[ -x /usr/sbin/iptables-$other ]]; then
+        warn "iptables does not match this kernel - switching it to the $other backend"
+        update-alternatives --set iptables "/usr/sbin/iptables-$other" >/dev/null 2>&1
+        [[ -x /usr/sbin/ip6tables-$other ]] && update-alternatives --set ip6tables "/usr/sbin/ip6tables-$other" >/dev/null 2>&1
+        ufw_enable_once && { ok "Started on the $other iptables backend"; return 0; }
+      fi
+    fi
+  fi
+
+  err "ufw refused to start. What it said:"
+  sed 's/^/    /' <<<"$out" | head -12
+  if grep -Eqi "can't initialize|table does not exist|ip_tables|modprobe" <<<"$out"; then
+    echo
+    echo "  This server's kernel has no firewall support - usual on OpenVZ and some"
+    echo "  LXC servers. Nothing inside the server can turn it on. Use the firewall"
+    echo "  in your provider's control panel instead; every port is open meanwhile."
+  fi
+  return 1
 }
 
 act_firewall_install() {
@@ -1679,6 +1837,7 @@ act_firewall() {
     echo "    5. Open a specific port"
     echo "    6. Close a specific port"
     echo "    7. Show status and rules"
+    echo "    8. Clear the panel's ports (stop whatever else holds them)"
     echo "    0. Back"
     local choice port
     read -rp "  Choose an option: " choice
@@ -1720,7 +1879,8 @@ act_firewall() {
            err "Not a port number"
          fi ;;
       7) act_firewall_status ;;
-      *) err "Choose a number between 0 and 7" ;;
+      8) act_clear_ports ;;
+      *) err "Choose a number between 0 and 8" ;;
     esac
   done
 }
@@ -2512,6 +2672,7 @@ case "${1:-menu}" in
   cert)            act_cert "${2:-}" ;;
   guard)           act_guard "${2:-}" ;;
   freeport)        act_freeport "${2:-}" ;;
+  clear-ports)     shift; act_clear_ports "$@" ;;
   # what the renewal cron calls around certbot, so a renewal at three in the
   # morning clears port 80 the same way the first issue did
   free80)          need_root; free_port_80 "${2:-80}" ;;

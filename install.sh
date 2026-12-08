@@ -841,6 +841,11 @@ ask_config() {
   fi
 
   PANEL_PORT="${PANEL_PORT:-2087}"
+  # whatever else holds the ports this panel uses - its own, the subscription
+  # port, 80 and 443 for certificates - is stopped and kept from coming back,
+  # so the panel, the certificate and the firewall all find them free
+  info "Clearing the ports the panel needs"
+  bash "$INSTALL_DIR/scripts/nexv" clear-ports "$PANEL_PORT" 2096 80 443 || true
   settle_panel_port
   ADMIN_USER="${ADMIN_USER:-admin}"
   [[ $ADMIN_USER =~ ^[A-Za-z0-9._-]{3,32}$ ]] || fail "NEXV_USER must be 3-32 letters, digits, dots, dashes or underscores"
