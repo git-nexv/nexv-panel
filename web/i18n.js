@@ -1590,6 +1590,14 @@ const FA = {
 
   /* ------------------------------ server load ------------------------- */
   'Server load': 'بار سرور',
+  'Billing': 'هزینه',
+  'Free - never charged': 'رایگان — هیچ هزینه‌ای کسر نمی‌شود',
+  'On: the clients this panel makes cost it nothing. No price per GB is taken and the balance is never used, so it can keep making clients with a balance of zero.':
+    'روشن: کلاینت‌هایی که این پنل می‌سازد برایش هزینه‌ای ندارد. قیمت هر گیگ کسر نمی‌شود و موجودی استفاده نمی‌شود، پس با موجودی صفر هم می‌تواند کلاینت بسازد.',
+  'Client traffic': 'حجم کلاینت‌ها',
+  'May make unlimited-traffic clients': 'اجازهٔ ساخت کلاینت با حجم نامحدود',
+  'On: this panel can make clients with no data cap. Off: every client it makes needs a quota in GB.':
+    'روشن: این پنل می‌تواند کلاینت بدون محدودیت حجم بسازد. خاموش: هر کلاینتی که می‌سازد باید حجم (گیگ) داشته باشد.',
   'Processor': 'پردازنده',
   'Show what is using it': 'نمایش چیزهایی که از آن استفاده می‌کنند',
   'What is using the memory': 'چه چیزی رم را گرفته',

@@ -6720,7 +6720,7 @@ async function renderAdmins(view) {
           el('div', {
             class: 'faint', style: 'font-size:11px',
             text: admin.unlimitedBalance
-              ? 'Unlimited balance'
+              ? 'Free - never charged'
               : admin.priceOverride
                 ? `about ${gbLeft} GB · own price ${admin.pricePerGB.toLocaleString()}`
                 : `about ${gbLeft} GB`
@@ -6737,7 +6737,7 @@ async function renderAdmins(view) {
             class: `chip ${admin.enable ? 'ok' : ''}`,
             html: `<i></i>${admin.enable ? 'Open' : 'Suspended'}`
           }),
-          admin.allowUnlimited ? el('div', { class: 'faint', style: 'font-size:11px;margin-top:4px', text: 'Unlimited enabled' }) : null
+          admin.allowUnlimited ? el('div', { class: 'faint', style: 'font-size:11px;margin-top:4px', text: 'May make unlimited-traffic clients' }) : null
         ]),
         el('td', {}, [el('div', { class: 'row-actions' }, [
           el('button', {
@@ -6869,29 +6869,27 @@ function adminForm(existing) {
   };
   unlimitedBalance.addEventListener('change', syncPrice);
   syncPrice();
-  price.closest('.field').append(
-    el('label', { class: 'switch', style: 'margin-top:10px' }, [
-      unlimitedBalance,
-      el('span', { class: 'track' }),
-      el('span', { class: 'muted', text: 'Unlimited' })
-    ]),
-    el('div', {
-      class: 'hint',
-      text: 'When on, the price per GB for this admin is zero: they are never charged and can create clients without limit, even with a balance of zero.'
-    })
-  );
+  /* the two switches read alike as "Unlimited" and are about different
+     things - what the panel pays, and what its clients may use - so each is
+     named for what it does and laid out the same way */
+  formField(form, 'Billing', el('label', { class: 'switch' }, [
+    unlimitedBalance,
+    el('span', { class: 'track' }),
+    el('span', { text: 'Free - never charged' })
+  ]), {
+    full: true,
+    hint: 'On: the clients this panel makes cost it nothing. No price per GB is taken and the balance is never used, so it can keep making clients with a balance of zero.'
+  });
   const balance = existing ? null : formField(form, 'Opening balance', el('input', { type: 'number', min: '0', value: 0 }));
   const allowUnlimited = el('input', { type: 'checkbox' });
   allowUnlimited.checked = !!v.allowUnlimited;
-  formField(form, 'Unlimited', el('div', {}, [
-    el('label', { class: 'switch' }, [
-      allowUnlimited,
-      el('span', { class: 'track' }),
-      el('span', { class: 'muted', text: 'Enable unlimited' })
-    ])
+  formField(form, 'Client traffic', el('label', { class: 'switch' }, [
+    allowUnlimited,
+    el('span', { class: 'track' }),
+    el('span', { text: 'May make unlimited-traffic clients' })
   ]), {
     full: true,
-    hint: 'When enabled, this admin can also create unlimited-traffic clients without being forced to set a quota.'
+    hint: 'On: this panel can make clients with no data cap. Off: every client it makes needs a quota in GB.'
   });
   const note = formField(form, 'Note', el('input', { value: v.note || '', placeholder: 'who this is' }), { full: true });
 
