@@ -1432,6 +1432,41 @@ function sessionsCard() {
 }
 
 /**
+ * A card that shows only its heading until it is opened.
+ *
+ * The dashboard had grown a stack of long cards - the bot's figures, the
+ * server password, the sessions - that are wanted now and then, not every
+ * time the page opens. Folded, each is one line with whatever its heading
+ * already carries (the bot's state, the password's switch); a tap on the
+ * heading opens it. A switch or key inside the heading still does its own
+ * job instead of folding the card.
+ */
+function foldCard(card) {
+  const head = card.firstElementChild;
+  if (!head) return card;
+  card.classList.add('fold');
+  head.classList.add('fold-head');
+  head.setAttribute('role', 'button');
+  head.setAttribute('tabindex', '0');
+  head.setAttribute('aria-expanded', 'false');
+  head.append(el('span', { class: 'fold-mark', 'aria-hidden': 'true' }));
+  const toggle = () => {
+    const open = card.classList.toggle('open');
+    head.setAttribute('aria-expanded', open ? 'true' : 'false');
+  };
+  head.addEventListener('click', (event) => {
+    if (event.target.closest('button, a, input, label, select')) return;
+    toggle();
+  });
+  head.addEventListener('keydown', (event) => {
+    if (event.target !== head || (event.key !== 'Enter' && event.key !== ' ')) return;
+    event.preventDefault();
+    toggle();
+  });
+  return card;
+}
+
+/**
  * What is using the server, and what it could do without.
  *
  * Asked for as "remove whatever we do not use so the server is fast". The
@@ -1450,8 +1485,14 @@ const LOAD_KINDS = {
   other: { label: 'Unknown', class: 'chip danger' }
 };
 
-function serverLoadCard() {
-  const card = el('div', { class: 'card load-card', style: 'grid-column:1/-1' });
+function serverLoadCard(opts = {}) {
+  /* `sort` orders the programs by processor ('cpu') or memory ('rss');
+     `show` picks the parts; `bare` is for a sheet, where it is no card */
+  const sort = opts.sort || 'cpu';
+  const show = opts.show || ['procs', 'services', 'logs'];
+  const card = opts.bare
+    ? el('div', { class: 'load-card load-bare' })
+    : el('div', { class: 'card load-card', style: 'grid-column:1/-1' });
   const summary = el('div', { class: 'muted' });
   const warn = el('div');
   const procs = el('div', { class: 'stack load-list' });
@@ -1488,7 +1529,8 @@ function serverLoadCard() {
 
     procs.innerHTML = '';
     if (!data.processes.length) procs.append(el('div', { class: 'hint', text: 'Nothing is using a noticeable share of the server.' }));
-    for (const p of data.processes) {
+    const ordered = [...data.processes].sort((a, b) => (sort === 'rss' ? b.rss - a.rss : b.cpu - a.cpu || b.rss - a.rss));
+    for (const p of ordered) {
       const kind = LOAD_KINDS[p.kind] || LOAD_KINDS.other;
       const where = [p.exe || p.cmd, p.unit, p.user].filter(Boolean).join(' · ');
       procs.append(el('div', { class: `load-row ${p.kind}` }, [
@@ -1610,15 +1652,12 @@ function serverLoadCard() {
   };
 
   card.append(
-    el('div', { class: 'between', style: 'margin-bottom:4px' }, [el('strong', { text: 'Server load' }), rescan]),
-    summary,
-    warn,
-    head('What is using it'),
-    procs,
-    el('div', { class: 'between load-head' }, [head('Not needed on a VPN server'), offBtn]),
-    svcs,
-    el('div', { class: 'between load-head' }, [head('Log files'), shrinkBtn]),
-    logBox
+    el('div', { class: 'between', style: 'margin-bottom:4px' }, [opts.bare ? el('span') : el('strong', { text: 'Server load' }), rescan]),
+    show.includes('procs') ? summary : '',
+    show.includes('procs') ? warn : '',
+    ...(show.includes('procs') ? [head(sort === 'rss' ? 'What is using the memory' : 'What is using the processor'), procs] : []),
+    ...(show.includes('services') ? [el('div', { class: 'between load-head' }, [head('Not needed on a VPN server'), offBtn]), svcs] : []),
+    ...(show.includes('logs') ? [el('div', { class: 'between load-head' }, [head('Log files'), shrinkBtn]), logBox] : [])
   );
   load();
   return card;
@@ -1636,8 +1675,10 @@ function serverLoadCard() {
  * and removes only those. Nothing it has not been taught to recognise is ever
  * offered, which is why the card says what it looked for when it finds none.
  */
-function leftoverFilesCard() {
-  const card = el('div', { class: 'card', style: 'grid-column:1/-1' });
+function leftoverFilesCard(opts = {}) {
+  const card = opts.bare
+    ? el('div', { class: 'load-bare' })
+    : el('div', { class: 'card', style: 'grid-column:1/-1' });
   const list = el('div', { class: 'stack', style: 'margin-top:12px' });
   const summary = el('div', { class: 'muted' });
   const cleanBtn = el('button', { class: 'btn danger', text: 'Clean the selected' });
@@ -2067,7 +2108,7 @@ async function renderDashboard(view) {
       el('div', { class: 'kicker', text: 'Server' }),
       el('div', { class: 'muted server-lines' }, Object.values(serverLines))
     ]),
-    el('div', { class: 'card sheet' }, [
+    el('div', { class: 'card sheet bot-fold' }, [
       el('div', { class: 'between' }, [
         el('strong', { text: '🤖 Telegram bot' }), botState
       ]),
@@ -2077,7 +2118,31 @@ async function renderDashboard(view) {
       ])
     ])
   );
-  board.append(hero, meters, ribbon, split, serverLoadCard(), serverPasswordCard(), sessionsCard(), leftoverFilesCard());
+  /*
+   * The three dials open what is behind them: the processor and the memory
+   * the programs using each, with the services this server can do without;
+   * the disk the logs and the files other panels left behind.
+   */
+  const sheet = (title, parts) => () => modal({ title, width: 680, body: el('div', { class: 'stack' }, parts()) });
+  const dial = (node, title, parts) => {
+    node.classList.add('tappable');
+    node.setAttribute('role', 'button');
+    node.setAttribute('tabindex', '0');
+    node.title = t('Show what is using it');
+    const open = sheet(title, parts);
+    node.addEventListener('click', open);
+    node.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } });
+  };
+  dial(stats.cpu.node, 'Processor', () => [serverLoadCard({ bare: true, sort: 'cpu', show: ['procs', 'services'] })]);
+  dial(stats.memory.node, 'Memory', () => [serverLoadCard({ bare: true, sort: 'rss', show: ['procs', 'services'] })]);
+  dial(stats.disk.node, 'Disk', () => [
+    serverLoadCard({ bare: true, show: ['logs'] }),
+    el('div', { class: 'section-title', text: 'Left behind by other panels' }),
+    leftoverFilesCard({ bare: true })
+  ]);
+
+  foldCard(split.querySelector('.bot-fold'));
+  board.append(hero, meters, ribbon, split, foldCard(serverPasswordCard()), foldCard(sessionsCard()));
 
   const write = (node, text) => {
     const shown = t(text);

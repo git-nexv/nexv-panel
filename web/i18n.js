@@ -1590,6 +1590,11 @@ const FA = {
 
   /* ------------------------------ server load ------------------------- */
   'Server load': 'بار سرور',
+  'Processor': 'پردازنده',
+  'Show what is using it': 'نمایش چیزهایی که از آن استفاده می‌کنند',
+  'What is using the memory': 'چه چیزی رم را گرفته',
+  'What is using the processor': 'چه چیزی پردازنده را درگیر کرده',
+  'Left behind by other panels': 'به‌جامانده از پنل‌های دیگر',
   'Log files': 'فایل‌های لاگ',
   'Measuring…': 'در حال اندازه‌گیری…',
   'swap': 'swap',
