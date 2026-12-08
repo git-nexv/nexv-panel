@@ -1432,6 +1432,199 @@ function sessionsCard() {
 }
 
 /**
+ * What is using the server, and what it could do without.
+ *
+ * Asked for as "remove whatever we do not use so the server is fast". The
+ * card answers it in the order that is safe: first it shows what is actually
+ * holding the processor and the memory - which on a server that should be
+ * idle is the real question - then it offers to turn off only services from a
+ * fixed list that a VPN server has no use for, each of which can be turned
+ * back on here, and to shrink the logs. Nothing is uninstalled, and nothing
+ * it does not recognise is switched off for you.
+ */
+const LOAD_KINDS = {
+  panel: { label: 'Panel', class: 'chip brand' },
+  xray: { label: 'Xray', class: 'chip brand' },
+  system: { label: 'System', class: 'chip' },
+  service: { label: 'Not needed', class: 'chip warn' },
+  other: { label: 'Unknown', class: 'chip danger' }
+};
+
+function serverLoadCard() {
+  const card = el('div', { class: 'card load-card', style: 'grid-column:1/-1' });
+  const summary = el('div', { class: 'muted' });
+  const warn = el('div');
+  const procs = el('div', { class: 'stack load-list' });
+  const svcs = el('div', { class: 'stack load-list' });
+  const logBox = el('div', { class: 'stack load-list' });
+  const offBtn = el('button', { class: 'btn danger', text: 'Turn off the selected' });
+  const shrinkBtn = el('button', { class: 'btn', text: 'Shrink the selected' });
+  const rescan = el('button', { class: 'btn ghost', text: 'Check again' });
+  const pickedSvc = new Set();
+  const pickedLog = new Set();
+  let data = null;
+
+  const head = (title) => el('div', { class: 'section-title', text: title });
+
+  const paint = () => {
+    const m = data.memory;
+    const pct = m.total ? Math.round((m.used / m.total) * 100) : 0;
+    summary.textContent = `${t('Memory')} ${bytes(m.used)} ${t('of')} ${bytes(m.total)} (${pct}%)`
+      + (m.swapTotal ? ` · ${t('swap')} ${bytes(m.swapUsed)} ${t('of')} ${bytes(m.swapTotal)}` : '')
+      + ` · ${t('load')} ${data.load[0].toFixed(2)} ${t('on')} ${data.cores} ${t('cores')}`;
+
+    warn.innerHTML = '';
+    const unknown = data.processes.filter((p) => p.kind === 'other' && (p.cpu >= 10 || p.rss >= 300 * 1024 ** 2));
+    if (unknown.some((p) => p.deleted)) {
+      warn.append(el('div', { class: 'notice danger', style: 'margin-top:12px', text:
+        'A program below is running from a file that has been deleted from the disk. That is what malware does to hide. Stop it, then change the server password.' }));
+    } else if (unknown.length) {
+      warn.append(el('div', { class: 'notice warn', style: 'margin-top:12px', text:
+        'Something the panel does not recognise is using a lot of the server. If you did not install it, look it up before trusting it: a stranger holding the processor around the clock is how a crypto miner hides.' }));
+    } else if (pct >= 90) {
+      warn.append(el('div', { class: 'notice warn', style: 'margin-top:12px', text:
+        'Memory is almost full. Turning off the services below that this server does not need is the safe first step.' }));
+    }
+
+    procs.innerHTML = '';
+    if (!data.processes.length) procs.append(el('div', { class: 'hint', text: 'Nothing is using a noticeable share of the server.' }));
+    for (const p of data.processes) {
+      const kind = LOAD_KINDS[p.kind] || LOAD_KINDS.other;
+      const where = [p.exe || p.cmd, p.unit, p.user].filter(Boolean).join(' · ');
+      procs.append(el('div', { class: `load-row ${p.kind}` }, [
+        el('div', { class: 'load-main' }, [
+          el('div', { class: 'row load-name' }, [
+            el('strong', { class: 'user-text', text: p.name }),
+            el('span', { class: kind.class, text: kind.label })
+          ]),
+          el('div', { class: 'hint load-where', dir: 'ltr', text: where })
+        ]),
+        el('div', { class: 'load-figs' }, [
+          el('b', { class: 'num', text: `${p.cpu}%` }),
+          el('span', { class: 'faint num', text: bytes(p.rss) })
+        ]),
+        p.stoppable ? el('button', {
+          class: 'btn danger load-stop', text: 'Stop',
+          onclick: () => confirmDialog(
+            `${t('Stop')} ${p.name} (${p.pid})? ${p.unit ? t('Its service may start it again; turn the service off to keep it stopped.') : ''}`,
+            async () => {
+              try {
+                data = await api.post('/load/stop', { pid: p.pid });
+                toast(`${p.name} ${t('stopped')}`);
+                paint();
+              } catch (err) { toast(err.message, 'err'); }
+            })
+        }) : null
+      ]));
+    }
+
+    svcs.innerHTML = '';
+    for (const id of [...pickedSvc]) if (!data.services.some((x) => x.id === id && x.on)) pickedSvc.delete(id);
+    offBtn.disabled = !pickedSvc.size;
+    const present = data.services;
+    if (!present.length) svcs.append(el('div', { class: 'hint', text: 'None of the services a VPN server can do without are on this server.' }));
+    for (const svc of present) {
+      const box = el('input', { type: 'checkbox' });
+      box.checked = pickedSvc.has(svc.id);
+      box.disabled = !svc.on;
+      box.addEventListener('change', () => {
+        if (box.checked) pickedSvc.add(svc.id); else pickedSvc.delete(svc.id);
+        offBtn.disabled = !pickedSvc.size;
+      });
+      svcs.append(el('div', { class: 'load-row' }, [
+        el('label', { class: 'load-main load-pick' }, [
+          box,
+          el('div', {}, [
+            el('div', { class: 'row load-name' }, [
+              el('strong', { text: svc.name }),
+              el('span', { class: svc.on ? 'chip ok' : 'chip', html: `<i></i>${t(svc.on ? 'On' : 'Off')}` }),
+              svc.rss ? el('span', { class: 'faint num', text: bytes(svc.rss) }) : null
+            ]),
+            el('div', { class: 'hint', text: svc.about })
+          ])
+        ]),
+        svc.on ? null : el('button', {
+          class: 'btn ghost', text: 'Turn back on',
+          onclick: async () => {
+            try {
+              data = await api.post('/load/services', { ids: [svc.id], on: true });
+              toast(`${t(svc.name)} ${t('is on again')}`);
+              paint();
+            } catch (err) { toast(err.message, 'err'); }
+          }
+        })
+      ]));
+    }
+
+    logBox.innerHTML = '';
+    for (const id of [...pickedLog]) if (!data.logs.some((x) => x.id === id)) pickedLog.delete(id);
+    shrinkBtn.disabled = !pickedLog.size;
+    if (!data.logs.length) logBox.append(el('div', { class: 'hint', text: 'No logs to shrink.' }));
+    for (const log of data.logs) {
+      const box = el('input', { type: 'checkbox' });
+      box.checked = pickedLog.has(log.id);
+      box.addEventListener('change', () => {
+        if (box.checked) pickedLog.add(log.id); else pickedLog.delete(log.id);
+        shrinkBtn.disabled = !pickedLog.size;
+      });
+      logBox.append(el('div', { class: 'load-row' }, [
+        el('label', { class: 'load-main load-pick' }, [
+          box,
+          el('div', {}, [
+            el('div', { class: 'row load-name' }, [el('strong', { text: log.name }), el('span', { class: 'faint num', text: bytes(log.bytes) })]),
+            el('div', { class: 'hint', text: log.about })
+          ])
+        ])
+      ]));
+    }
+  };
+
+  const load = async () => {
+    summary.textContent = t('Measuring…');
+    try {
+      data = await api.get('/load');
+      paint();
+    } catch (err) { summary.textContent = err.message; }
+  };
+
+  rescan.onclick = load;
+  offBtn.onclick = () => {
+    const names = data.services.filter((x) => pickedSvc.has(x.id)).map((x) => t(x.name)).join('، ');
+    confirmDialog(`${t('Turn off')} ${names}? ${t('They stop now and stay off after a restart. Each can be turned back on from this card.')}`, async () => {
+      try {
+        const out = await api.post('/load/services', { ids: [...pickedSvc], on: false });
+        data = out;
+        pickedSvc.clear();
+        toast(out.failed && out.failed.length ? `${t('Some could not be turned off')}: ${out.failed[0].why}` : t('Turned off'), out.failed && out.failed.length ? 'err' : 'ok');
+        paint();
+      } catch (err) { toast(err.message, 'err'); }
+    });
+  };
+  shrinkBtn.onclick = async () => {
+    try {
+      data = await api.post('/load/logs', { ids: [...pickedLog] });
+      pickedLog.clear();
+      toast(t('Logs shrunk'));
+      paint();
+    } catch (err) { toast(err.message, 'err'); }
+  };
+
+  card.append(
+    el('div', { class: 'between', style: 'margin-bottom:4px' }, [el('strong', { text: 'Server load' }), rescan]),
+    summary,
+    warn,
+    head('What is using it'),
+    procs,
+    el('div', { class: 'between load-head' }, [head('Not needed on a VPN server'), offBtn]),
+    svcs,
+    el('div', { class: 'between load-head' }, [head('Log files'), shrinkBtn]),
+    logBox
+  );
+  load();
+  return card;
+}
+
+/**
  * What somebody else left on this server.
  *
  * The ask behind this card was "show me every file that is not the panel and
@@ -1884,7 +2077,7 @@ async function renderDashboard(view) {
       ])
     ])
   );
-  board.append(hero, meters, ribbon, split, serverPasswordCard(), sessionsCard(), leftoverFilesCard());
+  board.append(hero, meters, ribbon, split, serverLoadCard(), serverPasswordCard(), sessionsCard(), leftoverFilesCard());
 
   const write = (node, text) => {
     const shown = t(text);

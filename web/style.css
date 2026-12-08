@@ -2514,6 +2514,30 @@ input.search-input:focus {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 34%, transparent);
 }
 
+/* ---- server load: what is using the machine ---- */
+.load-list { gap: 8px; grid-template-columns: minmax(0, 1fr); }
+.load-head { margin-top: 6px; }
+.load-head .section-title { margin-bottom: 10px; }
+.load-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 16px;
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1px var(--hair);
+}
+.load-row.other { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 40%, transparent); }
+.load-main { flex: 1 1 auto; min-width: 0; }
+.load-pick { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; }
+.load-pick input { margin-top: 4px; flex: none; }
+.load-name { gap: 8px; flex-wrap: wrap; }
+.load-name .chip { height: 22px; padding: 0 9px; font-size: 11px; }
+.load-where { margin-top: 2px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: left; }
+.load-figs { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 1px; font-size: 12.5px; }
+.load-figs b { font-size: 14px; }
+.load-stop { flex: none; min-height: 34px; padding: 6px 12px; font-size: 12.5px; }
+
 /* ============================ dialogs' insides ========================== */
 
 /* where a client connects from */

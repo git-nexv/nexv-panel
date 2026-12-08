@@ -31,6 +31,7 @@ const sshlogin = require('../sshlogin');
 const mtproto = require('../mtproto');
 const guard = require('../guard');
 const leftovers = require('../leftovers');
+const lighten = require('../lighten');
 
 const router = express.Router();
 
@@ -1451,6 +1452,45 @@ router.get('/files/scan', async (req, res) => {
   } catch (err) {
     bad(res, err.message);
   }
+});
+
+/*
+ * What is using the server, and what it could do without (lighten.js). Every
+ * action takes ids or a pid and looks them up again on the server; none takes
+ * a unit name or a path from the request.
+ */
+router.get('/load', async (req, res) => {
+  try { res.json(await lighten.report()); } catch (err) { bad(res, err.message); }
+});
+
+router.post('/load/services', async (req, res) => {
+  const ids = (Array.isArray((req.body || {}).ids) ? req.body.ids : [])
+    .map(String).filter((id) => lighten.SERVICES.some((s) => s.id === id));
+  if (!ids.length) return bad(res, 'nothing was selected');
+  const on = !!(req.body || {}).on;
+  try {
+    const out = await lighten.setServices(ids, on);
+    if (out.done.length) logEvent('system', `turned ${on ? 'on' : 'off'}: ${out.done.join(', ')}`);
+    res.json(Object.assign(out, await lighten.report()));
+  } catch (err) { bad(res, err.message); }
+});
+
+router.post('/load/logs', async (req, res) => {
+  const ids = Array.isArray((req.body || {}).ids) ? req.body.ids : [];
+  try {
+    const out = await lighten.shrinkLogs(ids);
+    if (out.done.length) logEvent('system', `shrank logs: ${out.done.join(', ')}`);
+    res.json(Object.assign(out, await lighten.report()));
+  } catch (err) { bad(res, err.message); }
+});
+
+router.post('/load/stop', async (req, res) => {
+  try {
+    const out = await lighten.stop((req.body || {}).pid);
+    if (!out.ok) return bad(res, out.why || 'it could not be stopped');
+    logEvent('system', `stopped process ${out.name} (${(req.body || {}).pid})${out.unit ? ` of ${out.unit}` : ''}`);
+    res.json(Object.assign(out, await lighten.report()));
+  } catch (err) { bad(res, err.message); }
 });
 
 /**
