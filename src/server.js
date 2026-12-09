@@ -423,21 +423,35 @@ const ASSET_TYPES = { '.js': 'application/javascript; charset=utf-8', '.css': 't
 function buildAsset(file) {
   const stat = fs.statSync(file);
   const raw = fs.readFileSync(file);
-  const entry = { mtime: stat.mtimeMs, raw, gzip: pack(raw, 'gzip', true), br: pack(raw, 'br', true) };
+  /*
+   * Only the quick gzip is made here, on the spot. Brotli at its best setting
+   * takes two seconds on app.js on a fast machine and five to ten on a small
+   * shared VPS - and done here it held the whole event loop for that long:
+   * the sign-in request, the panel page and every other visitor waited behind
+   * a compressor after each restart, which is "the panel hangs on sign-in".
+   * The brotli copy is made on the thread pool instead and swapped in when it
+   * is ready; until then brotli-capable browsers are sent the gzip.
+   */
+  const entry = { mtime: stat.mtimeMs, raw, gzip: zlib.gzipSync(raw, { level: 6 }), br: null };
   assetCache.set(file, entry);
+  zlib.brotliCompress(raw, {
+    params: {
+      [zlib.constants.BROTLI_PARAM_QUALITY]: 11,
+      [zlib.constants.BROTLI_PARAM_SIZE_HINT]: raw.length
+    }
+  }, (err, br) => {
+    if (!err && assetCache.get(file) === entry) entry.br = br;
+  });
+  zlib.gzip(raw, { level: 9 }, (err, gz) => {
+    if (!err && assetCache.get(file) === entry) entry.gzip = gz;
+  });
   return entry;
 }
 
 /*
- * Squeeze the three big files before anybody asks for them.
- *
- * Brotli at its best setting costs well over half a second on app.js, and the
- * cache was filled by whoever happened to arrive first - so the first person
- * to open the panel after a restart waited most of a second for a compressor
- * to finish, with the event loop blocked the whole time and nothing on their
- * screen. That is the slow first load people kept reporting. Doing it here
- * spends that second while nobody is waiting, one file per tick so a restart
- * still answers immediately, and every real visitor finds the work done.
+ * Squeeze the big files before anybody asks for them, so the first visitor
+ * after a restart is already sent the small copies. Nothing here blocks: the
+ * heavy work is on the thread pool (see buildAsset).
  */
 function warmAssets() {
   const queue = ['app.js', 'i18n.js', 'i18n-core.js', 'style.css']
@@ -446,7 +460,9 @@ function warmAssets() {
   const next = () => {
     const file = queue.shift();
     if (!file) return;
-    try { buildAsset(file); } catch (_) { /* a missing file is served cold */ }
+    try {
+      if (!assetCache.has(file)) buildAsset(file);
+    } catch (_) { /* a missing file is served cold */ }
     setTimeout(next, 0).unref();
   };
   setTimeout(next, 0).unref();
@@ -466,7 +482,9 @@ app.get(/^\/[\w.-]+\.(js|css)$/, (req, res, next) => {
   res.setHeader('Vary', 'Accept-Encoding');
   // versioned URLs, so a long cache never serves a stale build
   res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-  const how = squeeze(req);
+  let how = squeeze(req);
+  // the brotli copy may still be on the thread pool; gzip is always there
+  if (how === 'br' && !entry.br) how = /\bgzip\b/.test(req.headers['accept-encoding'] || '') ? 'gzip' : '';
   if (how) {
     res.setHeader('Content-Encoding', how);
     return res.end(how === 'br' ? entry.br : entry.gzip);

@@ -270,5 +270,24 @@ form.addEventListener('submit', async (event) => {
   location.href = BASE;
 });
 </script>
+<!--
+  The panel's own scripts, fetched while the password is being typed.
+  "nexv-warm" is no rel a browser acts on: the links are here so the server
+  stamps the same versioned URLs on them that the panel page uses, and the
+  script below fetches those into the browser cache. On a slow link that is
+  most of the wait after "Sign in" gone before the button is pressed.
+-->
+<link rel="nexv-warm" href="i18n.js">
+<link rel="nexv-warm" href="app.js">
+<script>
+window.addEventListener('load', function () {
+  setTimeout(function () {
+    var links = document.querySelectorAll('link[rel="nexv-warm"]');
+    for (var i = 0; i < links.length; i++) {
+      try { fetch(links[i].href, { credentials: 'same-origin' }).catch(function () {}); } catch (_) { /* old browser */ }
+    }
+  }, 300);
+});
+</script>
 </body>
 </html>
