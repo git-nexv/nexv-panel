@@ -1484,6 +1484,16 @@ router.post('/load/logs', async (req, res) => {
   } catch (err) { bad(res, err.message); }
 });
 
+router.post('/load/clear', async (req, res) => {
+  const what = String((req.body || {}).what || '');
+  if (!['cpu', 'memory', 'disk'].includes(what)) return bad(res, 'nothing to clear');
+  try {
+    const out = await lighten.clear(what);
+    if (out.done.length) logEvent('system', `cleared ${what}: ${out.done.map((d) => d.step).join(', ')}`);
+    res.json(Object.assign(out, await lighten.report()));
+  } catch (err) { bad(res, err.message); }
+});
+
 router.post('/load/stop', async (req, res) => {
   try {
     const out = await lighten.stop((req.body || {}).pid);

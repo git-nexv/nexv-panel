@@ -27,7 +27,7 @@
  */
 const fs = require('fs');
 const os = require('os');
-const { execFile } = require('child_process');
+const { execFile, execFileSync } = require('child_process');
 
 const ACCESS_LOG = process.env.NEXV_XRAY_ACCESS_LOG || '/var/log/xray/access.log';
 const ERROR_LOG = process.env.NEXV_XRAY_ERROR_LOG || '/var/log/xray/error.log';
@@ -235,6 +235,19 @@ async function unitState(unit) {
   return { unit, active: active.out === 'active', enabled: /^enabled/.test(enabled.out) };
 }
 
+/*
+ * The snap applications installed, beyond the plumbing every snap system has.
+ * On many Ubuntu servers certbot itself is a snap, and turning snapd off
+ * would quietly stop its renewals - and with them the panel's HTTPS - so
+ * while any of these exist, snapd is never switched off by Clear.
+ */
+const SNAP_PLUMBING = /^(core\d*|snapd|bare|gtk-common-themes|gnome-[\w-]+|kde-frameworks-[\w-]+|mesa-[\w-]+)$/;
+async function snapApps() {
+  const r = await run('snap', ['list'], 10000);
+  if (!r.ok) return [];
+  return r.out.split('\n').slice(1).map((l) => l.split(/\s+/)[0]).filter((n) => n && !SNAP_PLUMBING.test(n));
+}
+
 /** The services from SERVICES that are on this server, and what each holds. */
 async function services(procs) {
   if (!systemd()) return [];
@@ -247,7 +260,9 @@ async function services(procs) {
     }
     if (!units.length) continue;
     const rss = (procs || []).filter((p) => p.service === s.id).reduce((a, p) => a + p.rss, 0);
+    const inUse = s.id === 'snapd' ? await snapApps() : [];
     found.push({
+      inUse,
       id: s.id,
       name: s.name,
       about: s.about,
@@ -331,6 +346,100 @@ async function shrinkLogs(ids) {
   return { done };
 }
 
+/* -------------------------------- clear -------------------------------- */
+
+function diskFree() {
+  try { const st = fs.statfsSync('/'); return st.bavail * st.bsize; } catch (_) { return 0; }
+}
+
+/* old rotated logs only: compressed or numbered copies the system has
+   already set aside, never a log something is still writing to */
+function oldLogs(dir, depth = 0, out = []) {
+  if (depth > 3) return out;
+  let entries = [];
+  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch (_) { return out; }
+  for (const e of entries) {
+    const full = `${dir}/${e.name}`;
+    if (e.isDirectory()) { if (e.name !== 'journal') oldLogs(full, depth + 1, out); continue; }
+    if (e.isFile() && /\.(gz|xz|bz2|old)$|\.\d+$/.test(e.name)) out.push(full);
+  }
+  return out;
+}
+
+/**
+ * Clear: the one key on each of the three sheets.
+ *
+ * Every step is one that cannot touch the panel, Xray or a way into the
+ * server - which is the whole point of having it run without being watched:
+ *
+ *  processor and memory - turn off the services in SERVICES that are on
+ *    (snapd only when no snap application, certbot above all, needs it);
+ *    for memory also hand the kernel's page cache back and, when there is
+ *    room for it, bring what was pushed out to swap back into memory;
+ *  disk - shrink the journal to 100 MB, empty Xray's logs, delete the
+ *    rotated copies of old logs, the package cache and crash dumps.
+ *
+ * Programs it does not recognise are left running: one of them may be
+ * something of the owner's, and only they can say. The answer says what was
+ * done and how much was freed.
+ */
+async function clear(what) {
+  const done = [];
+  const before = { mem: memory().available, disk: diskFree() };
+
+  if (what === 'cpu' || what === 'memory') {
+    const present = await services([]);
+    const ids = present.filter((s) => s.on && !(s.id === 'snapd' && s.inUse.length)).map((s) => s.id);
+    if (ids.length) {
+      const r = await setServices(ids, false);
+      if (r.done.length) done.push({ step: 'services', items: r.done });
+    }
+    const skipped = present.find((s) => s.id === 'snapd' && s.on && s.inUse.length);
+    if (skipped) done.push({ step: 'snap-kept', items: skipped.inUse });
+  }
+
+  if (what === 'memory') {
+    try {
+      execFileSync('sync');
+      fs.writeFileSync('/proc/sys/vm/drop_caches', '1');
+      done.push({ step: 'cache' });
+    } catch (_) { /* not allowed here */ }
+    const m = memory();
+    /* swapoff pulls everything back into memory; with too little room it
+       would fail half way, so it is only tried with plenty to spare */
+    if (m.swapUsed > 32 * 1024 * 1024 && m.available > m.swapUsed * 1.5) {
+      const off = await run('swapoff', ['-a'], 180000);
+      await run('swapon', ['-a'], 30000);
+      if (off.ok) done.push({ step: 'swap' });
+    }
+  }
+
+  if (what === 'disk') {
+    const logsDone = await shrinkLogs(['journal', 'access', 'error']);
+    if (logsDone.done.length) done.push({ step: 'logs', items: logsDone.done });
+    let removed = 0;
+    for (const file of oldLogs('/var/log')) {
+      try { fs.unlinkSync(file); removed++; } catch (_) { /* in use or not ours to remove */ }
+    }
+    if (removed) done.push({ step: 'old-logs', count: removed });
+    if ((await run('apt-get', ['clean'], 60000)).ok) done.push({ step: 'apt' });
+    let dumps = 0;
+    try {
+      for (const f of fs.readdirSync('/var/crash')) {
+        try { fs.rmSync(`/var/crash/${f}`, { force: true, recursive: true }); dumps++; } catch (_) { /* left */ }
+      }
+    } catch (_) { /* no crash directory */ }
+    if (dumps) done.push({ step: 'crash', count: dumps });
+  }
+
+  const after = { mem: memory().available, disk: diskFree() };
+  return {
+    done,
+    freedMemory: Math.max(0, after.mem - before.mem),
+    freedDisk: Math.max(0, after.disk - before.disk)
+  };
+}
+
 /* ------------------------------ stopping ------------------------------- */
 
 /**
@@ -371,4 +480,4 @@ async function report() {
   };
 }
 
-module.exports = { report, setServices, shrinkLogs, stop, SERVICES, ESSENTIAL };
+module.exports = { report, setServices, shrinkLogs, stop, clear, SERVICES, ESSENTIAL };

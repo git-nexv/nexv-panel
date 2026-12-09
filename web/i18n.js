@@ -1590,6 +1590,24 @@ const FA = {
 
   /* ------------------------------ server load ------------------------- */
   'Server load': 'بار سرور',
+  'Clean up': 'پاک‌سازی',
+  'Cleared': 'پاک‌سازی شد',
+  'Nothing needed clearing': 'چیزی برای پاک‌سازی نبود',
+  'Freed': 'آزاد شد',
+  'In use by': 'در حال استفاده توسط',
+  'Clear leaves it on, and turning it off would stop these.': 'پاک‌سازی روشن نگهش می‌دارد؛ خاموش کردنش این‌ها را از کار می‌اندازد.',
+  'Snap was left on because these need it': 'Snap روشن ماند چون این‌ها به آن نیاز دارند',
+  'The system cache was handed back': 'کش سیستم آزاد شد',
+  'Swapped memory was brought back': 'حافظهٔ swap به رم برگشت',
+  'Old logs deleted': 'لاگ‌های قدیمی حذف‌شده',
+  'Package cache emptied': 'کش بسته‌ها خالی شد',
+  'Crash dumps deleted': 'فایل‌های کرش حذف‌شده',
+  'Turns off the services listed below that this server does not need. Nothing of the panel or Xray is touched, and programs it does not recognise are left running.':
+    'سرویس‌های غیرضروری فهرست زیر خاموش می‌شوند. به پنل و Xray دست زده نمی‌شود و برنامه‌های ناشناس هم روشن می‌مانند.',
+  "Turns off the services listed below that this server does not need, hands the system's cache back and, when there is room, brings swapped memory back. Nothing of the panel or Xray is touched.":
+    'سرویس‌های غیرضروری فهرست زیر خاموش می‌شوند، کش سیستم آزاد می‌شود و اگر جا باشد حافظهٔ swap به رم برمی‌گردد. به پنل و Xray دست زده نمی‌شود.',
+  "Shrinks the system journal to 100 MB, empties Xray's logs and deletes old rotated logs, the package cache and crash dumps. Nothing of the panel, its database or its settings is touched.":
+    'ژورنال سیستم به ۱۰۰ مگابایت کوچک می‌شود، لاگ‌های Xray خالی می‌شوند و لاگ‌های قدیمی، کش بسته‌ها و فایل‌های کرش حذف می‌شوند. به پنل، دیتابیس و تنظیماتش دست زده نمی‌شود.',
   'Billing': 'هزینه',
   'Free - never charged': 'رایگان — هیچ هزینه‌ای کسر نمی‌شود',
   'On: the clients this panel makes cost it nothing. No price per GB is taken and the balance is never used, so it can keep making clients with a balance of zero.':

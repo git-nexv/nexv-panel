@@ -1485,6 +1485,28 @@ const LOAD_KINDS = {
   other: { label: 'Unknown', class: 'chip danger' }
 };
 
+/** What a Clear did, in a sentence or two. */
+function clearReport(out) {
+  const names = { snapd: 'Snap packages', unattended: 'Automatic upgrades', packagekit: 'PackageKit', multipathd: 'Multipath storage',
+    modemmanager: 'Modem manager', udisks: 'Disk automounter', fwupd: 'Firmware updater', apport: 'Crash reporting', cups: 'Printing',
+    avahi: 'Local network discovery', bluetooth: 'Bluetooth', upower: 'Battery monitor', housekeeping: 'Daily housekeeping timers' };
+  const lines = [];
+  for (const d of out.done) {
+    if (d.step === 'services') lines.push(`${t('Turned off')}: ${d.items.map((id) => t(names[id] || id)).join('، ')}`);
+    if (d.step === 'snap-kept') lines.push(`${t('Snap was left on because these need it')}: ${d.items.join(', ')}`);
+    if (d.step === 'cache') lines.push(t('The system cache was handed back'));
+    if (d.step === 'swap') lines.push(t('Swapped memory was brought back'));
+    if (d.step === 'logs') lines.push(t('Logs shrunk'));
+    if (d.step === 'old-logs') lines.push(`${t('Old logs deleted')}: ${d.count}`);
+    if (d.step === 'apt') lines.push(t('Package cache emptied'));
+    if (d.step === 'crash') lines.push(`${t('Crash dumps deleted')}: ${d.count}`);
+  }
+  if (!lines.length) lines.push(t('Nothing needed clearing'));
+  const freed = (out.freedMemory || 0) + (out.freedDisk || 0);
+  if (freed > 1024 * 1024) lines.push(`${t('Freed')}: ${bytes(freed)}`);
+  return lines.map((line) => el('div', { text: line }));
+}
+
 function serverLoadCard(opts = {}) {
   /* `sort` orders the programs by processor ('cpu') or memory ('rss');
      `show` picks the parts; `bare` is for a sheet, where it is no card */
@@ -1501,6 +1523,30 @@ function serverLoadCard(opts = {}) {
   const offBtn = el('button', { class: 'btn danger', text: 'Turn off the selected' });
   const shrinkBtn = el('button', { class: 'btn', text: 'Shrink the selected' });
   const rescan = el('button', { class: 'btn ghost', text: 'Check again' });
+  /* Clear: everything on this sheet that is safe to do without looking */
+  const CLEAR_SAYS = {
+    cpu: 'Turns off the services listed below that this server does not need. Nothing of the panel or Xray is touched, and programs it does not recognise are left running.',
+    memory: 'Turns off the services listed below that this server does not need, hands the system\'s cache back and, when there is room, brings swapped memory back. Nothing of the panel or Xray is touched.',
+    disk: 'Shrinks the system journal to 100 MB, empties Xray\'s logs and deletes old rotated logs, the package cache and crash dumps. Nothing of the panel, its database or its settings is touched.'
+  };
+  const result = el('div');
+  const clearBtn = opts.clear ? el('button', {
+    class: 'btn primary', html: `${icon('sparkle')} ${t('Clean up')}`,
+    onclick: () => confirmDialog(t(CLEAR_SAYS[opts.clear]), async () => {
+      clearBtn.classList.add('working');
+      clearBtn.disabled = true;
+      try {
+        const out = await api.post('/load/clear', { what: opts.clear });
+        data = out;
+        paint();
+        result.innerHTML = '';
+        result.append(el('div', { class: 'notice ok', style: 'margin-top:12px' }, clearReport(out)));
+        toast(out.done.length ? 'Cleared' : 'Nothing needed clearing');
+      } catch (err) { toast(err.message, 'err'); }
+      clearBtn.classList.remove('working');
+      clearBtn.disabled = false;
+    })
+  }) : null;
   const pickedSvc = new Set();
   const pickedLog = new Set();
   let data = null;
@@ -1582,7 +1628,9 @@ function serverLoadCard(opts = {}) {
               el('span', { class: svc.on ? 'chip ok' : 'chip', html: `<i></i>${t(svc.on ? 'On' : 'Off')}` }),
               svc.rss ? el('span', { class: 'faint num', text: bytes(svc.rss) }) : null
             ]),
-            el('div', { class: 'hint', text: svc.about })
+            el('div', { class: 'hint', text: svc.about }),
+            svc.inUse && svc.inUse.length ? el('div', { class: 'hint warn-text', text:
+              `${t('In use by')}: ${svc.inUse.join(', ')} — ${t('Clear leaves it on, and turning it off would stop these.')}` }) : null
           ])
         ]),
         svc.on ? null : el('button', {
@@ -1652,7 +1700,11 @@ function serverLoadCard(opts = {}) {
   };
 
   card.append(
-    el('div', { class: 'between', style: 'margin-bottom:4px' }, [opts.bare ? el('span') : el('strong', { text: 'Server load' }), rescan]),
+    el('div', { class: 'between', style: 'margin-bottom:4px' }, [
+      opts.bare ? el('span') : el('strong', { text: 'Server load' }),
+      el('div', { class: 'row', style: 'gap:8px' }, [rescan, clearBtn])
+    ]),
+    result,
     show.includes('procs') ? summary : '',
     show.includes('procs') ? warn : '',
     ...(show.includes('procs') ? [head(sort === 'rss' ? 'What is using the memory' : 'What is using the processor'), procs] : []),
@@ -2133,10 +2185,10 @@ async function renderDashboard(view) {
     node.addEventListener('click', open);
     node.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } });
   };
-  dial(stats.cpu.node, 'Processor', () => [serverLoadCard({ bare: true, sort: 'cpu', show: ['procs', 'services'] })]);
-  dial(stats.memory.node, 'Memory', () => [serverLoadCard({ bare: true, sort: 'rss', show: ['procs', 'services'] })]);
+  dial(stats.cpu.node, 'Processor', () => [serverLoadCard({ bare: true, sort: 'cpu', show: ['procs', 'services'], clear: 'cpu' })]);
+  dial(stats.memory.node, 'Memory', () => [serverLoadCard({ bare: true, sort: 'rss', show: ['procs', 'services'], clear: 'memory' })]);
   dial(stats.disk.node, 'Disk', () => [
-    serverLoadCard({ bare: true, show: ['logs'] }),
+    serverLoadCard({ bare: true, show: ['logs'], clear: 'disk' }),
     el('div', { class: 'section-title', text: 'Left behind by other panels' }),
     leftoverFilesCard({ bare: true })
   ]);
