@@ -783,6 +783,7 @@ other_panels() {
     warn "two panels would keep overwriting each other's configuration."
     if [[ $INTERACTIVE -eq 1 ]]; then
       local yn
+      flush_input
       read -rp "Remove 3x-ui from this server now? [Y/n]: " yn
       if [[ ! $yn =~ ^[Nn]$ ]]; then
         systemctl stop x-ui 2>/dev/null; systemctl disable x-ui 2>/dev/null
@@ -794,6 +795,22 @@ other_panels() {
       warn "Remove it with:  x-ui uninstall   (or run this installer from a terminal to be asked)"
     fi
   fi
+}
+
+# Throw away whatever is already waiting on the terminal.
+#
+# The questions come after minutes of downloading, and anything typed in that
+# time - an Enter pressed to see if it was still alive, the install line pasted
+# a second time - sits in the terminal's buffer. The first question read it as
+# its answer: the port prompt flashed past with an empty reply and the
+# installer was suddenly asking for the username. A program that set the
+# terminal to raw mode and died without putting it back did the same.
+flush_input() {
+  [[ -t 0 ]] || return 0
+  stty sane 2>/dev/null || true
+  local _junk
+  while IFS= read -r -t 0.1 -n 4096 _junk 2>/dev/null; do :; done
+  return 0
 }
 
 ask_config() {
@@ -809,7 +826,20 @@ ask_config() {
   if [[ $INTERACTIVE -eq 1 ]]; then
     echo
     echo "${BOLD}-- Panel configuration --${RESET}"
-    [[ -n $PANEL_PORT ]] || { read -rp "Panel port [2087]: " PANEL_PORT; }
+    flush_input
+    # asked until it is a real port: a stray word here used to fall through to
+    # the default without a word, and a typo should be retyped, not guessed at
+    while [[ -z ${NEXV_PORT:-} ]]; do
+      read -rp "Panel port [2087]: " PANEL_PORT
+      PANEL_PORT="${PANEL_PORT//[[:space:]]/}"
+      [[ -z $PANEL_PORT ]] && PANEL_PORT=2087
+      if [[ $PANEL_PORT =~ ^[0-9]+$ ]] && (( 10#$PANEL_PORT >= 1 && 10#$PANEL_PORT <= 65535 )); then
+        PANEL_PORT=$((10#$PANEL_PORT))
+        info "Panel port: $PANEL_PORT"
+        break
+      fi
+      warn "A port is a number from 1 to 65535."
+    done
     # A username is checked as it is typed. A command pasted at this prompt -
     # easy to do when the install line itself is pasted twice - used to be
     # taken as the name and written into the service file, where systemd
