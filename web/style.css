@@ -2634,10 +2634,13 @@ input.search-input:focus {
   align-items: center;
   gap: 7px;
   min-height: 34px;
-  padding: 0 12px;
+  padding: 6px 12px;
   border-radius: 999px;
   cursor: pointer;
-  white-space: nowrap;
+  /* a long inbound name wraps inside its chip instead of running off the
+     screen; a short one stays on one line as before */
+  max-width: 100%;
+  overflow-wrap: anywhere;
   color: var(--muted);
   font-size: 12.5px;
   background: var(--raised);
@@ -2648,7 +2651,7 @@ input.search-input:focus {
   background: color-mix(in srgb, var(--brand) 20%, transparent);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--brand) 50%, transparent);
 }
-.chips input { margin: 0; accent-color: var(--brand); }
+.chips input { flex: none; margin: 0; accent-color: var(--brand); }
 
 /* the pieces a config name is built from, each one a key that types it */
 .token-chips { gap: 6px; }

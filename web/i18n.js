@@ -541,6 +541,9 @@ const FA = {
   'The bot asks the buyer for a name, then makes the config and sends the link. It goes on every inbound that is switched on, the same as a sale, so there is nothing to pick here. When the days start follows the setting on the Setup tab.': 'ربات از خریدار یک اسم می‌پرسد، بعد کانفیگ را می‌سازد و لینک را می‌فرستد. مثل یک فروش عادی روی همه‌ی اینباندهای فعال ساخته می‌شود، پس اینجا چیزی برای انتخاب نیست. اینکه روزها از کی شروع شوند از تنظیم تب Setup پیروی می‌کند.',
   'Save': 'ذخیره',
   'Saved': 'ذخیره شد',
+  'Their inbounds': 'اینباندهای این پنل',
+  'Every client of this panel is on all the inbounds ticked here. Change them and all its clients follow at once; the admin cannot choose inbounds.':
+    'همه‌ی کلاینت‌های این پنل روی تمام اینباندهای تیک‌خورده هستند. اگر این‌ها را عوض کنید، همه‌ی کلاینت‌هایش همان لحظه دنبالش می‌آیند؛ خود ادمین نمی‌تواند اینباند انتخاب کند.',
   'Forgotten it? You are not locked out. Press \"Random one\" and the server gets a new password straight away \u2014 the old one is not needed. It will be shown here from then on. (Nothing can read the password the server has now: Linux keeps only a one-way hash of it.)': 'فراموشش کرده‌اید؟ پشت در نمانده‌اید. دکمه‌ی «یک رمز تصادفی» را بزنید تا همان لحظه رمز تازه روی سرور بنشیند — به رمز قبلی هیچ نیازی نیست. از آن به بعد همین‌جا نشانتان داده می‌شود. (رمز فعلی سرور را هیچ برنامه‌ای نمی‌تواند بخواند: لینوکس فقط یک هش یک‌طرفه از آن دارد.)',
   'Change it by itself every': 'خودش عوض شود هر',
   'hours': 'ساعت',
@@ -1733,6 +1736,8 @@ const HOW_DATED = {
 };
 
 const PATTERNS = [
+  [/^First used (.+) — the clock is running\.$/, (m) => `اولین استفاده ${m[1]} — شمارش روزها شروع شده است.`],
+  [/^Saved - (\d+) of its clients moved to these inbounds$/, (m) => `ذخیره شد - ${m[1]} کلاینت این پنل به این اینباندها منتقل شد`],
   /* the Message tab's audience picker and its button headings */
   [/^Everyone \((\d[\d,]*)\)$/, (m) => `همه (${m[1]})`],
   [/^Buyers \((\d[\d,]*)\)$/, (m) => `خریداران (${m[1]})`],

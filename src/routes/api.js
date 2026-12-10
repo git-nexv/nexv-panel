@@ -2391,6 +2391,11 @@ router.delete('/inbounds/:id', async (req, res) => {
     detached = membership.forgetInbound(d.clients, inb.id);
   }
 
+  /* off every reseller's pick as well; their clients just lost it above */
+  for (const r of (d.resellers || [])) {
+    const ids = resellers.inboundIdsOf(r);
+    if (ids.includes(inb.id)) resellers.setInbounds(r, ids.filter((id) => id !== inb.id));
+  }
   db.saveNow();
   await xray.apply();
   const parts = [];
@@ -2932,6 +2937,13 @@ async function createClient(inbound, body) {
   return Object.assign({}, client, { link: links.buildLink(inbound, client) });
 }
 
+/** The inbounds a reseller's clients go on: the leader's pick that still exists and takes clients. */
+function resellerInbounds(reseller) {
+  const live = new Map(db.data.inbounds.map((i) => [i.id, i]));
+  return resellers.inboundIdsOf(reseller)
+    .filter((id) => live.has(id) && xray.CLIENT_PROTOCOLS.includes(live.get(id).protocol));
+}
+
 router.post('/clients', async (req, res) => {
   const body = req.body || {};
   /* what a client cost is decided here and nowhere else - a reseller who could
@@ -2949,19 +2961,12 @@ router.post('/clients', async (req, res) => {
     const gb = Number(body.totalGB) || 0;
     if (gb <= 0 && !req.reseller.allowUnlimited) return bad(res, 'set a quota - an unlimited client cannot be sold from this panel');
     /*
-     * A reseller sells on the inbounds the leader gave them, and on no others.
-     * Which of those a client goes on is theirs to choose - a customer on two
-     * inbounds has a second way in when the first is blocked, which is the
-     * whole reason a client can be on several - but the choice is intersected
-     * with their own list here rather than trusted from the form, because the
-     * form is the one place it cannot be settled safely.
+     * A reseller sells on the inbounds the leader gave them - all of them,
+     * for every client, and nothing they can change. The leader picks them
+     * for the whole panel, and a change to that pick reaches every client the
+     * panel has (resellers.syncClients). Whatever the form sent is ignored.
      */
-    const theirs = resellers.inboundIdsOf(req.reseller);
-    const asked = Array.isArray(body.inboundIds) ? body.inboundIds
-      : (body.inboundId ? [body.inboundId] : []);
-    const allowed = asked.filter((id) => theirs.includes(String(id)));
-    // asked for none of theirs, or asked for nothing: all of theirs
-    body.inboundIds = allowed.length ? allowed : theirs;
+    body.inboundIds = resellerInbounds(req.reseller);
     body.inboundId = body.inboundIds[0] || '';
     body.resellerId = req.reseller.id;
     const bill = resellers.charge(req.reseller, gb, `client ${body.email || ''}`.trim());
@@ -3019,13 +3024,8 @@ router.put('/clients/:id', async (req, res) => {
       if (back > 0) resellers.adjust(req.reseller, back, `${before.email}: quota lowered`);
       req.body.cost = Math.max(0, Math.round((Number(before.cost) || 0) - back));
     }
-    /* the same intersection on an edit: they may move a client between their
-       own inbounds, and nowhere else */
-    const theirs = resellers.inboundIdsOf(req.reseller);
-    const asked = Array.isArray(req.body.inboundIds) ? req.body.inboundIds
-      : (req.body.inboundId ? [req.body.inboundId] : membership.inboundIdsOf(before));
-    const allowed = asked.filter((id) => theirs.includes(String(id)));
-    req.body.inboundIds = allowed.length ? allowed : theirs;
+    /* the same on an edit: always the panel's inbounds, never the form's */
+    req.body.inboundIds = resellerInbounds(req.reseller);
     req.body.inboundId = req.body.inboundIds[0] || '';
     req.body.resellerId = req.reseller.id;
   }
@@ -3805,7 +3805,7 @@ router.delete('/admins/:id/credentials', leaderOnly, (req, res) => {
 });
 
 
-router.put('/admins/:id', leaderOnly, (req, res) => {
+router.put('/admins/:id', leaderOnly, async (req, res) => {
   const reseller = resellers.byId(req.params.id);
   if (!reseller) return bad(res, 'not found', 404);
   const body = req.body || {};
@@ -3818,9 +3818,13 @@ router.put('/admins/:id', leaderOnly, (req, res) => {
   if (body.allowUnlimited !== undefined) reseller.allowUnlimited = !!body.allowUnlimited;
   if (body.unlimitedBalance !== undefined) reseller.unlimitedBalance = !!body.unlimitedBalance;
   if (body.enable !== undefined) reseller.enable = !!body.enable;
+  /* the inbounds picked here are every one of their clients' inbounds:
+     a change reaches all of them now, not just the clients made from here on */
+  const moved = resellers.syncClients(reseller);
   db.saveNow();
-  logEvent('admin', `updated the reseller panel "${reseller.name}"`);
-  res.json(resellers.summary(reseller));
+  if (moved) await xray.apply();
+  logEvent('admin', `updated the reseller panel "${reseller.name}"${moved ? ` - ${moved} of its client(s) moved to its inbounds` : ''}`);
+  res.json(Object.assign(resellers.summary(reseller), { moved }));
 });
 
 router.delete('/admins/:id', leaderOnly, (req, res) => {

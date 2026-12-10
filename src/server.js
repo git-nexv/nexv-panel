@@ -698,6 +698,18 @@ async function bootstrap() {
     d.settings.webBasePath = `/${require('crypto').randomBytes(9).toString('base64url')}`;
     db.saveNow();
   }
+  /*
+   * Every reseller's clients on exactly the inbounds the leader picked for
+   * that reseller. Kept in step whenever the leader changes the pick; done
+   * here too so a panel updated from a build where resellers chose their own
+   * inbounds per client catches up on its first start.
+   */
+  let resynced = 0;
+  try { resynced = resellers.syncAllClients(); } catch (err) { console.error('[nexv] reseller inbounds:', err.message); }
+  if (resynced) {
+    db.saveNow();
+    console.log(`[nexv] ${resynced} reseller client(s) put on their panel's inbounds`);
+  }
   try { xray.writeConfig(); } catch (err) { console.error('[xray] cannot write config:', err.message); }
   /*
    * And bring it up if it is down. A fresh install used to leave the service
@@ -706,6 +718,8 @@ async function bootstrap() {
    * service is never touched, so a panel restart does not cut anybody off.
    */
   xray.ensureRunning().then((result) => {
+    // already running on the old config: have it read the new one
+    if (result.already && resynced) xray.apply().catch(() => null);
     if (result.already) return;
     if (result.ok) console.log('[xray] started');
     else if (result.reason) console.log(`[xray] not started: ${result.reason}`);

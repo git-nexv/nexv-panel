@@ -5005,12 +5005,11 @@ function clientForm(existing) {
   }
   const pickedIds = () => Array.from(inboundPick.querySelectorAll('input:checked')).map((i) => i.value);
   /*
-   * The leader always sees this. A reseller sees it once they have more than
-   * one inbound to choose between - the list they are shown is already only
-   * theirs - and does not when they have one, where it would be a list of one
-   * they cannot change.
+   * Only the leader sees this. A reseller's clients go on every inbound the
+   * leader picked for that panel, and follow it when the leader changes it,
+   * so there is nothing here for a reseller to choose.
    */
-  if (!isReseller() || attachable.length > 1) {
+  if (!isReseller()) {
     formField(form, 'Inbounds', attachable.length ? inboundPick : el('div', { class: 'hint', text: 'No inbounds that take clients yet.' }),
       { full: true, hint: 'Tick every inbound this client should be able to connect through. The subscription carries one config per inbound.' });
   }
@@ -5104,11 +5103,13 @@ function clientForm(existing) {
   startOnUse.checked = !!v.startAfterFirstUse;
   const startedNote = el('div', { class: 'hint' });
   const paintStarted = () => {
-    startedNote.textContent = v.startedAt
+    /* set straight onto the node, so it is translated here: nothing else
+       passes a textContent through t() */
+    startedNote.textContent = t(v.startedAt
       ? `First used ${fmtDate(v.startedAt)} — the clock is running.`
       : (startOnUse.checked
         ? 'The days begin the first time this config carries traffic, not now.'
-        : 'The days begin as soon as you save.');
+        : 'The days begin as soon as you save.'));
   };
   startOnUse.addEventListener('change', paintStarted);
   paintStarted();
@@ -5249,9 +5250,8 @@ function clientForm(existing) {
           return toast('Set a quota — this panel cannot sell an unlimited client', 'err');
         }
         const chosenInbounds = pickedIds();
-        /* asked for whenever the picker is on the form, which for a reseller
-           is whenever they have more than one inbound to choose between */
-        if (!chosenInbounds.length && (!isReseller() || attachable.length > 1)) {
+        /* the leader's form only: a reseller's inbounds are settled by the server */
+        if (!chosenInbounds.length && !isReseller()) {
           return toast('Tick at least one inbound — a client with none has no way in', 'err');
         }
         /* waiting for first use means no expiry is written yet - the days are
@@ -6896,7 +6896,7 @@ function adminForm(existing) {
   const pickedInbounds = () => Array.from(inboundPick.querySelectorAll('input:checked')).map((b) => b.value);
   formField(form, 'Their inbounds', data.inbounds.length ? inboundPick : el('div', { class: 'hint', text: 'No inbounds yet.' }), {
     full: true,
-    hint: 'Tick every inbound this panel may sell on. They pick among these for each client and cannot see the rest.'
+    hint: 'Every client of this panel is on all the inbounds ticked here. Change them and all its clients follow at once; the admin cannot choose inbounds.'
   });
   const price = formField(form, 'Price per GB', el('input', {
     type: 'number', min: '0',
@@ -7002,7 +7002,7 @@ function adminForm(existing) {
           close();
           render();
           if (!existing) showAdminAddress(saved, typedPass);
-          else toast('Saved');
+          else toast(saved && saved.moved ? t(`Saved - ${saved.moved} of its clients moved to these inbounds`) : 'Saved');
         } catch (err) { toast(err.message, 'err'); }
       }
     }]

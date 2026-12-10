@@ -482,6 +482,43 @@ function suggestPassword() {
 
 /* ------------------------------ what they see ---------------------------- */
 
+/**
+ * The inbounds the leader picked for this panel, put on every one of its
+ * clients.
+ *
+ * A reseller does not choose inbounds: the leader does, once, for the whole
+ * panel, and every client that panel has ever sold follows that choice. So
+ * ticking a new inbound for a reseller hands it to all their customers at
+ * once, and unticking one takes it off all of them. Only inbounds that still
+ * exist and carry clients count; a panel left with none of those keeps its
+ * clients where they are rather than leaving them with no way in at all.
+ *
+ * Returns how many clients changed.
+ */
+function syncClients(reseller) {
+  const { CLIENT_PROTOCOLS } = require('./xray');
+  const membership = require('./membership');
+  const live = new Map((db.data.inbounds || []).map((i) => [i.id, i]));
+  const ids = inboundIdsOf(reseller)
+    .filter((id) => live.has(id) && CLIENT_PROTOCOLS.includes(live.get(id).protocol));
+  if (!ids.length) return 0;
+  let changed = 0;
+  for (const c of clientsOf(reseller)) {
+    const now = membership.inboundIdsOf(c);
+    if (now.length === ids.length && now.every((id, n) => id === ids[n])) continue;
+    membership.setInbounds(c, ids);
+    changed++;
+  }
+  return changed;
+}
+
+/** Every reseller panel at once; how many clients changed. */
+function syncAllClients() {
+  let changed = 0;
+  for (const r of (db.data.resellers || [])) changed += syncClients(r);
+  return changed;
+}
+
 /** Their own clients, and nobody else's. */
 function clientsOf(reseller) {
   return (db.data.clients || []).filter((c) => c.resellerId === reseller.id);
@@ -524,7 +561,7 @@ module.exports = {
   all, codes, byId, bySlug, forUser, create, remove,
   costOf, charge, adjust, issueCode, redeem, makeCode, KINDS, kindOf,
   priceFor, defaultPrice, isUnlimitedBalance, refundValue, refundClient,
-  readBot, writeBot, botFile, clientsOf, summary,
+  readBot, writeBot, botFile, clientsOf, summary, syncClients, syncAllClients,
   inboundIdsOf, setInbounds, inboundsOf,
   userOf, usernameOf, setCredentials, clearCredentials, suggestPassword
 };
