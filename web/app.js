@@ -2644,9 +2644,19 @@ async function exportInboundText(inb) {
  * touched, so nobody loses a link either way.
  */
 async function attachClients(inb) {
-  let clients;
-  try { clients = await api.get('/clients'); } catch (err) { return toast(err.message, 'err'); }
-  if (!clients.length) return toast('There are no clients yet');
+  /* the leader's own clients one by one, and each admin panel as a whole:
+     an admin's clients are always on the inbounds picked for that admin */
+  let everyone;
+  let adminData;
+  try {
+    [everyone, adminData] = await Promise.all([
+      api.get('/clients?all=1'),
+      api.get('/admins').catch(() => null)
+    ]);
+  } catch (err) { return toast(err.message, 'err'); }
+  const clients = everyone.filter((c) => !c.resellerId);
+  const admins = (adminData && adminData.admins) || [];
+  if (!clients.length && !admins.length) return toast('There are no clients yet');
 
   const boxes = new Map();
   const list = el('div', { class: 'attach-list' });
@@ -2668,14 +2678,51 @@ async function attachClients(inb) {
       ])
     ]));
   }
+  if (!clients.length) list.append(el('div', { class: 'faint', style: 'padding:8px 4px', text: 'No clients of your own yet.' }));
 
-  const setAll = (on) => { for (const box of boxes.values()) box.checked = on; };
+  /*
+   * One row per admin panel, closed. The box puts this inbound on that admin
+   * - and so on every client they have, now and later - or takes it off; the
+   * row opens to show who that is.
+   */
+  const adminBoxes = new Map();
+  const adminList = el('div', { class: 'attach-admins' });
+  for (const a of admins) {
+    const theirs = everyone.filter((c) => c.resellerId === a.id);
+    const had = (a.inboundIds || []).includes(inb.id);
+    const box = el('input', { type: 'checkbox', 'aria-label': a.name });
+    box.checked = had;
+    adminBoxes.set(a.id, { box, had, ids: a.inboundIds || [] });
+    const names = el('div', { class: 'attach-admin-clients' }, theirs.length
+      ? theirs.map((c) => el('span', { class: 'chip user-text', text: c.email }))
+      : [el('span', { class: 'faint', text: 'No clients yet.' })]);
+    adminList.append(foldCard(el('div', { class: 'attach-admin' }, [
+      el('div', { class: 'attach-admin-head' }, [
+        box,
+        el('div', { class: 'attach-admin-name' }, [
+          el('strong', { class: 'user-text', text: a.name }),
+          el('div', { class: 'faint', style: 'font-size:11px', text: `${theirs.length} ${t('clients')} · ${t(had ? 'on this inbound' : 'not on this inbound')}` })
+        ])
+      ]),
+      names
+    ])));
+  }
+
+  const setAll = (on) => {
+    for (const box of boxes.values()) box.checked = on;
+    for (const entry of adminBoxes.values()) entry.box.checked = on;
+  };
   const body = el('div', {}, [
     el('div', { class: 'row', style: 'margin-bottom:12px' }, [
       el('button', { class: 'btn', text: 'Select all', onclick: () => setAll(true) }),
       el('button', { class: 'btn ghost', text: 'Select none', onclick: () => setAll(false) })
     ]),
-    list
+    list,
+    admins.length ? el('div', { class: 'attach-section' }, [
+      el('h4', { text: t('Admins\' clients') }),
+      el('div', { class: 'hint', style: 'margin-bottom:8px', text: 'Ticking an admin puts this inbound on all of their clients. Tap the name to see who they are.' }),
+      adminList
+    ]) : null
   ]);
 
   modal({
@@ -2695,11 +2742,25 @@ async function attachClients(inb) {
           if (box.checked && !here) attach.push(id);
           if (!box.checked && here) detach.push(id);
         }
-        if (!attach.length && !detach.length) { close(); return toast('Nothing changed'); }
+        const adminChanges = [];
+        for (const [id, entry] of adminBoxes) {
+          if (entry.box.checked === entry.had) continue;
+          adminChanges.push([id, entry.box.checked
+            ? [...entry.ids, inb.id]
+            : entry.ids.filter((x) => x !== inb.id)]);
+        }
+        if (!attach.length && !detach.length && !adminChanges.length) { close(); return toast('Nothing changed'); }
         try {
           if (detach.length) await api.post(`/inbounds/${inb.id}/detach`, { clientIds: detach });
           if (attach.length) await api.post(`/inbounds/${inb.id}/attach`, { clientIds: attach });
-          toast(`${attach.length} attached, ${detach.length} detached`);
+          let moved = 0;
+          for (const [id, ids] of adminChanges) {
+            const saved = await api.put(`/admins/${id}`, { inboundIds: ids });
+            moved += (saved && saved.moved) || 0;
+          }
+          toast(adminChanges.length
+            ? t(`${attach.length} attached, ${detach.length} detached, ${moved} admin clients updated`)
+            : `${attach.length} attached, ${detach.length} detached`);
           close();
           render();
         } catch (err) { toast(err.message, 'err'); }
@@ -4294,41 +4355,27 @@ async function renderClients(view) {
   /* a reseller reads the inbound list too now: it comes back as the ones the
      leader gave them and nothing else, and it is what lets them put a client
      on two of their inbounds instead of being stuck with one */
-  const [inbounds, clients, status, me] = await Promise.all([
+  /*
+   * The leader is sent everyone on the server and splits it here: their own
+   * clients make the list as before, and each admin panel's clients go in a
+   * closed group of their own under it, opened by tapping the admin's name.
+   */
+  const [inbounds, everyone, me, adminData] = await Promise.all([
     api.get('/inbounds').catch(() => []),
-    api.get('/clients'),
-    /* only for the one figure below: how many clients are on reseller panels
-       and therefore not in the list this page is about to draw */
-    isReseller() ? Promise.resolve(null) : api.get('/status').catch(() => null),
-    isReseller() ? api.get('/me').catch(() => null) : Promise.resolve(null)
+    api.get(isReseller() ? '/clients' : '/clients?all=1'),
+    isReseller() ? api.get('/me').catch(() => null) : Promise.resolve(null),
+    isReseller() ? Promise.resolve(null) : api.get('/admins').catch(() => null)
   ]);
+  const clients = isReseller() ? everyone : everyone.filter((c) => !c.resellerId);
+  const adminClients = isReseller() ? [] : everyone.filter((c) => c.resellerId);
   state.inbounds = inbounds;
   state.clients = clients;
-  if (status) state.status = status;
   if (me) state.me = me;
-
-  /*
-   * Say where the missing ones went.
-   *
-   * A reseller panel's customers are not on this page any more, and a page
-   * that is quietly shorter than the server is a page nobody trusts. The
-   * count is stated, with the way through to the panel that holds them.
-   */
-  if (!isReseller()) {
-    const elsewhere = Number((state.status && state.status.counts && state.status.counts.resellerClients) || 0);
-    if (elsewhere) {
-      view.append(el('div', { class: 'hint list-note' }, [
-        `${elsewhere} ${t('more clients belong to admin panels and are managed there.')} `,
-        el('a', {
-          href: '#admins', text: t('Open Admins'),
-          onclick: (e) => { e.preventDefault(); navigate('admins'); }
-        })
-      ]));
-    }
-  }
+  if (adminData) state.admins = adminData;
+  const adminNames = new Map(((adminData && adminData.admins) || []).map((a) => [a.id, a.name]));
 
   if (!isReseller() && !inbounds.length) return emptyState(list, 'Create an inbound first, then add clients to it.');
-  if (!clients.length) {
+  if (!clients.length && !adminClients.length) {
     tools.hidden = true;
     return emptyState(list, isReseller() ? 'No clients yet. Make your first one.' : 'No clients yet.');
   }
@@ -4533,9 +4580,55 @@ async function renderClients(view) {
     typing = setTimeout(applyFilter, 120);
   });
   list.append(nothing);
-  buildChunk();
+  if (clients.length) buildChunk();
+  else list.prepend(el('div', { class: 'list-empty', text: 'No clients of your own yet.' }));
   hydrateIcons(list);
   applyFilter();
+
+  /*
+   * The admin panels' clients, one closed group per admin.
+   *
+   * Closed, because they are somebody else's customers and a long list of
+   * them would bury the leader's own; one tap on the admin's name opens that
+   * panel's clients with the same rows and keys as above. The rows are only
+   * built the first time a group is opened.
+   */
+  if (adminClients.length) {
+    const byAdmin = new Map();
+    for (const c of adminClients) {
+      if (!byAdmin.has(c.resellerId)) byAdmin.set(c.resellerId, []);
+      byAdmin.get(c.resellerId).push(c);
+    }
+    const groups = el('div', { class: 'admin-groups' }, [
+      el('h3', { class: 'admin-groups-title', text: t('Admins\' clients') })
+    ]);
+    for (const [id, theirs] of byAdmin) {
+      const name = adminNames.get(id) || t('Deleted admin');
+      const inner = el('div', { class: 'clist' });
+      const head = el('div', { class: 'admin-group-head' }, [
+        el('span', { class: 'c-av', 'aria-hidden': 'true', text: initialOf(name) }),
+        el('strong', { class: 'user-text', text: name }),
+        el('span', { class: 'chip', text: `${theirs.length} ${t('clients')}` })
+      ]);
+      const card = foldCard(el('section', { class: 'card admin-group' }, [
+        head, el('div', { class: 'list-panel' }, [inner])
+      ]));
+      /* foldCard's own handlers run first and have already opened it */
+      let built = false;
+      const build = () => {
+        if (built || !card.classList.contains('open')) return;
+        built = true;
+        const frag = document.createDocumentFragment();
+        for (const c of theirs) frag.append(makeRow(c));
+        inner.append(frag);
+        hydrateIcons(inner);
+      };
+      head.addEventListener('click', build);
+      head.addEventListener('keydown', build);
+      groups.append(card);
+    }
+    view.append(groups);
+  }
 }
 
 /**
@@ -5009,7 +5102,14 @@ function clientForm(existing) {
    * leader picked for that panel, and follow it when the leader changes it,
    * so there is nothing here for a reseller to choose.
    */
-  if (!isReseller()) {
+  /* an admin panel's client, opened by the leader: its inbounds are the ones
+     picked for that admin, so the form says so instead of offering a choice
+     that the next change to the admin would undo */
+  const adminOwned = !isReseller() && !!(existing && v.resellerId);
+  if (adminOwned) {
+    const owner = ((state.admins && state.admins.admins) || []).find((a) => a.id === v.resellerId);
+    formField(form, 'Inbounds', el('div', { class: 'hint', text: t('This client belongs to an admin panel; it is on the inbounds picked for that admin. Change them on the Admins page.') + (owner ? ` (${owner.name})` : '') }), { full: true });
+  } else if (!isReseller()) {
     formField(form, 'Inbounds', attachable.length ? inboundPick : el('div', { class: 'hint', text: 'No inbounds that take clients yet.' }),
       { full: true, hint: 'Tick every inbound this client should be able to connect through. The subscription carries one config per inbound.' });
   }
@@ -5251,7 +5351,7 @@ function clientForm(existing) {
         }
         const chosenInbounds = pickedIds();
         /* the leader's form only: a reseller's inbounds are settled by the server */
-        if (!chosenInbounds.length && !isReseller()) {
+        if (!chosenInbounds.length && !isReseller() && !adminOwned) {
           return toast('Tick at least one inbound — a client with none has no way in', 'err');
         }
         /* waiting for first use means no expiry is written yet - the days are
@@ -5259,7 +5359,7 @@ function clientForm(existing) {
         const waiting = startOnUse.checked && !v.startedAt;
         const payload = {
           email: email.value.trim(),
-          inboundIds: chosenInbounds,
+          inboundIds: adminOwned ? already : chosenInbounds,
           uuid: uuid.value.trim() || undefined,
           password: password.value.trim() || undefined,
           totalGB: Number(totalGB.value) || 0,

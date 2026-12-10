@@ -541,6 +541,17 @@ const FA = {
   'The bot asks the buyer for a name, then makes the config and sends the link. It goes on every inbound that is switched on, the same as a sale, so there is nothing to pick here. When the days start follows the setting on the Setup tab.': 'ربات از خریدار یک اسم می‌پرسد، بعد کانفیگ را می‌سازد و لینک را می‌فرستد. مثل یک فروش عادی روی همه‌ی اینباندهای فعال ساخته می‌شود، پس اینجا چیزی برای انتخاب نیست. اینکه روزها از کی شروع شوند از تنظیم تب Setup پیروی می‌کند.',
   'Save': 'ذخیره',
   'Saved': 'ذخیره شد',
+  'Select all': 'انتخاب همه',
+  'Select none': 'هیچ‌کدام',
+  "Admins' clients": 'کلاینت‌های نمایندگان',
+  'Deleted admin': 'نماینده‌ی حذف‌شده',
+  'No clients of your own yet.': 'هنوز کلاینتی برای خودتان ندارید.',
+  'This client belongs to an admin panel; it is on the inbounds picked for that admin. Change them on the Admins page.':
+    'این کلاینت مال پنل یک نماینده است و روی اینباندهایی است که برای آن نماینده انتخاب کرده‌اید. برای تغییرشان به صفحه‌ی نمایندگان بروید.',
+  'on this inbound': 'روی این اینباند',
+  'not on this inbound': 'روی این اینباند نیست',
+  'Ticking an admin puts this inbound on all of their clients. Tap the name to see who they are.':
+    'با تیک زدن یک نماینده، این اینباند روی همه‌ی کلاینت‌هایش می‌رود. روی اسم بزنید تا کلاینت‌هایش را ببینید.',
   'Their inbounds': 'اینباندهای این پنل',
   'Every client of this panel is on all the inbounds ticked here. Change them and all its clients follow at once; the admin cannot choose inbounds.':
     'همه‌ی کلاینت‌های این پنل روی تمام اینباندهای تیک‌خورده هستند. اگر این‌ها را عوض کنید، همه‌ی کلاینت‌هایش همان لحظه دنبالش می‌آیند؛ خود ادمین نمی‌تواند اینباند انتخاب کند.',
@@ -1736,6 +1747,10 @@ const HOW_DATED = {
 };
 
 const PATTERNS = [
+  [/^already here, also on (.+)$/, (m) => `همین‌جا هست، روی ${m[1]} هم هست`],
+  [/^on (.+)$/, (m) => `روی ${m[1]}`],
+  [/^(\d+) attached, (\d+) detached, (\d+) admin clients updated$/, (m) => `${m[1]} وصل شد، ${m[2]} جدا شد، ${m[3]} کلاینت نماینده به‌روز شد`],
+  [/^(\d+) attached, (\d+) detached$/, (m) => `${m[1]} وصل شد، ${m[2]} جدا شد`],
   [/^First used (.+) — the clock is running\.$/, (m) => `اولین استفاده ${m[1]} — شمارش روزها شروع شده است.`],
   [/^Saved - (\d+) of its clients moved to these inbounds$/, (m) => `ذخیره شد - ${m[1]} کلاینت این پنل به این اینباندها منتقل شد`],
   /* the Message tab's audience picker and its button headings */

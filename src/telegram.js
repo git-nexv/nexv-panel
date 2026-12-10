@@ -4151,7 +4151,11 @@ async function deliverOrder(order) {
   try {
     const client = await require('./routes/api').createClient(inbound, {
       // what the buyer called it, if they were asked and the name is still free
-      email: uniqueName(cleanName(order.clientName)) || `tg-${order.userId}-${String(order.id).slice(0, 4)}`,
+      /* a config given away for invites starts with "invite-gift", so the
+         admin can tell it from a sale at a glance in the panel */
+      email: order.method === 'reward'
+        ? uniqueName(`invite-gift-${cleanName(order.username) || order.userId}`)
+        : (uniqueName(cleanName(order.clientName)) || `tg-${order.userId}-${String(order.id).slice(0, 4)}`),
       /* every way in, not one. A buyer who gets a single inbound has a single
          thing that can be blocked, and the admin ends up moving people by hand
          the first time one is; handing over all of them costs nothing and the
@@ -4166,7 +4170,7 @@ async function deliverOrder(order) {
       expiryTime: startsOnFirstUse() || !plan.days ? 0 : Date.now() + plan.days * 86400000,
       tgId: String(order.userId),
       tgUsername: order.username || '',
-      comment: `${plan.name} - فروش ربات`
+      comment: order.method === 'reward' ? `${plan.name} - جایزه دعوت (invite gift)` : `${plan.name} - فروش ربات`
     });
     return { ok: true, client, plan, url: require('./routes/api').subUrl(client.subId) };
   } catch (err) {

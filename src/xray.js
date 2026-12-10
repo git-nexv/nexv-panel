@@ -1719,6 +1719,26 @@ async function enforceLimits() {
   const d = db.data;
   let dirty = false;
   const now = Date.now();
+  /*
+   * A test config from the bot is deleted once its time is up, rather than
+   * left in the list disabled. It was only ever a taster, and a page full of
+   * dead trials buries the clients who actually pay. Who has had one is kept
+   * in the bot's own record, not in the config, so deleting it does not hand
+   * that person a second trial.
+   */
+  const spentTrials = d.clients.filter((c) => c.isTrial && isExpired(c));
+  if (spentTrials.length) {
+    const gone = new Set(spentTrials.map((c) => c.id));
+    d.clients = d.clients.filter((c) => !gone.has(c.id));
+    for (const c of spentTrials) {
+      try { require('./online').forget(clientTag(c)); } catch (_) { /* nothing live to forget */ }
+    }
+    if (Array.isArray(d.logs)) {
+      d.logs.unshift({ at: now, type: 'client', message: `deleted ${spentTrials.length} expired test config(s): ${spentTrials.map((c) => c.email).join(', ')}` });
+      if (d.logs.length > 500) d.logs.length = 500;
+    }
+    dirty = true;
+  }
   for (const c of d.clients) {
     // before anything is judged: a config that has been used has a deadline
     if (startClockIfUsed(c, now, d)) dirty = true;

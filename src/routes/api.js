@@ -3029,6 +3029,16 @@ router.put('/clients/:id', async (req, res) => {
     req.body.inboundId = req.body.inboundIds[0] || '';
     req.body.resellerId = req.reseller.id;
   }
+  /* the leader editing an admin panel's client: its inbounds stay the ones
+     picked for that admin, whatever the form sent */
+  if (!req.reseller && before.resellerId) {
+    const owner = resellers.byId(before.resellerId);
+    const theirs = owner ? resellerInbounds(owner) : [];
+    if (theirs.length && req.body) {
+      req.body.inboundIds = theirs;
+      req.body.inboundId = theirs[0];
+    }
+  }
   const inb = d.inbounds.find((i) => i.id === wantedInbounds(req.body || {}, before)[0]);
   if (!inb) return bad(res, 'inbound not found', 404);
   const updated = normalizeClient(req.body || {}, before, inb);
