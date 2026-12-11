@@ -4265,6 +4265,25 @@ router.post('/nodes/:id/outbound', leaderOnly, async (req, res) => {
   res.json({ outbound: out, rule, made });
 });
 
+/* the node's SSH login: its switches, and "change it now" */
+router.put('/nodes/:id/ssh', leaderOnly, (req, res) => {
+  const node = nodesLib.byId(req.params.id);
+  if (!node) return bad(res, 'not found', 404);
+  res.json(nodesLib.setSsh(node, req.body || {}));
+});
+
+router.post('/nodes/:id/ssh/rotate', leaderOnly, async (req, res) => {
+  const node = nodesLib.byId(req.params.id);
+  if (!node) return bad(res, 'not found', 404);
+  try {
+    const out = await nodesLib.rotateSsh(node, { reason: 'manual', everything: !!(req.body || {}).everything });
+    logEvent('node', `changed the SSH login of node "${node.name}" from the panel`);
+    res.json(out);
+  } catch (err) {
+    bad(res, err.message);
+  }
+});
+
 /* forgotten here, and - when asked - everything removed from the server too */
 router.delete('/nodes/:id', leaderOnly, async (req, res) => {
   const d = db.data;

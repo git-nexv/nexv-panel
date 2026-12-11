@@ -447,6 +447,7 @@ const ICONS = {
   up: '<path d="m12 7 6 6-1.4 1.4L12 9.8l-4.6 4.6L6 13l6-6Z"/>',
   more: '<path d="M12 8a2 2 0 1 1 2-2 2 2 0 0 1-2 2Zm0 6a2 2 0 1 1 2-2 2 2 0 0 1-2 2Zm0 6a2 2 0 1 1 2-2 2 2 0 0 1-2 2Z"/>',
   download: '<path d="M11 3h2v9.2l3.3-3.3 1.4 1.4L12 16l-5.7-5.7 1.4-1.4L11 12.2V3ZM5 19h14v2H5v-2Z"/>',
+  server: '<path d="M4 4h16a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Zm1 2v3h14V6H5Zm-1 7h16a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1Zm1 2v3h14v-3H5Zm2-7.5h2v1H7v-1Zm0 9h2v1H7v-1Z"/>',
   sparkle: '<path d="M12 2.5 13.6 8 19 9.6 13.6 11.2 12 16.6 10.4 11.2 5 9.6 10.4 8 12 2.5ZM18.5 14l.8 2.7 2.7.8-2.7.8-.8 2.7-.8-2.7-2.7-.8 2.7-.8.8-2.7Z"/>',
   upload: '<path d="M11 21h2v-9.2l3.3 3.3 1.4-1.4L12 8l-5.7 5.7 1.4 1.4L11 11.8V21ZM5 3h14v2H5V3Z"/>',
   down: '<path d="m12 17-6-6 1.4-1.4L12 14.2l4.6-4.6L18 11l-6 6Z"/>',
@@ -561,6 +562,7 @@ const PAGES = [
   { id: 'inbounds', label: 'Inbounds', icon: 'inbounds' },
   { id: 'clients', label: 'Clients', icon: 'clients' },
   { id: 'outbounds', label: 'Outbounds', icon: 'outbounds' },
+  { id: 'nodes', label: 'Servers', icon: 'server' },
   { id: 'routing', label: 'Routing', icon: 'routing' },
   { id: 'bot', label: 'Bot', icon: 'bot' },
   { id: 'admins', label: 'Admins', icon: 'admins' },
@@ -596,6 +598,7 @@ function render() {
     inbounds: renderInbounds,
     clients: renderClients,
     outbounds: renderOutbounds,
+    nodes: renderNodes,
     routing: renderRouting,
     settings: renderSettings,
     bot: renderBot,
@@ -5480,12 +5483,6 @@ async function renderOutbounds(view) {
       el('button', { class: 'btn primary', html: `${icon('plus')} New outbound`, onclick: () => outboundForm(null) })
     ])
   ]));
-  /* the other servers, above the outbounds made from them; drawn on their
-     own so a server that is slow to answer never holds up the table */
-  const servers = el('section', { class: 'card nodes-card' });
-  view.append(servers);
-  paintNodes(servers);
-
   const wrap = el('div', { class: 'table-wrap', style: 'margin-bottom:16px' });
   wrap.innerHTML = '<div class="empty"><div class="skeleton" style="height:120px"></div></div>';
   view.append(wrap);
@@ -5551,6 +5548,13 @@ async function renderOutbounds(view) {
  * remove. Adding one is either "give the panel SSH once and it does the rest"
  * or "run one line on the server and paste the code it prints".
  */
+/** The Servers page: every node, its figures, its keys and its SSH login. */
+async function renderNodes(view) {
+  const box = el('section', { class: 'card nodes-card' });
+  view.append(box);
+  await paintNodes(box);
+}
+
 async function paintNodes(box) {
   box.innerHTML = '';
   const head = el('div', { class: 'nodes-head' }, [
@@ -5621,6 +5625,8 @@ function nodeCard(n, data, refresh) {
       : t('It has not answered yet. Is the server on, and is nexv-node running there?') }));
   }
 
+  card.append(nodeSshSection(n, refresh));
+
   const act = (name, label, ask) => async () => {
     const go = async () => {
       try {
@@ -5651,6 +5657,91 @@ function nodeCard(n, data, refresh) {
   ]));
   return card;
 }
+
+/**
+ * The server's SSH login, as on the dashboard's "server password" for the
+ * main server: shown once the panel has set it, changed now or on a timer,
+ * with the login name and port going along when switched on, and sent to the
+ * bot. Folded: it is looked at now and then, not every time.
+ */
+function nodeSshSection(n, refresh) {
+  const ssh = n.ssh || {};
+  const save = (patch) => async (on, revert) => {
+    try {
+      await api.put(`/nodes/${n.id}/ssh`, { [patch]: on });
+      if (patch === 'autoRotate') refresh();
+    } catch (err) { revert(); toast(err.message, 'err'); }
+  };
+  const row = (label, hint, control) => el('div', { class: 'node-ssh-row' }, [
+    el('div', {}, [el('div', { text: t(label) }), hint ? el('div', { class: 'faint', text: t(hint) }) : null]),
+    control
+  ]);
+  const every = el('input', { type: 'number', min: 1, max: 720, value: ssh.everyHours || 1, class: 'node-hours', dir: 'ltr' });
+  every.addEventListener('change', async () => {
+    try { await api.put(`/nodes/${n.id}/ssh`, { everyHours: Number(every.value) }); refresh(); } catch (err) { toast(err.message, 'err'); }
+  });
+
+  const shown = ssh.known
+    ? el('div', { class: 'node-login' }, [
+      el('div', {}, [el('span', { class: 'faint', text: t('Username') }), el('b', { class: 'mono', dir: 'ltr', text: ssh.user || 'root' })]),
+      el('div', {}, [el('span', { class: 'faint', text: t('Password') }),
+        el('b', { class: 'mono', dir: 'ltr', text: ssh.password }),
+        el('button', { class: 'btn icon ghost', title: 'Copy', html: icon('copy'), onclick: () => copy(ssh.password) })]),
+      el('div', {}, [el('span', { class: 'faint', text: t('SSH port') }), el('b', { class: 'mono', dir: 'ltr', text: String(ssh.port || 22) })]),
+      el('div', { class: 'node-login-cmd' }, [
+        el('code', { class: 'mono', dir: 'ltr', text: `ssh -p ${ssh.port || 22} ${ssh.user || 'root'}@${n.host}` }),
+        el('button', { class: 'btn icon ghost', title: 'Copy', html: icon('copy'), onclick: () => copy(`ssh -p ${ssh.port || 22} ${ssh.user || 'root'}@${n.host}`) })
+      ]),
+      el('div', { class: 'faint', text: `${t('Changed')} ${ssh.setAtText} (${t('Iran time')})${ssh.autoRotate && ssh.nextAtText ? ` · ${t('next')} ${ssh.nextAtText}` : ''}` })
+    ])
+    : el('div', { class: 'faint', text: t('The panel has not set this server\'s login yet. Press "Change now" and the new one shows here.') });
+
+  const notes = [ssh.error ? el('div', { class: 'hint bad-text', text: `⚠️ ${ssh.error}` }) : null,
+    ssh.notifyBot && ssh.notifyError ? el('div', { class: 'hint bad-text', text: `${t('Telegram')}: ${t(ssh.notifyError)}` }) : null];
+
+  const go = el('button', {
+    class: 'btn', html: `${icon('refresh')} ${t('Change now')}`,
+    onclick: () => confirmDialog(t('Set a new password on this server now? The login name and SSH port change too when those switches are on, and the new login goes to the bot.'), async () => {
+      try {
+        await api.post(`/nodes/${n.id}/ssh/rotate`, { everything: true });
+        toast(t('Changed'));
+        refresh();
+      } catch (err) { toast(err.message, 'err'); }
+    })
+  });
+
+  const section = el('div', { class: 'node-ssh' }, [
+    el('div', { class: 'node-ssh-head' }, [
+      el('strong', { text: t('Server login (SSH)') }),
+      el('span', { class: `chip ${ssh.autoRotate ? 'ok' : ''}`, text: t(ssh.autoRotate ? 'Changes by itself' : 'Off') })
+    ]),
+    shown,
+    ...notes,
+    row('Change it by itself', null, el('div', { class: 'row', style: 'gap:8px;align-items:center' }, [
+      el('span', { class: 'faint', text: t('every') }), every, el('span', { class: 'faint', text: t('hours') }),
+      onOffSwitch(!!ssh.autoRotate, save('autoRotate'))
+    ])),
+    row('Change the login name too', 'A new user with sudo; root keeps key login only.', onOffSwitch(!!ssh.rotateUser, save('rotateUser'))),
+    row('Change the SSH port too', 'Opened in the firewall first, and put back if SSH does not come up on it.', onOffSwitch(!!ssh.rotatePort, save('rotatePort'))),
+    row('Send it to the Telegram bot', null, onOffSwitch(!!ssh.notifyBot, save('notifyBot'))),
+    el('div', { class: 'node-actions' }, [go])
+  ]);
+  /* stays open across a redraw - after "Change now" the new login is the
+     thing to look at, not a folded heading */
+  const folded = foldCard(section);
+  const head = folded.firstElementChild;
+  if (nodeSshOpen.has(n.id)) {
+    folded.classList.add('open');
+    head.setAttribute('aria-expanded', 'true');
+  }
+  const remember = () => {
+    if (folded.classList.contains('open')) nodeSshOpen.add(n.id); else nodeSshOpen.delete(n.id);
+  };
+  head.addEventListener('click', remember);
+  head.addEventListener('keydown', remember);
+  return folded;
+}
+const nodeSshOpen = new Set();
 
 function addNodeDialog(data, done) {
   const { wrap, panels } = tabbed([t('Automatic (SSH)'), t('With a code')]);

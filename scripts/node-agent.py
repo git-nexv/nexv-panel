@@ -210,7 +210,296 @@ def clean():
     return {'ok': True, 'done': done}
 
 
-def act(name):
+# --------------------------------------------------------- the SSH login --
+#
+# The panel's "server password" option, for a server with no panel on it: the
+# panel picks a new password (and, if asked, a new login name and port), this
+# applies them here, and the panel sends them to the admin's Telegram bot.
+#
+# Done with the same care as the panel does at home, because a half-applied
+# change is how people lose a server: the firewall is opened before sshd
+# moves, sshd checks the config before it is restarted, and if it is not
+# listening on the new port a few seconds later every file is put back and
+# the old port stands. The agent itself never depends on SSH, so the panel can
+# always reach the server to try again.
+
+SSHD_CONFIG = os.environ.get('NEXV_NODE_SSHD_CONFIG', '/etc/ssh/sshd_config')
+DROP_DIR = os.environ.get('NEXV_NODE_SSHD_DROPIN', '/etc/ssh/sshd_config.d')
+PORT_FILE = os.path.join(DROP_DIR, '00-nexv-port.conf')
+ROOT_FILE = os.path.join(DROP_DIR, '00-nexv-root.conf')
+SOCKET_DIR = os.environ.get('NEXV_NODE_SSH_SOCKET_DIR', '/etc/systemd/system/ssh.socket.d')
+SOCKET_FILE = os.path.join(SOCKET_DIR, '00-nexv-port.conf')
+SSH_STATE = os.path.join(os.path.dirname(CONF_PATH), 'ssh.json')
+NAME_OK = __import__('re').compile(r'^[a-z_][a-z0-9_-]{2,31}$')
+RESERVED = {'root', 'daemon', 'bin', 'sys', 'sync', 'games', 'man', 'lp', 'mail', 'news', 'uucp',
+            'proxy', 'www-data', 'backup', 'list', 'irc', 'nobody', 'systemd-network', 'sshd',
+            'admin', 'ubuntu', 'debian', 'syslog', 'messagebus', 'nexv'}
+
+
+def read_or(path):
+    try:
+        with open(path, encoding='utf-8') as fh:
+            return fh.read()
+    except OSError:
+        return None
+
+
+def put_back(path, text):
+    if text is None:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+    else:
+        with open(path, 'w', encoding='utf-8') as fh:
+            fh.write(text)
+
+
+def write(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, 'w', encoding='utf-8') as fh:
+        fh.write(text)
+
+
+def ssh_state():
+    try:
+        with open(SSH_STATE, encoding='utf-8') as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return {}
+
+
+def save_ssh_state(st):
+    with open(SSH_STATE, 'w', encoding='utf-8') as fh:
+        json.dump(st, fh)
+    os.chmod(SSH_STATE, 0o600)
+
+
+def listening(port):
+    hexport = '%04X' % port
+    for path in ('/proc/net/tcp', '/proc/net/tcp6'):
+        text = read_or(path) or ''
+        for line in text.splitlines()[1:]:
+            cols = line.split()
+            if len(cols) > 3 and cols[3] == '0A' and cols[1].endswith(':' + hexport):
+                return True
+    return False
+
+
+def current_port():
+    code, out = run(['sshd', '-T'], timeout=10)
+    for line in out.splitlines():
+        if line.startswith('port '):
+            try:
+                return int(line.split()[1])
+            except ValueError:
+                pass
+    return int(ssh_state().get('port') or 22)
+
+
+def free_port():
+    import random
+    mine = {int(CONF['port']), int(CONF.get('ssPort') or 0), 80, 443}
+    for _ in range(80):
+        p = random.randint(20000, 59999)
+        if p not in mine and not listening(p):
+            return p
+    raise RuntimeError('could not find a free port for ssh')
+
+
+def prepare_main():
+    import re
+    text = read_or(SSHD_CONFIG) or ''
+    backup = SSHD_CONFIG + '.nexv-original'
+    if not os.path.exists(backup):
+        put_back(backup, text)
+    new = re.sub(r'(?im)^(\s*Port\s+\d+.*)$', r'# \1  # moved to sshd_config.d/00-nexv-port.conf by nexv', text)
+    if not re.search(r'(?im)^\s*Include\s+' + re.escape(DROP_DIR) + r'/\*\.conf', new):
+        new = 'Include ' + DROP_DIR + '/*.conf\n' + new
+    if new != text:
+        put_back(SSHD_CONFIG, new)
+    os.makedirs(DROP_DIR, exist_ok=True)
+
+
+def socket_activated():
+    code, out = run(['systemctl', 'is-active', 'ssh.socket'], timeout=10)
+    return out.strip() == 'active'
+
+
+def restart_ssh():
+    if socket_activated():
+        run(['systemctl', 'daemon-reload'])
+        run(['systemctl', 'restart', 'ssh.socket'])
+        return run(['systemctl', 'restart', 'ssh'])
+    code, out = run(['systemctl', 'restart', 'ssh'])
+    if code == 0:
+        return code, out
+    return run(['systemctl', 'restart', 'sshd'])
+
+
+def reload_ssh():
+    for unit in ('ssh', 'sshd'):
+        code, out = run(['systemctl', 'reload', unit])
+        if code == 0:
+            return code, out
+    return restart_ssh()
+
+
+def open_port(port):
+    """Opened before sshd moves: a port behind a closed firewall is a lockout."""
+    if shutil.which('ufw'):
+        code, out = run(['ufw', 'status'])
+        if 'Status: active' in out:
+            run(['ufw', 'allow', '%d/tcp' % port])
+    if shutil.which('firewall-cmd'):
+        code, _ = run(['firewall-cmd', '--state'])
+        if code == 0:
+            run(['firewall-cmd', '-q', '--permanent', '--add-port=%d/tcp' % port])
+            run(['firewall-cmd', '-q', '--reload'])
+
+
+def set_port(wanted):
+    old = current_port()
+    port = int(wanted) if wanted else free_port()
+    if not (port == 22 or 1024 <= port <= 65535):
+        raise RuntimeError('the ssh port must be 22 or between 1024 and 65535')
+    if port == old:
+        return port
+    if port in (int(CONF['port']), int(CONF.get('ssPort') or 0)):
+        raise RuntimeError('port %d is used by the node itself' % port)
+    if listening(port):
+        raise RuntimeError('port %d is already in use on this server' % port)
+    open_port(port)
+    saved = (read_or(SSHD_CONFIG), read_or(PORT_FILE), read_or(SOCKET_FILE))
+
+    def undo(why):
+        put_back(SSHD_CONFIG, saved[0])
+        put_back(PORT_FILE, saved[1])
+        put_back(SOCKET_FILE, saved[2])
+        restart_ssh()
+        raise RuntimeError(why)
+
+    prepare_main()
+    write(PORT_FILE, '# written by nexv-node for the panel\nPort %d\n' % port)
+    code, out = run(['sshd', '-t'], timeout=15)
+    if code != 0:
+        undo('sshd refused the new config: ' + (out.strip().splitlines() or [''])[0])
+    if socket_activated():
+        write(SOCKET_FILE, '# written by nexv-node for the panel\n[Socket]\nListenStream=\nListenStream=%d\n' % port)
+    restart_ssh()
+    for _ in range(20):
+        if listening(port):
+            break
+        time.sleep(0.5)
+    else:
+        undo('ssh did not start listening on %d, so it was put back on %d' % (port, old))
+    st = ssh_state()
+    st['port'] = port
+    save_ssh_state(st)
+    return port
+
+
+def user_exists(name):
+    text = read_or('/etc/passwd') or ''
+    return any(line.split(':')[0] == name for line in text.splitlines())
+
+
+def chpasswd(name, password):
+    try:
+        out = subprocess.run(['chpasswd'], input='%s:%s\n' % (name, password), capture_output=True,
+                             text=True, timeout=15)
+    except Exception as exc:
+        raise RuntimeError('chpasswd could not run: %s' % exc)
+    if out.returncode != 0:
+        why = (out.stderr or 'chpasswd refused it').strip().splitlines()[0].replace(password, '***')
+        raise RuntimeError(why)
+
+
+def set_user(name, password):
+    st = ssh_state()
+    prev = st.get('user') if st.get('managed') and st.get('user') and user_exists(st.get('user')) else ''
+    if name == 'root':
+        chpasswd('root', password)
+        put_back(ROOT_FILE, None)
+        reload_ssh()
+        if prev:
+            run(['userdel', '-r', prev])
+        st.update({'user': 'root', 'managed': False})
+        save_ssh_state(st)
+        return 'root'
+    if not NAME_OK.match(name) or name in RESERVED:
+        raise RuntimeError('"%s" cannot be used as a login name' % name)
+    if name != prev:
+        if user_exists(name):
+            raise RuntimeError('a user called "%s" already exists on this server' % name)
+        if prev:
+            code, out = run(['usermod', '-l', name, '-d', '/home/' + name, '-m', prev])
+            if code != 0:
+                raise RuntimeError('could not rename %s: %s' % (prev, out.strip()[:200]))
+            run(['groupmod', '-n', name, prev])
+        else:
+            groups = [line.split(':')[0] for line in (read_or('/etc/group') or '').splitlines()]
+            group = 'sudo' if 'sudo' in groups else ('wheel' if 'wheel' in groups else '')
+            cmd = ['useradd', '-m', '-s', '/bin/bash'] + (['-G', group] if group else []) + [name]
+            code, out = run(cmd)
+            if code != 0:
+                raise RuntimeError('could not create %s: %s' % (name, out.strip()[:200]))
+    chpasswd(name, password)
+    # root keeps key login, loses password login; the new name is the way in
+    prepare_main()
+    write(ROOT_FILE, '# written by nexv-node: root logs in with a key only\nPermitRootLogin prohibit-password\n')
+    code, _ = run(['sshd', '-t'], timeout=15)
+    if code != 0:
+        put_back(ROOT_FILE, None)
+    else:
+        reload_ssh()
+    st.update({'user': name, 'managed': True})
+    save_ssh_state(st)
+    return name
+
+
+def ssh_change(body):
+    """Password always; the login name and the port when asked. Each reported."""
+    password = str(body.get('password') or '')
+    if len(password) < 8 or any(c in password for c in ' :\n\t'):
+        return {'ok': False, 'error': 'the password must be 8+ characters with no spaces or colons'}
+    if not os.path.exists(SSHD_CONFIG):
+        return {'ok': False, 'error': 'OpenSSH server is not installed here'}
+    errors = []
+    st = ssh_state()
+    user = st.get('user') or 'root'
+    wanted_user = str(body.get('user') or '').strip().lower()
+    try:
+        if wanted_user:
+            user = set_user(wanted_user, password)
+        else:
+            chpasswd(user, password)
+    except RuntimeError as exc:
+        if not wanted_user:
+            return {'ok': False, 'error': str(exc)}
+        # the name could not change: the password still must, on the old name
+        errors.append('name: %s' % exc)
+        try:
+            chpasswd(user, password)
+        except RuntimeError as exc2:
+            return {'ok': False, 'error': str(exc2)}
+    port = None
+    if body.get('port') is not None:
+        try:
+            port = set_port(body.get('port'))
+        except Exception as exc:
+            errors.append('port: %s' % exc)
+    if port is None:
+        try:
+            port = current_port()
+        except Exception:
+            port = 22
+    return {'ok': True, 'user': user, 'port': port, 'errors': errors}
+
+
+def act(name, body=None):
+    if name == 'ssh':
+        return ssh_change(body or {})
     if name == 'restart-xray':
         code, out = run(['systemctl', 'restart', XRAY_UNIT], timeout=40)
         return {'ok': code == 0, 'error': out.strip()[-300:] if code else ''}
@@ -292,7 +581,14 @@ class Handler(BaseHTTPRequestHandler):
         if not self.authorised():
             return self.reply(404, {'error': 'not found'})
         if self.path.startswith('/action/'):
-            return self.reply(200, act(self.path[len('/action/'):]))
+            body = {}
+            size = int(self.headers.get('Content-Length') or 0)
+            if 0 < size <= 65536:
+                try:
+                    body = json.loads(self.rfile.read(size).decode('utf-8'))
+                except ValueError:
+                    return self.reply(400, {'error': 'bad body'})
+            return self.reply(200, act(self.path[len('/action/'):], body if isinstance(body, dict) else {}))
         return self.reply(404, {'error': 'not found'})
 
 

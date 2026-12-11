@@ -2988,3 +2988,16 @@ input.search-input:focus {
 }
 /* addresses, commands and codes read left to right, in either language */
 .node-add [dir="ltr"], .node-cmd { direction: ltr; text-align: left !important; }
+/* the node's SSH login, folded on its card */
+.node-ssh { display: grid; gap: 10px; padding: 12px 14px; border-radius: 16px; background: color-mix(in srgb, var(--bg) 40%, transparent); box-shadow: inset 0 0 0 1px var(--hair); }
+.node-ssh-head { display: flex; align-items: center; gap: 10px; }
+.node-ssh-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13.5px; }
+.node-ssh-row .faint { font-size: 11.5px; margin-top: 2px; }
+.node-ssh-row > :last-child { flex: none; }
+.node-hours { width: 64px; min-height: 34px; padding: 4px 8px; text-align: center; }
+.node-login { display: grid; gap: 6px; font-size: 13px; }
+.node-login > div { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.node-login b { overflow-wrap: anywhere; }
+.node-login .btn.icon { min-height: 30px; width: 30px; padding: 0; }
+.node-login > .node-login-cmd { flex-wrap: nowrap; }
+.node-login-cmd code { flex: 1 1 auto; min-width: 0; padding: 6px 10px; border-radius: 10px; font-size: 12px; background: var(--raised); overflow-wrap: anywhere; }

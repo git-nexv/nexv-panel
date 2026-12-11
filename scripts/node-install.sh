@@ -11,8 +11,8 @@
 #     over TLS with a key - for the server's figures and a few actions;
 #   - the `nexv-node` command, to print the code again or remove all of it.
 #
-# At the end it prints a connect code. Paste that into the panel (Outbounds >
-# Servers > Add server) and the panel takes it from there. Running this again
+# At the end it prints a connect code. Paste that into the panel (Servers >
+# Add server) and the panel takes it from there. Running this again
 # keeps the same keys and prints the same code.
 #
 set -euo pipefail
@@ -278,6 +278,6 @@ else
   echo
   echo "$CODE"
   echo
-  echo "In the panel: Outbounds > Servers > Add server > paste this code."
+  echo "In the panel: Servers > Add server > With a code > paste this code."
   echo "Show it again any time with:  nexv-node code"
 fi

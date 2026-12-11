@@ -64,6 +64,8 @@ function dump() {
   const out = JSON.parse(JSON.stringify(db.data));
   if (out.settings) delete out.settings.sessionSecret;
   if (out.server) delete out.server.password;
+  /* the other servers' SSH passwords too, for the same reason */
+  for (const n of (out.nodes || [])) if (n.ssh) delete n.ssh.password;
   out.sessions = [];
   out.files = certFiles();
   return out;

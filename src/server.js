@@ -670,6 +670,8 @@ function startJobs() {
     } catch (err) {
       console.error('[server] could not change the login password:', err.message);
     }
+    /* and the other servers' logins, each on its own schedule */
+    try { await require('./nodes').rotateDue(); } catch (err) { console.error('[nodes] login change:', err.message); }
   }, 60000).unref?.();
 
   // keep a cached public IP for link building when no domain is set

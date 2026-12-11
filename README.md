@@ -244,7 +244,7 @@ start, so a wrong path never locks you out.
 ## Servers (nodes)
 
 Other servers can be used as exits without installing the panel on them.
-Outbounds > Servers > **Add server** offers two ways:
+The **Servers** page > **Add server** offers two ways:
 
 - **Automatic (SSH):** enter the server's address, SSH port, user and
   password. The panel logs in once, installs the node and connects it. The
@@ -261,9 +261,13 @@ the server is left alone) and a small agent (`nexv-node`) that answers only the
 panel, over TLS pinned to its certificate, with a key from the code. The panel
 shows each node's processor, memory, disk, traffic and Xray, can restart Xray,
 clean up, update Xray or reboot it, and turns it into an outbound in one tap -
-optionally with a routing rule that sends an inbound out through it. On the
-node, `nexv-node code` prints the code again and `nexv-node uninstall` removes
-everything it installed.
+optionally with a routing rule that sends an inbound out through it. Each server also has the main server's **SSH login** option: the panel
+sets a new password - and, when switched on, a new login name and SSH port -
+now or every few hours, and sends the new login to the Telegram bot. The port
+is opened in the firewall first and put back if SSH does not come up on it.
+
+On the node, `nexv-node code` prints the code again and `nexv-node uninstall`
+removes everything it installed.
 
 ## Moving an inbound between panels
 

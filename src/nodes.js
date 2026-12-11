@@ -70,15 +70,17 @@ function parseCode(raw) {
  * request line - let alone the key - leaves this server until the far end
  * has shown the certificate the code promised.
  */
-function request(node, method, urlPath, { timeout = 12000 } = {}) {
+function request(node, method, urlPath, { timeout = 12000, body = null } = {}) {
   return new Promise((resolve, reject) => {
     const started = Date.now();
+    const payload = body ? Buffer.from(JSON.stringify(body)) : null;
     const req = https.request({
       host: node.host,
       port: node.agentPort,
       method,
       path: urlPath,
-      headers: { 'X-Nexv-Key': node.token, 'Content-Length': 0 },
+      headers: Object.assign({ 'X-Nexv-Key': node.token, 'Content-Length': payload ? payload.length : 0 },
+        payload ? { 'Content-Type': 'application/json' } : {}),
       timeout,
       createConnection: (opts, done) => {
         const socket = tls.connect({
@@ -113,7 +115,7 @@ function request(node, method, urlPath, { timeout = 12000 } = {}) {
     });
     req.on('timeout', () => req.destroy(new Error('the server did not answer')));
     req.on('error', (err) => reject(new Error(friendly(err))));
-    req.end();
+    req.end(payload || undefined);
   });
 }
 
@@ -142,7 +144,8 @@ function view(node) {
     lastSeen: node.lastSeen || 0,
     online: !!node.online,
     status: cache.get(node.id) ? cache.get(node.id).data : null,
-    ping: cache.get(node.id) ? cache.get(node.id).ms : null
+    ping: cache.get(node.id) ? cache.get(node.id).ms : null,
+    ssh: sshView(node)
   };
 }
 
@@ -338,6 +341,164 @@ function installOverSsh({ host, port, user, password }, { timeout = 8 * 60 * 100
   });
 }
 
+/* ----------------------------------------------------- the SSH login -- */
+
+/*
+ * The main server's "server password" option, for each node: a new password
+ * - and if asked a new login name and SSH port - on a timer or on demand, set
+ * on the node by its agent and sent to the admin's Telegram bot. The same
+ * generator and the same rules as the main server (rootpw.js, sshlogin.js),
+ * so the two behave alike; the agent does the careful part on the node.
+ */
+function sshOf(node) {
+  if (!node.ssh || typeof node.ssh !== 'object') node.ssh = {};
+  const s = node.ssh;
+  if (typeof s.autoRotate !== 'boolean') s.autoRotate = false;
+  if (!(Number(s.everyHours) > 0)) s.everyHours = 1;
+  if (typeof s.rotateUser !== 'boolean') s.rotateUser = true;
+  if (typeof s.rotatePort !== 'boolean') s.rotatePort = true;
+  if (typeof s.notifyBot !== 'boolean') s.notifyBot = true;
+  return s;
+}
+
+function sshNext(node) {
+  const s = sshOf(node);
+  if (!s.autoRotate) return 0;
+  const rootpw = require('./rootpw');
+  return (Number(s.setAt) || Date.now()) + rootpw.hoursOf(s.everyHours) * 3600000;
+}
+
+function sshView(node) {
+  const s = sshOf(node);
+  const rootpw = require('./rootpw');
+  const next = sshNext(node);
+  return {
+    autoRotate: s.autoRotate,
+    everyHours: rootpw.hoursOf(s.everyHours),
+    rotateUser: s.rotateUser,
+    rotatePort: s.rotatePort,
+    notifyBot: s.notifyBot,
+    known: !!s.password,
+    user: s.user || '',
+    password: s.password || '',
+    port: Number(s.port) || 0,
+    setAt: Number(s.setAt) || 0,
+    setAtText: rootpw.tehranStamp(Number(s.setAt) || 0),
+    nextAtText: next ? rootpw.tehranStamp(next) : '',
+    error: s.error || '',
+    notifyError: s.notifyError || ''
+  };
+}
+
+/** The switches; turning the timer on starts it from now. */
+function setSsh(node, body) {
+  const s = sshOf(node);
+  for (const key of ['autoRotate', 'rotateUser', 'rotatePort', 'notifyBot']) {
+    if (body[key] !== undefined) s[key] = !!body[key];
+  }
+  if (body.everyHours !== undefined && body.everyHours !== '') s.everyHours = require('./rootpw').hoursOf(body.everyHours);
+  if (s.autoRotate && !s.setAt) s.setAt = Date.now();
+  db.saveNow();
+  return sshView(node);
+}
+
+/**
+ * Change it now. The password always changes; the name and the port only on
+ * the automatic change and only when their switches are on, exactly as on the
+ * main server - or when "everything" is asked for by hand.
+ */
+async function rotateSsh(node, { reason = 'manual', everything = false } = {}) {
+  const s = sshOf(node);
+  const rootpw = require('./rootpw');
+  const sshlogin = require('./sshlogin');
+  const body = { password: rootpw.generate(20) };
+  const wide = reason === 'auto' || everything;
+  if (wide && s.rotateUser) body.user = sshlogin.randomName();
+  if (wide && s.rotatePort) body.port = 0;
+  const { data } = await request(node, 'POST', '/action/ssh', { timeout: 60000, body });
+  if (!data.ok) {
+    s.error = data.error || 'the server could not change it';
+    db.saveNow();
+    throw new Error(s.error);
+  }
+  s.password = body.password;
+  s.user = data.user || s.user || 'root';
+  s.port = Number(data.port) || s.port || 22;
+  s.setAt = Date.now();
+  s.error = (data.errors || []).join('; ');
+  db.saveNow();
+  await announceSsh(node, reason);
+  return sshView(node);
+}
+
+/** The new login to the admin's bot - only there, and only when switched on. */
+async function announceSsh(node, reason) {
+  const s = sshOf(node);
+  if (!s.notifyBot || !s.password) return { sent: false };
+  let telegram;
+  try { telegram = require('./telegram'); } catch (_) { return { sent: false }; }
+  const chat = telegram.adminChat();
+  if (!chat) {
+    s.notifyError = 'the bot does not know the admin chat yet - press Start in the bot once';
+    db.save();
+    return { sent: false };
+  }
+  const e = telegram.escapeHtml;
+  const port = Number(s.port) || 22;
+  const user = s.user || 'root';
+  const lines = [
+    `🔐 <b>اطلاعات ورود سرور «${e(node.name)}»</b>`,
+    '',
+    `آدرس: <code>${e(node.host)}</code>`,
+    `کاربر: <code>${e(user)}</code>`,
+    `رمز: <code>${e(s.password)}</code>`,
+    `پورت: <code>${port}</code>`,
+    `دستور ورود: <code>${e(`ssh -p ${port} ${user}@${node.host}`)}</code>`,
+    ...(user !== 'root' ? ['(برای دسترسی root بعد از ورود بزنید: <code>sudo -i</code> و همین رمز)'] : []),
+    ...(s.error ? [`⚠️ ${e(s.error)}`] : []),
+    `زمان: ${e(require('./rootpw').tehranStamp(s.setAt))} (به وقت ایران)`,
+    '',
+    reason === 'auto' ? 'این تغییر خودکار بود.' : 'این تغییر از داخل پنل انجام شد.',
+    '',
+    '⚠️ این پیام رمز سرور شما را دارد. بعد از ذخیره‌کردنش پاکش کنید.'
+  ];
+  try {
+    await telegram.call('sendMessage', { chat_id: chat, text: lines.join('\n'), parse_mode: 'HTML', disable_web_page_preview: true });
+    s.notifyError = '';
+    db.save();
+    return { sent: true };
+  } catch (err) {
+    s.notifyError = err.message;
+    db.save();
+    return { sent: false };
+  }
+}
+
+/** Every node whose automatic change is due; called once a minute. */
+async function rotateDue() {
+  for (const node of nodes().slice()) {
+    const next = sshNext(node);
+    if (!next || Date.now() < next) continue;
+    try {
+      await rotateSsh(node, { reason: 'auto' });
+      log(`the SSH login of node "${node.name}" was changed automatically`);
+    } catch (err) {
+      /* tried again next time round, not every minute: a node that is down
+         would otherwise be asked sixty times an hour */
+      sshOf(node).setAt = Date.now() - (require('./rootpw').hoursOf(sshOf(node).everyHours) * 3600000) + 10 * 60000;
+      db.save();
+      log(`changing the SSH login of node "${node.name}" failed: ${err.message}`);
+    }
+  }
+}
+
+function log(message) {
+  const d = db.data;
+  if (!Array.isArray(d.logs)) return;
+  d.logs.unshift({ at: Date.now(), type: 'node', message });
+  if (d.logs.length > 500) d.logs.length = 500;
+}
+
 /* ------------------------------------------------------------- watching -- */
 
 /**
@@ -379,5 +540,6 @@ function watch(tell) {
 
 module.exports = {
   nodes, byId, parseCode, request, view, add, refresh, action, outboundDraft, remove,
-  installOverSsh, watch, ACTIONS, SCRIPT, AGENT
+  installOverSsh, watch, ACTIONS, SCRIPT, AGENT,
+  setSsh, rotateSsh, rotateDue, sshView
 };
