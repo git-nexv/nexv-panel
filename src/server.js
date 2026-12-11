@@ -282,6 +282,10 @@ async function subscriptionInfo(subId) {
   for (const c of clients) {
     // a client on several inbounds has a config on each - the page lists them all
     for (const inb of membership.inboundsOf(c, d.inbounds)) {
+      /* an inbound that is switched off is not offered: the apps are already
+         not sent it, and a config on the page that cannot connect is only a
+         way to waste somebody's time */
+      if (inb.enable === false) continue;
       const link = links.buildLink(inb, c);
       if (!link) continue;
       configs.push({
