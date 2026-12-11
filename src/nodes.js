@@ -145,7 +145,8 @@ function view(node) {
     online: !!node.online,
     status: cache.get(node.id) ? cache.get(node.id).data : null,
     ping: cache.get(node.id) ? cache.get(node.id).ms : null,
-    ssh: sshView(node)
+    ssh: sshView(node),
+    agentOld: !!node.agentOld
   };
 }
 
@@ -201,6 +202,8 @@ async function refresh(node, { mustAnswer = false, maxAge = 4000, timeout = 1200
     node.online = true;
     node.lastSeen = Date.now();
     node.failures = 0;
+    node.agentOld = false;
+    updateAgentIfOld(node, data.agent).catch(() => {});
     return entry;
   } catch (err) {
     node.online = false;
@@ -344,91 +347,139 @@ function installOverSsh({ host, port, user, password }, { timeout = 8 * 60 * 100
 /* ----------------------------------------------------- the SSH login -- */
 
 /*
- * The main server's "server password" option, for each node: a new password
- * - and if asked a new login name and SSH port - on a timer or on demand, set
- * on the node by its agent and sent to the admin's Telegram bot. The same
- * generator and the same rules as the main server (rootpw.js, sshlogin.js),
- * so the two behave alike; the agent does the careful part on the node.
+ * The main server's "server password" card, for each node, with the same
+ * shape of answers so the panel draws both with one card: a password (set or
+ * random), changed by itself every N hours, the SSH port moved now or on each
+ * automatic change, and the new login sent to the bot. The login name is not
+ * changed - only the password and the port - and a name an earlier build made
+ * goes back to root on the next change.
+ *
+ * Everything the panel last set is kept here, so when a node stops answering
+ * its last password and port are still on the card.
  */
+const OLD_AGENT = 'this server has the first version of the agent, which cannot do this. Run the install command on it once more (it keeps the same code), then try again';
+
 function sshOf(node) {
   if (!node.ssh || typeof node.ssh !== 'object') node.ssh = {};
   const s = node.ssh;
   if (typeof s.autoRotate !== 'boolean') s.autoRotate = false;
   if (!(Number(s.everyHours) > 0)) s.everyHours = 1;
-  if (typeof s.rotateUser !== 'boolean') s.rotateUser = true;
   if (typeof s.rotatePort !== 'boolean') s.rotatePort = true;
   if (typeof s.notifyBot !== 'boolean') s.notifyBot = true;
+  delete s.rotateUser;
   return s;
 }
 
 function sshNext(node) {
   const s = sshOf(node);
   if (!s.autoRotate) return 0;
-  const rootpw = require('./rootpw');
-  return (Number(s.setAt) || Date.now()) + rootpw.hoursOf(s.everyHours) * 3600000;
+  return (Number(s.setAt) || Date.now()) + require('./rootpw').hoursOf(s.everyHours) * 3600000;
 }
 
-function sshView(node) {
+/** The same fields /server/password answers with. */
+function sshStatus(node) {
   const s = sshOf(node);
   const rootpw = require('./rootpw');
   const next = sshNext(node);
   return {
-    autoRotate: s.autoRotate,
-    everyHours: rootpw.hoursOf(s.everyHours),
-    rotateUser: s.rotateUser,
-    rotatePort: s.rotatePort,
-    notifyBot: s.notifyBot,
+    user: s.user || 'root',
+    manageable: true,
+    why: '',
     known: !!s.password,
-    user: s.user || '',
     password: s.password || '',
-    port: Number(s.port) || 0,
     setAt: Number(s.setAt) || 0,
     setAtText: rootpw.tehranStamp(Number(s.setAt) || 0),
+    autoRotate: s.autoRotate,
+    everyHours: rootpw.hoursOf(s.everyHours),
+    nextAt: next,
     nextAtText: next ? rootpw.tehranStamp(next) : '',
-    error: s.error || '',
-    notifyError: s.notifyError || ''
+    notifyBot: s.notifyBot,
+    notifyError: s.notifyError || '',
+    sshPort: Number(s.port) || 22,
+    rotatePort: s.rotatePort,
+    sshError: s.error || '',
+    host: node.host,
+    online: !!node.online
   };
 }
+const sshView = sshStatus;
 
-/** The switches; turning the timer on starts it from now. */
-function setSsh(node, body) {
+/** One change on the node: a password, a port, or both. */
+async function sshApply(node, body) {
   const s = sshOf(node);
-  for (const key of ['autoRotate', 'rotateUser', 'rotatePort', 'notifyBot']) {
-    if (body[key] !== undefined) s[key] = !!body[key];
+  if (s.user && s.user !== 'root' && body.password) body.user = 'root';
+  let data;
+  try {
+    ({ data } = await request(node, 'POST', '/action/ssh', { timeout: 60000, body }));
+  } catch (err) {
+    throw new Error(`${err.message} - the last password and port are still shown here`);
   }
-  if (body.everyHours !== undefined && body.everyHours !== '') s.everyHours = require('./rootpw').hoursOf(body.everyHours);
-  if (s.autoRotate && !s.setAt) s.setAt = Date.now();
-  db.saveNow();
-  return sshView(node);
-}
-
-/**
- * Change it now. The password always changes; the name and the port only on
- * the automatic change and only when their switches are on, exactly as on the
- * main server - or when "everything" is asked for by hand.
- */
-async function rotateSsh(node, { reason = 'manual', everything = false } = {}) {
-  const s = sshOf(node);
-  const rootpw = require('./rootpw');
-  const sshlogin = require('./sshlogin');
-  const body = { password: rootpw.generate(20) };
-  const wide = reason === 'auto' || everything;
-  if (wide && s.rotateUser) body.user = sshlogin.randomName();
-  if (wide && s.rotatePort) body.port = 0;
-  const { data } = await request(node, 'POST', '/action/ssh', { timeout: 60000, body });
-  if (!data.ok) {
-    s.error = data.error || 'the server could not change it';
-    db.saveNow();
-    throw new Error(s.error);
+  if (!data.ok) throw new Error(data.error === 'unknown action' ? OLD_AGENT : (data.error || 'the server could not change it'));
+  if (body.password) {
+    s.password = body.password;
+    s.setAt = Date.now();
   }
-  s.password = body.password;
-  s.user = data.user || s.user || 'root';
-  s.port = Number(data.port) || s.port || 22;
-  s.setAt = Date.now();
+  s.user = data.user || 'root';
+  if (data.port) s.port = Number(data.port);
   s.error = (data.errors || []).join('; ');
   db.saveNow();
+  return data;
+}
+
+async function setPassword(node, { password, generate } = {}) {
+  const rootpw = require('./rootpw');
+  const want = generate ? rootpw.generate(20) : String(password || '');
+  if (want.length < rootpw.MIN_LENGTH) throw new Error(`a password of at least ${rootpw.MIN_LENGTH} characters, please`);
+  if (/[\s:]/.test(want)) throw new Error('no spaces or colons: chpasswd reads a colon as the end of the name');
+  await sshApply(node, { password: want });
+  await announceSsh(node, 'manual');
+  return sshStatus(node);
+}
+
+async function setPort(node, { port, random } = {}) {
+  const want = random ? 0 : Math.round(Number(port));
+  if (!random && !(want === 22 || (want >= 1024 && want <= 65535))) throw new Error('the ssh port must be 22 or between 1024 and 65535');
+  const before = Number(sshOf(node).port) || 22;
+  await sshApply(node, { port: want });
+  const s = sshOf(node);
+  if (s.error) throw new Error(s.error.replace(/^port: /, ''));
+  if ((Number(s.port) || 22) !== before) await announceSsh(node, 'manual');
+  return sshStatus(node);
+}
+
+function setAutoRotate(node, on, everyHours) {
+  const s = sshOf(node);
+  s.autoRotate = !!on;
+  if (everyHours !== undefined && everyHours !== null && everyHours !== '') s.everyHours = require('./rootpw').hoursOf(everyHours);
+  if (s.autoRotate && !s.setAt) s.setAt = Date.now();
+  db.saveNow();
+  return sshStatus(node);
+}
+
+function setRotatePort(node, on) {
+  sshOf(node).rotatePort = !!on;
+  db.saveNow();
+  return sshStatus(node);
+}
+
+/* switching it on sends the one it has now, as on the main server */
+async function setNotify(node, on) {
+  const s = sshOf(node);
+  s.notifyBot = !!on;
+  s.notifyError = '';
+  db.saveNow();
+  if (s.notifyBot && s.password) await announceSsh(node, 'manual');
+  return sshStatus(node);
+}
+
+/** The automatic change: a new password, and a new port when switched on. */
+async function rotateSsh(node, { reason = 'auto' } = {}) {
+  const s = sshOf(node);
+  const body = { password: require('./rootpw').generate(20) };
+  if (reason === 'auto' && s.rotatePort) body.port = 0;
+  await sshApply(node, body);
   await announceSsh(node, reason);
-  return sshView(node);
+  return sshStatus(node);
 }
 
 /** The new login to the admin's bot - only there, and only when switched on. */
@@ -454,7 +505,6 @@ async function announceSsh(node, reason) {
     `رمز: <code>${e(s.password)}</code>`,
     `پورت: <code>${port}</code>`,
     `دستور ورود: <code>${e(`ssh -p ${port} ${user}@${node.host}`)}</code>`,
-    ...(user !== 'root' ? ['(برای دسترسی root بعد از ورود بزنید: <code>sudo -i</code> و همین رمز)'] : []),
     ...(s.error ? [`⚠️ ${e(s.error)}`] : []),
     `زمان: ${e(require('./rootpw').tehranStamp(s.setAt))} (به وقت ایران)`,
     '',
@@ -481,13 +531,15 @@ async function rotateDue() {
     if (!next || Date.now() < next) continue;
     try {
       await rotateSsh(node, { reason: 'auto' });
-      log(`the SSH login of node "${node.name}" was changed automatically`);
+      log(`the SSH password of node "${node.name}" was changed automatically`);
     } catch (err) {
-      /* tried again next time round, not every minute: a node that is down
+      /* tried again ten minutes on, not every minute: a node that is down
          would otherwise be asked sixty times an hour */
-      sshOf(node).setAt = Date.now() - (require('./rootpw').hoursOf(sshOf(node).everyHours) * 3600000) + 10 * 60000;
+      const s = sshOf(node);
+      s.setAt = Date.now() - require('./rootpw').hoursOf(s.everyHours) * 3600000 + 10 * 60000;
+      s.error = err.message;
       db.save();
-      log(`changing the SSH login of node "${node.name}" failed: ${err.message}`);
+      log(`changing the SSH password of node "${node.name}" failed: ${err.message}`);
     }
   }
 }
@@ -497,6 +549,43 @@ function log(message) {
   if (!Array.isArray(d.logs)) return;
   d.logs.unshift({ at: Date.now(), type: 'node', message });
   if (d.logs.length > 500) d.logs.length = 500;
+}
+
+/* ------------------------------------------------------ the agent itself -- */
+
+/*
+ * The agent this panel carries, and the newest it knows. A node that reports
+ * an older one (and is new enough to take an update) is sent this copy - so a
+ * panel update brings its nodes along without anybody logging in to them.
+ */
+function bundledAgent() {
+  const code = fs.readFileSync(AGENT);
+  const m = /^VERSION = '([\d.]+)'/m.exec(code.toString('utf8'));
+  return { code, version: m ? m[1] : '0' };
+}
+
+function older(a, b) {
+  const x = String(a || '0').split('.').map(Number);
+  const y = String(b || '0').split('.').map(Number);
+  for (let i = 0; i < Math.max(x.length, y.length); i += 1) {
+    if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0);
+  }
+  return false;
+}
+
+const updating = new Map();   // id -> last try
+async function updateAgentIfOld(node, reported) {
+  let mine;
+  try { mine = bundledAgent(); } catch (_) { return; }
+  if (!reported || !older(reported, mine.version)) return;
+  if (older(reported, '1.1.0')) { node.agentOld = true; return; }   // cannot take one: reinstall
+  if (Date.now() - (updating.get(node.id) || 0) < 3600000) return;
+  updating.set(node.id, Date.now());
+  try {
+    const body = { agent: mine.code.toString('base64'), sha256: crypto.createHash('sha256').update(mine.code).digest('hex') };
+    const { data } = await request(node, 'POST', '/action/update-agent', { timeout: 30000, body });
+    if (data.ok) log(`node "${node.name}": agent updated ${reported} -> ${mine.version}`);
+  } catch (_) { /* tried again in an hour */ }
 }
 
 /* ------------------------------------------------------------- watching -- */
@@ -541,5 +630,6 @@ function watch(tell) {
 module.exports = {
   nodes, byId, parseCode, request, view, add, refresh, action, outboundDraft, remove,
   installOverSsh, watch, ACTIONS, SCRIPT, AGENT,
-  setSsh, rotateSsh, rotateDue, sshView
+  rotateSsh, rotateDue, sshView, sshStatus, setPassword, setPort, setAutoRotate, setRotatePort, setNotify,
+  bundledAgent, older
 };

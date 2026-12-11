@@ -1825,9 +1825,21 @@ function leftoverFilesCard(opts = {}) {
  * outright and offers the thing that does work: set a new one.
  */
 function serverPasswordCard() {
+  return passwordCard('/server');
+}
+
+/**
+ * The password card itself, for whichever server `base` names: '/server' for
+ * this one, '/nodes/<id>' for one of the Servers. Both answer at the same
+ * addresses with the same fields, so the card is the same card - the password
+ * shown, set or made at random, changed by itself every N hours, the SSH port
+ * moved, and the new login sent to the bot. The login name is not changed:
+ * only the password and the port.
+ */
+function passwordCard(base) {
   /* across both columns, so it reads as part of the server section above it
      rather than as a neighbour of the Xray card, and so the form has room */
-  const card = el('div', { class: 'card', style: 'grid-column:1/-1' });
+  const card = el('div', { class: 'card pass-card', style: 'grid-column:1/-1' });
   const whoLine = el('div', { class: 'muted' });
   const shown = el('code', { style: 'word-break:break-all' });
   const whenLine = el('div', { class: 'hint' });
@@ -1871,26 +1883,18 @@ function serverPasswordCard() {
     hours, el('span', { class: 'muted', text: t('hours between changes') }), hoursSave
   ]);
 
-  /* the ssh port and the login name, beside the password they go with */
+  /* the ssh port, beside the password it goes with */
   const portField = el('input', { type: 'number', min: '1024', max: '65535', placeholder: '22', style: 'max-width:130px' });
   const portSave = el('button', { class: 'btn', text: 'Change port' });
   const portRandom = el('button', { class: 'btn', text: 'Random port' });
-  const userField = el('input', { placeholder: 'login name', autocomplete: 'off', style: 'max-width:180px' });
-  const userSave = el('button', { class: 'btn', text: 'Change username' });
-  const userRandom = el('button', { class: 'btn', text: 'Random username' });
-  const userRoot = el('button', { class: 'btn ghost hidden', text: 'Back to root' });
   const autoPort = el('input', { type: 'checkbox' });
-  const autoUser = el('input', { type: 'checkbox' });
   const sshNote = el('div', { class: 'hint' });
   const sshRows = el('div', { style: 'margin-top:14px' }, [
-    el('div', { class: 'section-title', text: 'SSH port and username' }),
+    el('div', { class: 'section-title', text: 'SSH port' }),
     el('div', { class: 'row', style: 'flex-wrap:wrap;gap:10px;margin-top:8px' }, [portField, portSave, portRandom]),
-    el('div', { class: 'row', style: 'flex-wrap:wrap;gap:10px;margin-top:8px' }, [userField, userSave, userRandom, userRoot]),
     el('div', { class: 'row', style: 'flex-wrap:wrap;gap:16px;margin-top:10px' }, [
       el('label', { class: 'switch' }, [autoPort, el('span', { class: 'track' }),
-        el('span', { class: 'muted', text: t('Change the port too on each automatic change') })]),
-      el('label', { class: 'switch' }, [autoUser, el('span', { class: 'track' }),
-        el('span', { class: 'muted', text: t('Change the username too on each automatic change') })])
+        el('span', { class: 'muted', text: t('Change the port too on each automatic change') })])
     ]),
     sshNote
   ]);
@@ -1900,19 +1904,14 @@ function serverPasswordCard() {
   const paint = () => {
     const s = state_;
     if (!s) return;
-    whoLine.textContent = `${t('Server login')}: ${s.user} · ${t('SSH port')}: ${s.sshPort || 22}`;
-    for (const node of [portField, portSave, portRandom, userField, userSave, userRandom, userRoot, autoPort, autoUser]) {
-      node.disabled = !s.manageable;
-    }
+    whoLine.textContent = `${t('Server login')}: ${s.user} · ${t('SSH port')}: ${s.sshPort || 22}${s.host ? ` · ${s.host}` : ''}`;
+    for (const node of [portField, portSave, portRandom, autoPort]) node.disabled = !s.manageable;
     if (document.activeElement !== portField) portField.value = s.sshPort || 22;
-    if (document.activeElement !== userField) userField.value = s.user || 'root';
-    userRoot.classList.toggle('hidden', !s.managedUser);
     autoPort.checked = !!s.rotatePort;
-    autoUser.checked = !!s.rotateUser;
     sshNote.className = `hint${s.sshError ? ' danger' : ''}`;
     sshNote.textContent = s.sshError
-      ? `${t('Last automatic change')}: ${s.sshError}`
-      : t('A new port is opened in the firewall first, and if ssh does not come up on it everything is put back. With another username, root can no longer log in with a password over SSH (an SSH key still works) — log in with the new name and use sudo -i. With "Send the new password to the bot admin" on, the bot gets the user, password and port every time.');
+      ? `${t('Last change')}: ${t(s.sshError)}`
+      : t('A new port is opened in the firewall first, and if ssh does not come up on it everything is put back. With "Send the new password to the bot admin" on, the bot gets the user, password and port every time.');
     const can = s.manageable;
     for (const node of [field, saveBtn, randomBtn, auto, hours, hoursSave, notify]) node.disabled = !can;
     // not while it is being typed in, or the cursor jumps on every refresh
@@ -1956,7 +1955,7 @@ function serverPasswordCard() {
   };
 
   const load = async () => {
-    try { state_ = await api.get('/server/password'); paint(); } catch (_) { /* the page says enough */ }
+    try { state_ = await api.get(`${base}/password`); paint(); } catch (_) { /* the page says enough */ }
   };
 
   reveal.addEventListener('change', paint);
@@ -1964,7 +1963,7 @@ function serverPasswordCard() {
 
   const change = async (payload) => {
     try {
-      state_ = await api.post('/server/password', payload);
+      state_ = await api.post(`${base}/password`, payload);
       reveal.checked = true;
       paint();
       field.value = '';
@@ -1981,7 +1980,7 @@ function serverPasswordCard() {
   /** Both the switch and the hours box save through the same call. */
   const saveSchedule = async (on, everyHours) => {
     try {
-      state_ = await api.put('/server/auto-rotate', { on, everyHours });
+      state_ = await api.put(`${base}/auto-rotate`, { on, everyHours });
       paint();
       toast(state_.autoRotate
         ? `${t('It will change itself every')} ${state_.everyHours} ${t('hours')}`
@@ -2004,34 +2003,23 @@ function serverPasswordCard() {
     const p = Number(portField.value);
     if (!p) return toast(t('Type the port first'), 'err');
     return sure(t('Move SSH to this port? Keep this session open until you have logged in on the new port.'),
-      () => sshCall('/server/ssh-port', { port: p }, (st) => `${t('SSH is now on port')} ${st.sshPort}`));
+      () => sshCall(`${base}/ssh-port`, { port: p }, (st) => `${t('SSH is now on port')} ${st.sshPort}`));
   };
   portRandom.onclick = () => sure(t('Move SSH to a random port? Keep this session open until you have logged in on the new port.'),
-    () => sshCall('/server/ssh-port', { random: true }, (st) => `${t('SSH is now on port')} ${st.sshPort}`));
-  userSave.onclick = () => {
-    const u = userField.value.trim();
-    if (!u) return toast(t('Type the username first'), 'err');
-    return sure(t('Log in to SSH under this name from now on? Root will no longer log in with a password.'),
-      () => sshCall('/server/ssh-user', { user: u }, (st) => `${t('The SSH username is now')} ${st.user}`));
-  };
-  userRandom.onclick = () => sure(t('Log in to SSH under a random name from now on? Root will no longer log in with a password.'),
-    () => sshCall('/server/ssh-user', { random: true }, (st) => `${t('The SSH username is now')} ${st.user}`));
-  userRoot.onclick = () => sure(t('Go back to logging in as root? The extra user is deleted.'),
-    () => sshCall('/server/ssh-user', { root: true }, () => t('Back to root')));
+    () => sshCall(`${base}/ssh-port`, { random: true }, (st) => `${t('SSH is now on port')} ${st.sshPort}`));
   const saveSshRotate = async (payload, box) => {
     try {
-      state_ = await api.put('/server/ssh-rotate', payload);
+      state_ = await api.put(`${base}/ssh-rotate`, payload);
       paint();
       toast(t('Saved'));
     } catch (err) { box.checked = !box.checked; toast(err.message, 'err'); }
   };
   autoPort.addEventListener('change', () => saveSshRotate({ port: autoPort.checked }, autoPort));
-  autoUser.addEventListener('change', () => saveSshRotate({ user: autoUser.checked }, autoUser));
 
   notify.addEventListener('change', async () => {
     const on = notify.checked;
     try {
-      state_ = await api.put('/server/notify-bot', { on });
+      state_ = await api.put(`${base}/notify-bot`, { on });
       paint();
       if (!on) return toast(t('The password will no longer be sent to the bot'));
       /* switching it on sends the one it has now, so the admin finds out here
@@ -5625,7 +5613,10 @@ function nodeCard(n, data, refresh) {
       : t('It has not answered yet. Is the server on, and is nexv-node running there?') }));
   }
 
-  card.append(nodeSshSection(n, refresh));
+  if (n.agentOld) {
+    card.append(el('div', { class: 'notice', text: t('This server has the first version of the agent. Run the install command on it once more (it keeps the same code) - after that the panel updates it by itself.') }));
+  }
+  card.append(nodePasswordCard(n));
 
   const act = (name, label, ask) => async () => {
     const go = async () => {
@@ -5659,76 +5650,12 @@ function nodeCard(n, data, refresh) {
 }
 
 /**
- * The server's SSH login, as on the dashboard's "server password" for the
- * main server: shown once the panel has set it, changed now or on a timer,
- * with the login name and port going along when switched on, and sent to the
- * bot. Folded: it is looked at now and then, not every time.
+ * The dashboard's "Server password" card, for this server: the same card, at
+ * this server's addresses. Folded like the one on the dashboard, and it stays
+ * open across a redraw once opened.
  */
-function nodeSshSection(n, refresh) {
-  const ssh = n.ssh || {};
-  const save = (patch) => async (on, revert) => {
-    try {
-      await api.put(`/nodes/${n.id}/ssh`, { [patch]: on });
-      if (patch === 'autoRotate') refresh();
-    } catch (err) { revert(); toast(err.message, 'err'); }
-  };
-  const row = (label, hint, control) => el('div', { class: 'node-ssh-row' }, [
-    el('div', {}, [el('div', { text: t(label) }), hint ? el('div', { class: 'faint', text: t(hint) }) : null]),
-    control
-  ]);
-  const every = el('input', { type: 'number', min: 1, max: 720, value: ssh.everyHours || 1, class: 'node-hours', dir: 'ltr' });
-  every.addEventListener('change', async () => {
-    try { await api.put(`/nodes/${n.id}/ssh`, { everyHours: Number(every.value) }); refresh(); } catch (err) { toast(err.message, 'err'); }
-  });
-
-  const shown = ssh.known
-    ? el('div', { class: 'node-login' }, [
-      el('div', {}, [el('span', { class: 'faint', text: t('Username') }), el('b', { class: 'mono', dir: 'ltr', text: ssh.user || 'root' })]),
-      el('div', {}, [el('span', { class: 'faint', text: t('Password') }),
-        el('b', { class: 'mono', dir: 'ltr', text: ssh.password }),
-        el('button', { class: 'btn icon ghost', title: 'Copy', html: icon('copy'), onclick: () => copy(ssh.password) })]),
-      el('div', {}, [el('span', { class: 'faint', text: t('SSH port') }), el('b', { class: 'mono', dir: 'ltr', text: String(ssh.port || 22) })]),
-      el('div', { class: 'node-login-cmd' }, [
-        el('code', { class: 'mono', dir: 'ltr', text: `ssh -p ${ssh.port || 22} ${ssh.user || 'root'}@${n.host}` }),
-        el('button', { class: 'btn icon ghost', title: 'Copy', html: icon('copy'), onclick: () => copy(`ssh -p ${ssh.port || 22} ${ssh.user || 'root'}@${n.host}`) })
-      ]),
-      el('div', { class: 'faint', text: `${t('Changed')} ${ssh.setAtText} (${t('Iran time')})${ssh.autoRotate && ssh.nextAtText ? ` · ${t('next')} ${ssh.nextAtText}` : ''}` })
-    ])
-    : el('div', { class: 'faint', text: t('The panel has not set this server\'s login yet. Press "Change now" and the new one shows here.') });
-
-  const notes = [ssh.error ? el('div', { class: 'hint bad-text', text: `⚠️ ${ssh.error}` }) : null,
-    ssh.notifyBot && ssh.notifyError ? el('div', { class: 'hint bad-text', text: `${t('Telegram')}: ${t(ssh.notifyError)}` }) : null];
-
-  const go = el('button', {
-    class: 'btn', html: `${icon('refresh')} ${t('Change now')}`,
-    onclick: () => confirmDialog(t('Set a new password on this server now? The login name and SSH port change too when those switches are on, and the new login goes to the bot.'), async () => {
-      try {
-        await api.post(`/nodes/${n.id}/ssh/rotate`, { everything: true });
-        toast(t('Changed'));
-        refresh();
-      } catch (err) { toast(err.message, 'err'); }
-    })
-  });
-
-  const section = el('div', { class: 'node-ssh' }, [
-    el('div', { class: 'node-ssh-head' }, [
-      el('strong', { text: t('Server login (SSH)') }),
-      el('span', { class: `chip ${ssh.autoRotate ? 'ok' : ''}`, text: t(ssh.autoRotate ? 'Changes by itself' : 'Off') })
-    ]),
-    shown,
-    ...notes,
-    row('Change it by itself', null, el('div', { class: 'row', style: 'gap:8px;align-items:center' }, [
-      el('span', { class: 'faint', text: t('every') }), every, el('span', { class: 'faint', text: t('hours') }),
-      onOffSwitch(!!ssh.autoRotate, save('autoRotate'))
-    ])),
-    row('Change the login name too', 'A new user with sudo; root keeps key login only.', onOffSwitch(!!ssh.rotateUser, save('rotateUser'))),
-    row('Change the SSH port too', 'Opened in the firewall first, and put back if SSH does not come up on it.', onOffSwitch(!!ssh.rotatePort, save('rotatePort'))),
-    row('Send it to the Telegram bot', null, onOffSwitch(!!ssh.notifyBot, save('notifyBot'))),
-    el('div', { class: 'node-actions' }, [go])
-  ]);
-  /* stays open across a redraw - after "Change now" the new login is the
-     thing to look at, not a folded heading */
-  const folded = foldCard(section);
+function nodePasswordCard(n) {
+  const folded = foldCard(passwordCard(`/nodes/${n.id}`));
   const head = folded.firstElementChild;
   if (nodeSshOpen.has(n.id)) {
     folded.classList.add('open');

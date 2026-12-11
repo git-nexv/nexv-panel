@@ -3001,3 +3001,5 @@ input.search-input:focus {
 .node-login .btn.icon { min-height: 30px; width: 30px; padding: 0; }
 .node-login > .node-login-cmd { flex-wrap: nowrap; }
 .node-login-cmd code { flex: 1 1 auto; min-width: 0; padding: 6px 10px; border-radius: 10px; font-size: 12px; background: var(--raised); overflow-wrap: anywhere; }
+/* the password card inside a server's card: one step quieter than a card */
+.node .pass-card { background: color-mix(in srgb, var(--bg) 40%, transparent); box-shadow: inset 0 0 0 1px var(--hair); margin: 0; }

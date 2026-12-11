@@ -541,6 +541,11 @@ const FA = {
   'The bot asks the buyer for a name, then makes the config and sends the link. It goes on every inbound that is switched on, the same as a sale, so there is nothing to pick here. When the days start follows the setting on the Setup tab.': 'ربات از خریدار یک اسم می‌پرسد، بعد کانفیگ را می‌سازد و لینک را می‌فرستد. مثل یک فروش عادی روی همه‌ی اینباندهای فعال ساخته می‌شود، پس اینجا چیزی برای انتخاب نیست. اینکه روزها از کی شروع شوند از تنظیم تب Setup پیروی می‌کند.',
   'Save': 'ذخیره',
   'Saved': 'ذخیره شد',
+  'SSH port': 'پورت SSH',
+  'Last change': 'آخرین تغییر',
+  'A new port is opened in the firewall first, and if ssh does not come up on it everything is put back. With "Send the new password to the bot admin" on, the bot gets the user, password and port every time.': 'پورت جدید اول در فایروال باز می\u200cشود و اگر SSH روی آن بالا نیاید همه چیز به حالت قبل برمی\u200cگردد. با روشن بودن «ارسال رمز جدید برای ادمین ربات»، ربات هر بار کاربر، رمز و پورت را دریافت می\u200cکند.',
+  'This server has the first version of the agent. Run the install command on it once more (it keeps the same code) - after that the panel updates it by itself.': 'روی این سرور نسخه\u200cی اول برنامه\u200cی نود نصب است. دستور نصب را یک بار دیگر روی آن اجرا کنید (همان کد اتصال می\u200cماند) - از آن به بعد پنل خودش آن را به\u200cروز می\u200cکند.',
+  'this server has the first version of the agent, which cannot do this. Run the install command on it once more (it keeps the same code), then try again': 'روی این سرور نسخه\u200cی اول برنامه\u200cی نود نصب است که این کار را بلد نیست. دستور نصب را یک بار دیگر روی آن اجرا کنید (همان کد اتصال می\u200cماند) و دوباره امتحان کنید',
   'the bot does not know the admin chat yet - press Start in the bot once': 'ربات هنوز چت ادمین را نمی‌شناسد - یک بار در ربات Start را بزنید',
   'Server login (SSH)': 'ورود به سرور (SSH)',
   'Changes by itself': 'خودکار عوض می\u200cشود',
@@ -1817,6 +1822,7 @@ const HOW_DATED = {
 };
 
 const PATTERNS = [
+  [/^(.+) - the last password and port are still shown here$/, (m) => `${m[1]} - آخرین رمز و پورت همچنان اینجا نشان داده می‌شود`],
   [/^(.+): connected$/, (m) => `${m[1]}: وصل شد`],
   [/^(.+): reconnected$/, (m) => `${m[1]}: دوباره وصل شد`],
   [/^already here, also on (.+)$/, (m) => `همین‌جا هست، روی ${m[1]} هم هست`],

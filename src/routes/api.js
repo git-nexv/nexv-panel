@@ -1629,7 +1629,6 @@ router.put('/server/ssh-rotate', (req, res) => {
   const body = req.body || {};
   const st = sshlogin.state();
   if (body.port !== undefined) st.rotatePort = !!body.port;
-  if (body.user !== undefined) st.rotateUser = !!body.user;
   db.saveNow();
   return res.json(rootpw.status());
 });
@@ -4265,23 +4264,63 @@ router.post('/nodes/:id/outbound', leaderOnly, async (req, res) => {
   res.json({ outbound: out, rule, made });
 });
 
-/* the node's SSH login: its switches, and "change it now" */
-router.put('/nodes/:id/ssh', leaderOnly, (req, res) => {
+/*
+ * A node's SSH login, at the same addresses and with the same answers as the
+ * main server's /server/password and friends - one card draws both.
+ */
+const nodeOr404 = (req, res) => {
   const node = nodesLib.byId(req.params.id);
-  if (!node) return bad(res, 'not found', 404);
-  res.json(nodesLib.setSsh(node, req.body || {}));
+  if (!node) bad(res, 'not found', 404);
+  return node;
+};
+
+router.get('/nodes/:id/password', leaderOnly, (req, res) => {
+  const node = nodeOr404(req, res);
+  if (node) res.json(nodesLib.sshStatus(node));
 });
 
-router.post('/nodes/:id/ssh/rotate', leaderOnly, async (req, res) => {
-  const node = nodesLib.byId(req.params.id);
-  if (!node) return bad(res, 'not found', 404);
+router.post('/nodes/:id/password', leaderOnly, async (req, res) => {
+  const node = nodeOr404(req, res);
+  if (!node) return;
   try {
-    const out = await nodesLib.rotateSsh(node, { reason: 'manual', everything: !!(req.body || {}).everything });
-    logEvent('node', `changed the SSH login of node "${node.name}" from the panel`);
+    const out = await nodesLib.setPassword(node, req.body || {});
+    logEvent('node', `the SSH password of node "${node.name}" was changed from the panel`);
     res.json(out);
-  } catch (err) {
-    bad(res, err.message);
-  }
+  } catch (err) { bad(res, err.message); }
+});
+
+router.put('/nodes/:id/auto-rotate', leaderOnly, (req, res) => {
+  const node = nodeOr404(req, res);
+  if (!node) return;
+  const body = req.body || {};
+  const out = nodesLib.setAutoRotate(node, body.on, body.everyHours);
+  logEvent('node', body.on
+    ? `the SSH password of node "${node.name}" will change itself every ${out.everyHours} hours`
+    : `the SSH password of node "${node.name}" will no longer change itself`);
+  res.json(out);
+});
+
+router.put('/nodes/:id/notify-bot', leaderOnly, async (req, res) => {
+  const node = nodeOr404(req, res);
+  if (!node) return;
+  try { res.json(await nodesLib.setNotify(node, !!(req.body || {}).on)); } catch (err) { bad(res, err.message); }
+});
+
+router.post('/nodes/:id/ssh-port', leaderOnly, async (req, res) => {
+  const node = nodeOr404(req, res);
+  if (!node) return;
+  try {
+    const out = await nodesLib.setPort(node, req.body || {});
+    logEvent('node', `ssh on node "${node.name}" moved to port ${out.sshPort}`);
+    res.json(out);
+  } catch (err) { bad(res, err.message); }
+});
+
+router.put('/nodes/:id/ssh-rotate', leaderOnly, (req, res) => {
+  const node = nodeOr404(req, res);
+  if (!node) return;
+  const body = req.body || {};
+  res.json(body.port !== undefined ? nodesLib.setRotatePort(node, body.port) : nodesLib.sshStatus(node));
 });
 
 /* forgotten here, and - when asked - everything removed from the server too */

@@ -261,10 +261,14 @@ the server is left alone) and a small agent (`nexv-node`) that answers only the
 panel, over TLS pinned to its certificate, with a key from the code. The panel
 shows each node's processor, memory, disk, traffic and Xray, can restart Xray,
 clean up, update Xray or reboot it, and turns it into an outbound in one tap -
-optionally with a routing rule that sends an inbound out through it. Each server also has the main server's **SSH login** option: the panel
-sets a new password - and, when switched on, a new login name and SSH port -
-now or every few hours, and sends the new login to the Telegram bot. The port
-is opened in the firewall first and put back if SSH does not come up on it.
+optionally with a routing rule that sends an inbound out through it. Each server also has the dashboard's **Server password** card: the last
+password and SSH port are shown (and kept when the server cannot be reached),
+the password is set or made at random, changes itself every few hours - with
+the SSH port too when switched on - and is sent to the Telegram bot. The login
+name is not changed. A new port is opened in the firewall first and put back if
+SSH does not come up on it. A panel update brings the servers' agent along by
+itself (servers installed with the very first agent need the install command
+run once more).
 
 On the node, `nexv-node code` prints the code again and `nexv-node uninstall`
 removes everything it installed.

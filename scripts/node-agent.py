@@ -26,7 +26,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 CONF_PATH = os.environ.get('NEXV_NODE_CONF', '/etc/nexv-node/agent.json')
-VERSION = '1.0.0'
+VERSION = '1.1.0'
 STARTED = time.time()
 
 
@@ -461,7 +461,9 @@ def set_user(name, password):
 def ssh_change(body):
     """Password always; the login name and the port when asked. Each reported."""
     password = str(body.get('password') or '')
-    if len(password) < 8 or any(c in password for c in ' :\n\t'):
+    if not password and body.get('port') is None:
+        return {'ok': False, 'error': 'nothing to change'}
+    if password and (len(password) < 8 or any(c in password for c in ' :\n\t')):
         return {'ok': False, 'error': 'the password must be 8+ characters with no spaces or colons'}
     if not os.path.exists(SSHD_CONFIG):
         return {'ok': False, 'error': 'OpenSSH server is not installed here'}
@@ -469,20 +471,25 @@ def ssh_change(body):
     st = ssh_state()
     user = st.get('user') or 'root'
     wanted_user = str(body.get('user') or '').strip().lower()
-    try:
-        if wanted_user:
-            user = set_user(wanted_user, password)
-        else:
-            chpasswd(user, password)
-    except RuntimeError as exc:
-        if not wanted_user:
-            return {'ok': False, 'error': str(exc)}
-        # the name could not change: the password still must, on the old name
-        errors.append('name: %s' % exc)
+    # the login name is not changed any more: a name an earlier version made
+    # goes, and root takes the new password
+    if password and not wanted_user and st.get('managed'):
+        wanted_user = 'root'
+    if password:
         try:
-            chpasswd(user, password)
-        except RuntimeError as exc2:
-            return {'ok': False, 'error': str(exc2)}
+            if wanted_user:
+                user = set_user(wanted_user, password)
+            else:
+                chpasswd(user, password)
+        except RuntimeError as exc:
+            if not wanted_user:
+                return {'ok': False, 'error': str(exc)}
+            # the name could not change: the password still must, on the old name
+            errors.append('name: %s' % exc)
+            try:
+                chpasswd(user, password)
+            except RuntimeError as exc2:
+                return {'ok': False, 'error': str(exc2)}
     port = None
     if body.get('port') is not None:
         try:
@@ -497,9 +504,36 @@ def ssh_change(body):
     return {'ok': True, 'user': user, 'port': port, 'errors': errors}
 
 
+def update_agent(body):
+    """A newer agent, sent by the panel: checked, written in place, restarted."""
+    import base64
+    import hashlib
+    try:
+        code = base64.b64decode(str(body.get('agent') or ''), validate=True)
+    except Exception:
+        return {'ok': False, 'error': 'the new agent did not arrive whole'}
+    if not code or hashlib.sha256(code).hexdigest() != str(body.get('sha256') or ''):
+        return {'ok': False, 'error': 'the new agent did not arrive whole'}
+    try:
+        compile(code, 'agent.py', 'exec')
+    except SyntaxError as exc:
+        return {'ok': False, 'error': 'the new agent does not compile: %s' % exc}
+    here = os.path.abspath(__file__)
+    tmp = here + '.new'
+    with open(tmp, 'wb') as fh:
+        fh.write(code)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, here)
+    # restarted from outside this service, after the answer has gone out
+    later(['systemd-run', '--on-active=2', '--collect', 'systemctl', 'restart', 'nexv-node'], delay=0.5)
+    return {'ok': True}
+
+
 def act(name, body=None):
     if name == 'ssh':
         return ssh_change(body or {})
+    if name == 'update-agent':
+        return update_agent(body or {})
     if name == 'restart-xray':
         code, out = run(['systemctl', 'restart', XRAY_UNIT], timeout=40)
         return {'ok': code == 0, 'error': out.strip()[-300:] if code else ''}
@@ -583,7 +617,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.startswith('/action/'):
             body = {}
             size = int(self.headers.get('Content-Length') or 0)
-            if 0 < size <= 65536:
+            if 0 < size <= 2 * 1024 * 1024:
                 try:
                     body = json.loads(self.rfile.read(size).decode('utf-8'))
                 except ValueError:

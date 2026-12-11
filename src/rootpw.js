@@ -67,8 +67,14 @@ function settings() {
     s.hourlyDefaults = true;
     s.everyHours = DEFAULT_EVERY_HOURS;
     s.rotatePort = true;
-    s.rotateUser = true;
     s.notifyBot = true;
+  }
+  /* once: the login name no longer changes - only the password and the
+     port. A name made by an earlier build goes back to root on the next
+     change (see rotate and setPassword) */
+  if (!s.noUserRotate) {
+    s.noUserRotate = true;
+    s.rotateUser = false;
   }
   if (typeof s.notifyBot !== 'boolean') s.notifyBot = false;
   if (typeof s.notifyError !== 'string') s.notifyError = '';
@@ -152,8 +158,11 @@ async function setPassword(password, user) {
   if (want.length < MIN_LENGTH) throw new Error(`a password of at least ${MIN_LENGTH} characters, please`);
   if (/[\s:]/.test(want)) throw new Error('no spaces or colons: chpasswd reads a colon as the end of the name');
   const s = settings();
-  const who = String(user || s.user || 'root');
-  await apply(who, want);
+  /* the login is root again: an extra user from an earlier build is removed
+     and root gets this password; otherwise it is simply set */
+  let who = 'root';
+  if (s.managedUser && s.user && s.user !== 'root') await require('./sshlogin').backToRoot(want);
+  else { who = String(user || s.user || 'root'); await apply(who, want); }
   s.user = who;
   s.password = want;
   s.setAt = Date.now();
@@ -169,14 +178,11 @@ async function rotate(reason) {
   const ssh = require('./sshlogin');
   const st = ssh.state();
   st.sshError = '';
-  /* on the automatic change the login name and port can go with the
-     password; each is tried on its own, and one that fails is reported
-     rather than stopping the password from changing */
-  let renamed = false;
-  if (reason === 'auto' && st.rotateUser) {
-    try { await ssh.setUser(ssh.randomName(), next); renamed = true; } catch (err) { st.sshError = `name: ${err.message}`; }
-  }
-  if (!renamed) await apply(s.user || 'root', next);
+  /* the login name is never changed now - only the password, and the port
+     on the automatic change when that is switched on. An extra user left by
+     an earlier build goes, and root gets the new password */
+  if (s.managedUser && s.user && s.user !== 'root') await ssh.backToRoot(next);
+  else await apply(s.user || 'root', next);
   if (reason === 'auto' && st.rotatePort) {
     try { await ssh.setPort(0); } catch (err) { st.sshError = `${st.sshError ? `${st.sshError}; ` : ''}port: ${err.message}`; }
   }
