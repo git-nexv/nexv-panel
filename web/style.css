@@ -2977,3 +2977,33 @@ input.search-input:focus {
 .attach-admin-name { flex: 1 1 auto; min-width: 0; }
 .attach-admin-name strong { overflow-wrap: anywhere; }
 .attach-admin-clients { display: flex; flex-wrap: wrap; gap: 6px; }
+
+/* ---- Servers (nodes) on the Outbounds page ---- */
+.nodes-card { margin-bottom: 16px; }
+.nodes-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+.nodes-head h3 { margin: 0 0 4px; font-size: 16px; }
+.nodes-head .faint { font-size: 12.5px; max-width: 520px; }
+.nodes-list { display: grid; gap: 10px; }
+.nodes-empty { padding: 6px 2px; font-size: 13px; }
+.node { display: grid; gap: 12px; padding: 14px; border-radius: 20px; background: var(--raised); box-shadow: inset 0 0 0 1px var(--hair); }
+.node-top { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.node-top .chip { flex: none; }
+.node-id { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 auto; }
+.node-id strong { font-size: 15px; overflow-wrap: anywhere; }
+.node-id .faint { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: start; }
+.node-meters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.node-meter { display: grid; gap: 6px; min-width: 0; }
+.node-meter-top { display: flex; justify-content: space-between; gap: 6px; font-size: 12px; color: var(--muted); }
+.node-meter-top b { color: var(--text); font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.node-facts { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12.5px; color: var(--muted); }
+.node-facts b { color: var(--text); font-weight: 650; }
+.node-down { font-size: 13px; }
+.node-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.node-actions .btn.icon { margin-inline-start: auto; }
+.node-step { display: grid; gap: 8px; justify-items: start; }
+.node-cmd { width: 100%; box-sizing: border-box; padding: 10px 12px; border-radius: 14px; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; text-align: left; background: var(--raised); box-shadow: inset 0 0 0 1px var(--hair); }
+@media (max-width: 600px) {
+  .node-meters { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+}
+/* addresses, commands and codes read left to right, in either language */
+.node-add [dir="ltr"], .node-cmd { direction: ltr; text-align: left !important; }

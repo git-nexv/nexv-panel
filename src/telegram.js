@@ -5444,7 +5444,7 @@ module.exports = {
   postToChannel, messageKeys, messageLink, KEY_STYLES, MAX_KEYS,
   lastKeys, rememberKeys, flatKeys,
   botStats,
-  send, escapeHtml, payWays, call, channel, gateOn, joinLink, adminChat, buyerLines,
+  send, tellAdmin, escapeHtml, payWays, call, channel, gateOn, joinLink, adminChat, buyerLines,
   sendBackup, backupStatus, backupSettings, backupTimes, watchBackups, minutesOf, nextBackupAt, backupTick,
   backupOnChange, stateFingerprint, backupBeat,
   payLabel, customLabel, picksTerm, deliverOrder, topUp, settleGateway, sweepGateway, watchGateway, orderByToken,

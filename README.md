@@ -241,6 +241,30 @@ empty reuses the certificate configured for Xray inbounds. If the files cannot
 be read the panel logs a warning and stays on HTTP rather than refusing to
 start, so a wrong path never locks you out.
 
+## Servers (nodes)
+
+Other servers can be used as exits without installing the panel on them.
+Outbounds > Servers > **Add server** offers two ways:
+
+- **Automatic (SSH):** enter the server's address, SSH port, user and
+  password. The panel logs in once, installs the node and connects it. The
+  password is used for that one install and is never saved.
+- **With a code:** run this on the new server as root, then paste the code it
+  prints at the end:
+
+  ```bash
+  bash <(curl -fsSL https://raw.githubusercontent.com/git-nexv/nexv-panel/main/scripts/node-install.sh)
+  ```
+
+A node runs Xray as its own service (`nexv-node-xray`, so an Xray already on
+the server is left alone) and a small agent (`nexv-node`) that answers only the
+panel, over TLS pinned to its certificate, with a key from the code. The panel
+shows each node's processor, memory, disk, traffic and Xray, can restart Xray,
+clean up, update Xray or reboot it, and turns it into an outbound in one tap -
+optionally with a routing rule that sends an inbound out through it. On the
+node, `nexv-node code` prints the code again and `nexv-node uninstall` removes
+everything it installed.
+
 ## Moving an inbound between panels
 
 An inbound exports as a single JSON file, clients included, in the shape 3x-ui

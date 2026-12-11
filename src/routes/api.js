@@ -4112,6 +4112,183 @@ router.post('/restore', async (req, res) => {
   });
 });
 
+/* ------------------------------------------------------------- nodes ---- */
+
+/*
+ * Other servers this panel uses as exits, each with Xray and a small agent on
+ * it (src/nodes.js). Added with the code the node's installer prints, or by
+ * the panel installing it over SSH; then watched, driven, and turned into an
+ * outbound - with a routing rule for an inbound, if asked - in one step.
+ */
+const nodesLib = require('../nodes');
+const nodeJobs = new Map();   // id -> { at, state, error, node }
+
+router.get('/nodes', leaderOnly, async (req, res) => {
+  const list = nodesLib.nodes();
+  await Promise.all(list.map((n) => nodesLib.refresh(n, { timeout: 6000 })));
+  res.json({
+    nodes: list.map(nodesLib.view),
+    inbounds: (db.data.inbounds || []).map((i) => ({ id: i.id, tag: i.tag, label: `${i.remark || i.tag} · ${i.protocol}:${i.port}` })),
+    installCommand: 'bash <(curl -fsSL https://raw.githubusercontent.com/git-nexv/nexv-panel/main/scripts/node-install.sh)'
+  });
+});
+
+router.post('/nodes', leaderOnly, async (req, res) => {
+  const body = req.body || {};
+  try {
+    const { node, again } = await nodesLib.add({ code: body.code, name: body.name });
+    logEvent('node', `${again ? 'reconnected' : 'added'} node "${node.name}" (${node.host})`);
+    res.json({ node: nodesLib.view(node), again });
+  } catch (err) {
+    bad(res, err.message);
+  }
+});
+
+/* minutes of work, so it runs on its own and the page asks how it is going */
+router.post('/nodes/ssh', leaderOnly, (req, res) => {
+  const body = req.body || {};
+  const id = db.id();
+  const job = { at: Date.now(), state: 'running', error: '', node: null };
+  nodeJobs.set(id, job);
+  for (const [key, old] of nodeJobs) if (Date.now() - old.at > 3600000) nodeJobs.delete(key);
+  const host = String(body.host || '').trim();
+  nodesLib.installOverSsh({ host, port: body.port, user: body.user, password: body.password })
+    .then((code) => nodesLib.add({ code, name: body.name, host }))
+    .then(({ node, again }) => {
+      job.state = 'done';
+      job.node = nodesLib.view(node);
+      logEvent('node', `${again ? 'reinstalled' : 'installed'} node "${node.name}" (${node.host}) over SSH`);
+    })
+    .catch((err) => {
+      job.state = 'failed';
+      job.error = err.message;
+      logEvent('node', `installing a node on ${host} failed: ${err.message}`);
+    });
+  // the password goes no further than the line above
+  if (req.body) delete req.body.password;
+  res.json({ job: id });
+});
+
+router.get('/nodes/jobs/:id', leaderOnly, (req, res) => {
+  const job = nodeJobs.get(req.params.id);
+  if (!job) return bad(res, 'not found', 404);
+  res.json({ state: job.state, error: job.error, node: job.node, seconds: Math.round((Date.now() - job.at) / 1000) });
+});
+
+router.get('/nodes/:id', leaderOnly, async (req, res) => {
+  const node = nodesLib.byId(req.params.id);
+  if (!node) return bad(res, 'not found', 404);
+  const got = await nodesLib.refresh(node, { maxAge: 0 });
+  res.json(Object.assign(nodesLib.view(node), { error: got.error || '' }));
+});
+
+router.put('/nodes/:id', leaderOnly, (req, res) => {
+  const node = nodesLib.byId(req.params.id);
+  if (!node) return bad(res, 'not found', 404);
+  const name = String((req.body || {}).name || '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 40);
+  if (name) node.name = name;
+  db.saveNow();
+  res.json(nodesLib.view(node));
+});
+
+router.post('/nodes/:id/action', leaderOnly, async (req, res) => {
+  const node = nodesLib.byId(req.params.id);
+  if (!node) return bad(res, 'not found', 404);
+  const what = String((req.body || {}).action || '');
+  if (!nodesLib.ACTIONS.includes(what) || what === 'uninstall') return bad(res, 'unknown action');
+  try {
+    const out = await nodesLib.action(node, what);
+    logEvent('node', `${what} on node "${node.name}"`);
+    res.json(out);
+  } catch (err) {
+    bad(res, err.message);
+  }
+});
+
+/*
+ * An outbound to this node, and - when an inbound is named - a rule sending
+ * that inbound's traffic out through it. Done again it adds only what is
+ * missing, so it is also how a second inbound is pointed at the same node.
+ */
+router.post('/nodes/:id/outbound', leaderOnly, async (req, res) => {
+  const d = db.data;
+  const node = nodesLib.byId(req.params.id);
+  if (!node) return bad(res, 'not found', 404);
+  const inb = req.body && req.body.inboundId ? d.inbounds.find((i) => i.id === req.body.inboundId) : null;
+  if (req.body && req.body.inboundId && !inb) return bad(res, 'inbound not found', 404);
+
+  const before = { outbounds: d.outbounds.slice(), routing: d.routing.slice(), tag: node.outboundTag };
+  let out = node.outboundTag ? d.outbounds.find((o) => o.tag === node.outboundTag) : null;
+  let made = false;
+  if (!out) {
+    const base = `node-${node.name}`.replace(/[^A-Za-z0-9_.-]+/g, '-').replace(/-+/g, '-').replace(/^-+|-+$/g, '').slice(0, 26) || 'node';
+    let tag = /^node-?$/.test(base) ? `node-${node.host.replace(/[^A-Za-z0-9]+/g, '-')}`.slice(0, 26) : base;
+    const stem = tag;
+    let n = 2;
+    while (knownTags().includes(tag)) tag = `${stem}-${n++}`;
+    out = normalizeOutbound(nodesLib.outboundDraft(node, tag), null);
+    const problem = validateOutbound(out, null);
+    if (problem) return bad(res, problem);
+    out.id = db.id();
+    out.createdAt = Date.now();
+    d.outbounds.push(out);
+    node.outboundTag = tag;
+    made = true;
+  }
+  let rule = null;
+  if (inb) {
+    rule = d.routing.find((r) => r.inboundTag === inb.tag && r.outboundTag === out.tag) || null;
+    if (!rule) {
+      /* any rule that already sent this inbound somewhere else is switched
+         off, not deleted: the inbound now goes through this node, and the
+         old rule is still there to turn back on */
+      for (const r of d.routing) {
+        if (r.inboundTag === inb.tag && r.enable !== false && !r.domain && !r.ip && !r.port && !r.protocol) r.enable = false;
+      }
+      rule = normalizeRule({ name: `${inb.remark || inb.tag} → ${node.name}`, outboundTag: out.tag, inboundTag: inb.tag, enable: true }, null);
+      rule.id = db.id();
+      rule.createdAt = Date.now();
+      d.routing.push(rule);
+    }
+  }
+  db.saveNow();
+  const applied = await xray.apply();
+  if (!applied.ok) {
+    d.outbounds = before.outbounds;
+    d.routing = before.routing;
+    node.outboundTag = before.tag;
+    db.saveNow();
+    await xray.apply();
+    return bad(res, applied.error);
+  }
+  logEvent('node', `node "${node.name}": ${made ? `outbound "${out.tag}" made` : `outbound "${out.tag}" kept`}${inb ? `, ${inb.remark || inb.tag} goes through it` : ''}`);
+  res.json({ outbound: out, rule, made });
+});
+
+/* forgotten here, and - when asked - everything removed from the server too */
+router.delete('/nodes/:id', leaderOnly, async (req, res) => {
+  const d = db.data;
+  const node = nodesLib.byId(req.params.id);
+  if (!node) return bad(res, 'not found', 404);
+  let uninstalled = false;
+  if (String(req.query.uninstall || '') === '1') {
+    try { await nodesLib.action(node, 'uninstall'); uninstalled = true; } catch (_) { /* gone already, or unreachable */ }
+  }
+  const tag = node.outboundTag;
+  let rules = 0;
+  if (tag) {
+    rules = d.routing.filter((r) => r.outboundTag === tag).length;
+    d.routing = d.routing.filter((r) => r.outboundTag !== tag);
+    d.outbounds = d.outbounds.filter((o) => o.tag !== tag);
+    if (db.settings.defaultOutbound === tag) db.settings.defaultOutbound = 'direct';
+  }
+  nodesLib.remove(node.id);
+  db.saveNow();
+  if (tag) await xray.apply();
+  logEvent('node', `removed node "${node.name}"${uninstalled ? ' and uninstalled it' : ''}${tag ? `, with outbound "${tag}" and ${rules} rule(s)` : ''}`);
+  res.json({ ok: true, uninstalled, rules });
+});
+
 // eslint-disable-next-line no-unused-vars -- express needs the 4-argument shape
 router.use((err, req, res, next) => {
   console.error(`[api] ${req.method} ${req.originalUrl} failed:`, err.message);
@@ -4122,5 +4299,6 @@ router.use((err, req, res, next) => {
 module.exports = router;
 module.exports.subUrl = subUrl;
 module.exports.createClient = createClient;
+
 module.exports.bootPayload = bootPayload;
 module.exports.payWebhook = payWebhook;

@@ -637,6 +637,10 @@ app.use((err, req, res, next) => {
 
 /* ------------------------------ background ------------------------------ */
 function startJobs() {
+  /* the other servers this panel uses as exits: watched every two minutes,
+     and the admin is told on Telegram when one stops answering */
+  require('./nodes').watch((text) => require('./telegram').tellAdmin(text));
+
   // traffic accounting every 30s, limit enforcement right after
   setInterval(async () => {
     try {

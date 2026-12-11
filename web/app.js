@@ -5480,6 +5480,12 @@ async function renderOutbounds(view) {
       el('button', { class: 'btn primary', html: `${icon('plus')} New outbound`, onclick: () => outboundForm(null) })
     ])
   ]));
+  /* the other servers, above the outbounds made from them; drawn on their
+     own so a server that is slow to answer never holds up the table */
+  const servers = el('section', { class: 'card nodes-card' });
+  view.append(servers);
+  paintNodes(servers);
+
   const wrap = el('div', { class: 'table-wrap', style: 'margin-bottom:16px' });
   wrap.innerHTML = '<div class="empty"><div class="skeleton" style="height:120px"></div></div>';
   view.append(wrap);
@@ -5534,6 +5540,265 @@ async function renderOutbounds(view) {
   }
   table.append(tbody);
   mountTable(wrap, table);
+}
+
+/**
+ * Servers: other machines used as exits, each with Xray and a small agent.
+ *
+ * Each one shows how it is doing - processor, memory, disk, traffic, Xray -
+ * and has its keys right there: use it as an outbound (for one inbound, or
+ * just as an outbound to route to), restart Xray, clean up, update, reboot,
+ * remove. Adding one is either "give the panel SSH once and it does the rest"
+ * or "run one line on the server and paste the code it prints".
+ */
+async function paintNodes(box) {
+  box.innerHTML = '';
+  const head = el('div', { class: 'nodes-head' }, [
+    el('div', {}, [
+      el('h3', { text: t('Servers') }),
+      el('div', { class: 'faint', text: t('Other servers this panel sends traffic out through. Nothing but Xray and a small agent goes on them.') })
+    ]),
+    el('button', { class: 'btn primary', html: `${icon('plus')} ${t('Add server')}`, onclick: () => addNodeDialog(data, () => paintNodes(box)) })
+  ]);
+  const list = el('div', { class: 'nodes-list' }, [el('div', { class: 'skeleton', style: 'height:90px' })]);
+  box.append(head, list);
+  let data;
+  try { data = await api.get('/nodes'); } catch (err) {
+    list.innerHTML = '';
+    list.append(el('div', { class: 'faint', text: err.message }));
+    return;
+  }
+  list.innerHTML = '';
+  if (!data.nodes.length) {
+    list.append(el('div', { class: 'nodes-empty faint', text: t('No servers yet. Add one and it becomes an outbound you can send any inbound through.') }));
+    return;
+  }
+  for (const n of data.nodes) list.append(nodeCard(n, data, () => paintNodes(box)));
+  hydrateIcons(list);
+}
+
+function nodeMeter(label, used, total, text) {
+  const pct = total ? Math.min(100, (used / total) * 100) : 0;
+  return el('div', { class: 'node-meter' }, [
+    el('div', { class: 'node-meter-top' }, [el('span', { text: t(label) }), el('b', { class: 'num', text })]),
+    el('div', { class: `bar ${pct > 90 ? 'danger' : pct > 70 ? 'warn' : ''}`, html: `<i style="width:${Math.max(2, pct)}%"></i>` })
+  ]);
+}
+
+function nodeCard(n, data, refresh) {
+  const st = n.status;
+  const live = n.online && st;
+  const card = el('div', { class: `node ${live ? 'on' : 'off'}` });
+  const facts = [n.host, n.hostname && n.hostname !== n.host ? n.hostname : null].filter(Boolean).join(' · ');
+  card.append(el('div', { class: 'node-top' }, [
+    el('span', { class: `live-dot ${live ? 'on' : ''}` }),
+    el('div', { class: 'node-id' }, [
+      el('strong', { class: 'user-text', text: n.name }),
+      el('span', { class: 'faint mono', dir: 'ltr', text: facts })
+    ]),
+    live && n.ping != null ? el('span', { class: 'chip', dir: 'ltr', text: `${n.ping} ms` }) : null,
+    el('span', { class: `chip ${live ? 'ok' : 'danger'}`, html: `<i></i>${t(live ? 'Online' : 'Not answering')}` })
+  ]));
+
+  if (live) {
+    const m = st.memory || {};
+    const dk = st.disk || {};
+    card.append(el('div', { class: 'node-meters' }, [
+      nodeMeter('Processor', st.cpu || 0, 100, `${Math.round(st.cpu || 0)}%`),
+      nodeMeter('Memory', m.used || 0, m.total || 0, `${bytes(m.used || 0)} / ${bytes(m.total || 0)}`),
+      nodeMeter('Disk', dk.used || 0, dk.total || 0, `${bytes(dk.used || 0)} / ${bytes(dk.total || 0)}`)
+    ]));
+    const xr = st.xray || {};
+    card.append(el('div', { class: 'node-facts' }, [
+      el('span', {}, [t('Xray'), ' ', el('b', { class: xr.active ? 'ok-text' : 'bad-text', text: xr.active ? (xr.version || t('running')) : t('stopped') })]),
+      el('span', {}, [t('Traffic'), ' ', el('b', { class: 'num', dir: 'ltr', text: `↓ ${bytes((st.network || {}).rx || 0)}  ↑ ${bytes((st.network || {}).tx || 0)}` })]),
+      el('span', {}, [t('Up for'), ' ', el('b', { text: duration(st.uptime || 0) })]),
+      el('span', { class: 'faint', text: `${st.os || ''} · ${st.cores || 1} ${t('cores')}` })
+    ]));
+  } else {
+    card.append(el('div', { class: 'node-down faint', text: n.lastSeen
+      ? `${t('Last answered')} ${ago(n.lastSeen)}. ${t('Is the server on, and is nexv-node running there?')}`
+      : t('It has not answered yet. Is the server on, and is nexv-node running there?') }));
+  }
+
+  const act = (name, label, ask) => async () => {
+    const go = async () => {
+      try {
+        const out = await api.post(`/nodes/${n.id}/action`, { action: name });
+        toast(name === 'clean' && out.done ? `${t('Done')}: ${out.done.map((x) => t(x)).join('، ')}` : t('Done'));
+        if (name !== 'reboot') refresh();
+      } catch (err) { toast(err.message, 'err'); }
+    };
+    if (ask) return confirmDialog(t(ask), go);
+    return go();
+  };
+
+  card.append(el('div', { class: 'node-actions' }, [
+    el('button', {
+      class: `btn ${n.hasOutbound ? '' : 'primary'}`,
+      html: `${icon('outbounds')} ${t(n.hasOutbound ? 'Send an inbound through it' : 'Use as outbound')}`,
+      onclick: () => nodeOutboundDialog(n, data, refresh)
+    }),
+    live ? el('button', { class: 'btn ghost', html: `${icon('sparkle')} ${t('Clean up')}`, onclick: act('clean') }) : null,
+    popupMenu([
+      live ? { label: 'Restart Xray', onClick: act('restart-xray') } : null,
+      live ? { label: 'Update Xray', onClick: act('update-xray', null, 'Download the latest Xray onto this server and restart it? Connections through it drop for a moment.') } : null,
+      live ? { label: 'Reboot the server', onClick: act('reboot', null, 'Reboot this server? Everything going through it stops until it is back, usually a minute.') } : null,
+      { label: 'Rename', onClick: () => renameNode(n, refresh) },
+      'sep',
+      { label: 'Remove', danger: true, onClick: () => removeNodeDialog(n, refresh) }
+    ], { class: 'btn icon ghost', html: icon('menu'), title: 'More actions' })
+  ]));
+  return card;
+}
+
+function addNodeDialog(data, done) {
+  const { wrap, panels } = tabbed([t('Automatic (SSH)'), t('With a code')]);
+  const [sshPanel, codePanel] = Object.values(panels);
+
+  /* -- over SSH -- */
+  const sshName = formField(sshPanel, 'Name', el('input', { placeholder: t('for example France') }));
+  const host = formField(sshPanel, 'Server address', el('input', { placeholder: '203.0.113.7', dir: 'ltr', autocomplete: 'off' }));
+  const sshPort = formField(sshPanel, 'SSH port', el('input', { type: 'number', value: 22, dir: 'ltr' }));
+  const user = formField(sshPanel, 'Username', el('input', { value: 'root', dir: 'ltr', autocomplete: 'off' }));
+  const pass = formField(sshPanel, 'Password', el('input', { type: 'password', dir: 'ltr', autocomplete: 'new-password' }), {
+    full: true, hint: 'Used once to install, then forgotten - it is not saved anywhere.'
+  });
+  const sshNote = el('div', { class: 'hint', style: 'grid-column:1/-1' });
+  const sshGo = el('button', {
+    class: 'btn primary', style: 'grid-column:1/-1', text: t('Install and connect'),
+    onclick: async () => {
+      if (!host.value.trim() || !pass.value) return toast(t('Fill in the address and the password'), 'err');
+      sshGo.disabled = true;
+      sshNote.className = 'hint';
+      sshNote.textContent = t('Connecting…');
+      let job;
+      try {
+        job = (await api.post('/nodes/ssh', {
+          host: host.value.trim(), port: Number(sshPort.value) || 22, user: user.value.trim() || 'root',
+          password: pass.value, name: sshName.value.trim()
+        })).job;
+      } catch (err) { sshGo.disabled = false; sshNote.textContent = err.message; return; }
+      pass.value = '';
+      const tick = async () => {
+        let st;
+        try { st = await api.get(`/nodes/jobs/${job}`); } catch (err) { st = { state: 'failed', error: err.message }; }
+        if (st.state === 'running') {
+          sshNote.textContent = `${t('Installing on the server…')} ${st.seconds || 0}s`;
+          return setTimeout(tick, 2000);
+        }
+        sshGo.disabled = false;
+        if (st.state === 'done') {
+          close();
+          toast(`${st.node.name}: ${t('connected')}`);
+          done();
+          return;
+        }
+        sshNote.className = 'hint bad-text';
+        sshNote.textContent = st.error || t('It did not work');
+      };
+      tick();
+    }
+  });
+  sshPanel.append(sshNote, sshGo);
+
+  /* -- with a code -- */
+  const cmd = data && data.installCommand;
+  codePanel.append(
+    el('div', { class: 'node-step', style: 'grid-column:1/-1' }, [
+      el('b', { text: `1. ${t('On the new server, as root, run:')}` }),
+      el('div', { class: 'node-cmd mono', dir: 'ltr', text: cmd }),
+      el('button', { class: 'btn', html: `${icon('copy')} ${t('Copy')}`, onclick: () => copy(cmd) })
+    ]),
+    el('b', { style: 'grid-column:1/-1', text: `2. ${t('Paste the code it prints at the end:')}` })
+  );
+  const code = formField(codePanel, 'Connect code', el('textarea', { rows: 3, dir: 'ltr', placeholder: 'nexv-node:…', spellcheck: 'false' }), { full: true });
+  const codeName = formField(codePanel, 'Name', el('input', { placeholder: t('for example France') }), { full: true });
+  const codeGo = el('button', {
+    class: 'btn primary', style: 'grid-column:1/-1', text: t('Connect'),
+    onclick: async () => {
+      try {
+        const out = await api.post('/nodes', { code: code.value, name: codeName.value.trim() });
+        close();
+        toast(`${out.node.name}: ${t(out.again ? 'reconnected' : 'connected')}`);
+        done();
+      } catch (err) { toast(err.message, 'err'); }
+    }
+  });
+  codePanel.append(codeGo);
+
+  let close = () => {};
+  const dialog = modal({
+    title: 'Add server',
+    subtitle: 'Xray and a small agent are installed on it; the panel then shows its figures and can use it as an outbound.',
+    body: el('div', { class: 'node-add' }, [wrap]),
+    width: 600,
+    actions: [],
+    onClose: () => { pass.value = ''; }
+  });
+  close = dialog.close;
+}
+
+function nodeOutboundDialog(n, data, refresh) {
+  const options = [{ value: '', label: t('No inbound - just make the outbound (route to it yourself)') }]
+    .concat((data.inbounds || []).map((i) => ({ value: i.id, label: i.label })));
+  const pick = selectOf(options, '');
+  const form = el('div', { class: 'form-grid' });
+  formField(form, 'Send this inbound through it', pick, {
+    full: true,
+    hint: 'Everyone who connects to the chosen inbound goes out to the internet from this server. Rules that sent that inbound elsewhere are switched off, not deleted.'
+  });
+  modal({
+    title: `${t('Use as outbound')}: ${n.name}`,
+    body: form,
+    width: 520,
+    actions: [{
+      label: 'Apply', kind: 'primary',
+      onClick: async (close) => {
+        try {
+          const out = await api.post(`/nodes/${n.id}/outbound`, { inboundId: pick.value || undefined });
+          close();
+          toast(out.rule ? `${t('Done')}: ${out.rule.name}` : `${t('Outbound ready')}: ${out.outbound.tag}`);
+          render();
+        } catch (err) { toast(err.message, 'err'); }
+      }
+    }]
+  });
+}
+
+function renameNode(n, refresh) {
+  const input = el('input', { value: n.name });
+  const form = el('div', { class: 'form-grid' });
+  formField(form, 'Name', input, { full: true });
+  modal({
+    title: 'Rename', body: form, width: 420,
+    actions: [{ label: 'Save', kind: 'primary', onClick: async (close) => {
+      try { await api.put(`/nodes/${n.id}`, { name: input.value }); close(); refresh(); } catch (err) { toast(err.message, 'err'); }
+    } }]
+  });
+}
+
+function removeNodeDialog(n, refresh) {
+  const wipe = el('input', { type: 'checkbox', checked: n.online ? 'checked' : undefined });
+  const body = el('div', {}, [
+    el('p', { class: 'muted', text: n.hasOutbound
+      ? t('Its outbound and the routing rules that use it are removed too; those inbounds go straight out of this server again.')
+      : t('The panel forgets this server.') }),
+    el('label', { class: 'switch-row', style: 'display:flex;gap:10px;align-items:center;margin-top:10px' }, [
+      wipe, el('span', { text: t('Also remove Xray and the agent from the server') })
+    ])
+  ]);
+  modal({
+    title: `${t('Remove')} ${n.name}?`, body, width: 480,
+    actions: [{ label: 'Remove', kind: 'danger', onClick: async (close) => {
+      try {
+        const out = await api.del(`/nodes/${n.id}${wipe.checked ? '?uninstall=1' : ''}`);
+        close();
+        toast(wipe.checked && !out.uninstalled ? t('Removed here; the server could not be reached to clean it') : t('Removed'));
+        render();
+      } catch (err) { toast(err.message, 'err'); }
+    } }]
+  });
 }
 
 function outboundForm(existing) {
