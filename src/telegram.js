@@ -3740,10 +3740,18 @@ function configCard(client, opts) {
 
   /* the single links, for an app that will not take a subscription. Kept to a
      few: a message Telegram refuses for length is a config nobody received */
-  const direct = directLinks(client).slice(0, 4);
+  const every = directLinks(client);
+  const room = Math.min(4, o.directMax ?? 4);
+  const direct = every.slice(0, room);
   if (direct.length) {
     lines.push('', '⚙️  <b>کانفیگ مستقیم</b> — برای دیدن، روی کادر زیر بزنید');
     lines.push(collapsed(direct.map((one) => `<code>${escapeHtml(one)}</code>`)));
+  }
+  /* left out to keep the message in one piece: say where they are */
+  if (direct.length < Math.min(4, every.length)) {
+    lines.push('', direct.length
+      ? '⚙️  بقیه‌ی کانفیگ‌ها داخل لینک اشتراک هستند؛ لینک را در مرورگر باز کنید تا همه را ببینید.'
+      : '⚙️  کانفیگ‌های تکی داخل لینک اشتراک هستند؛ لینک را در مرورگر باز کنید تا همه را ببینید و کپی کنید.');
   }
   lines.push('', '❓ اگر بلد نیستید، دکمه <b>راهنمای اتصال</b> را بزنید.');
   return { text: lines.join('\n'), url };
@@ -3757,9 +3765,27 @@ function planOf(client) {
   return '';
 }
 
+/**
+ * The card, made to fit under the QR as one message.
+ *
+ * Telegram caps a photo caption at 1024 characters, and four inbounds' worth
+ * of config links is past that - which is what sent the picture and the words
+ * as two separate messages. The single links are what gives way, one at a
+ * time: the subscription link carries every one of them, and opening it in a
+ * browser lists them all with copy keys.
+ */
+const CAPTION_ROOM = 1000;
+function fitCard(client, opts) {
+  let built = configCard(client, opts);
+  for (let n = 3; n >= 0 && visibleLength(built.text) > CAPTION_ROOM; n--) {
+    built = configCard(client, Object.assign({}, opts, { directMax: n }));
+  }
+  return built;
+}
+
 async function sendConfig(chatId, client, title, extra, opts) {
   const o = opts || {};
-  const built = configCard(client, { title, extra, usage: !!o.usage });
+  const built = fitCard(client, { title, extra, usage: !!o.usage });
   const url = built.url;
   const text = built.text;
   const keys = o.keys || [[{ text: '❓ راهنمای اتصال', callback_data: 'b:screen:help' }], ...backRow()];
@@ -3805,7 +3831,7 @@ async function sendConfig(chatId, client, title, extra, opts) {
     if (withQr) {
       try {
         const png = await qrPng(url);
-        if (png && visibleLength(body) <= 1000) {
+        if (png && visibleLength(body) <= CAPTION_ROOM) {
           return await uploadPhoto(chatId, 'sub.png', png, body, keys);
         }
         if (png) await uploadPhoto(chatId, 'sub.png', png, '🔗 لینک اشتراک شما');
@@ -5444,7 +5470,7 @@ module.exports = {
   postToChannel, messageKeys, messageLink, KEY_STYLES, MAX_KEYS,
   lastKeys, rememberKeys, flatKeys,
   botStats,
-  send, tellAdmin, escapeHtml, payWays, call, channel, gateOn, joinLink, adminChat, buyerLines,
+  send, tellAdmin, escapeHtml, payWays, configCard, fitCard, visibleLength, sendConfig, call, channel, gateOn, joinLink, adminChat, buyerLines,
   sendBackup, backupStatus, backupSettings, backupTimes, watchBackups, minutesOf, nextBackupAt, backupTick,
   backupOnChange, stateFingerprint, backupBeat,
   payLabel, customLabel, picksTerm, deliverOrder, topUp, settleGateway, sweepGateway, watchGateway, orderByToken,
