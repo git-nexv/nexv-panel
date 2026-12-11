@@ -799,22 +799,14 @@ h1, h2, h3 { letter-spacing: -.02em; }
   to   { opacity: 1; transform: none; }
 }
 
-/* a wide screen shows every page at once, and the bar moves to the top */
+/* a wide screen shows every page at once; the bar stays at the foot, as on
+   a phone, so the header is the only thing at the top */
 @media (min-width: 981px) {
   :root { --dock-h: 56px; }
-  .dock {
-    top: max(14px, env(safe-area-inset-top));
-    bottom: auto;
-    left: 24px;
-    right: 24px;
-  }
+  .dock { left: 24px; right: 24px; }
   .dock-item { flex: 0 1 86px; width: 86px; font-size: 11px; }
   .dock-item svg { width: 21px; height: 21px; }
-  .topbar {
-    top: calc(max(14px, env(safe-area-inset-top)) + var(--dock-h) + 12px);
-    margin-top: calc(max(14px, env(safe-area-inset-top)) + var(--dock-h) + 12px);
-  }
-  .content { padding: 4px 24px 56px; }
+  .content { padding: 4px 24px calc(var(--dock-h) + 56px + env(safe-area-inset-bottom)); }
 }
 @media (min-width: 761px) and (max-width: 980px) {
   .content { padding-inline: 22px; }
@@ -1773,9 +1765,6 @@ td[data-col="protocol"] .chip { min-width: 74px; }
 @keyframes toast-in {
   from { opacity: 0; transform: translateY(14px) scale(.94); }
   to   { opacity: 1; transform: none; }
-}
-@media (min-width: 981px) {
-  .toasts { bottom: max(22px, env(safe-area-inset-bottom)); }
 }
 
 /* ================================ sign-in =============================== */
@@ -2755,9 +2744,6 @@ input.search-input:focus {
   .bot-split { grid-template-columns: 1fr; }
   .bot-preview-card { position: static; }
 }
-@media (min-width: 981px) {
-  .bot-preview-card { top: calc(max(14px, env(safe-area-inset-top)) + var(--dock-h) + 84px); }
-}
 
 /* =============================== the looks ============================== */
 
@@ -2896,11 +2882,6 @@ input.search-input:focus {
     transparent 100%);
   -webkit-mask-image: linear-gradient(to top, #000 0%, #000 66%, transparent 100%);
   mask-image: linear-gradient(to top, #000 0%, #000 66%, transparent 100%);
-}
-/* on a wide screen the dock sits above the header, and nothing is at the foot */
-@media (min-width: 981px) {
-  .app::before { height: calc(max(14px, env(safe-area-inset-top)) + var(--dock-h) + 96px); }
-  .app::after { content: none; }
 }
 
 /* ---- the one choice about the glass, under the looks ---- */
