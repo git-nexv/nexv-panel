@@ -41,6 +41,7 @@ function settings() {
   const g = b.pay.gateway;
   if (!g.profile || typeof g.profile !== 'object') g.profile = null;
   if (!Number.isFinite(Number(g.multiplier))) g.multiplier = 10;
+  if (!(Number(g.commission) >= 0)) g.commission = 0;
   return g;
 }
 
@@ -54,6 +55,8 @@ function settings() {
 function blank() {
   return {
     enable: false,
+    /* the gateway's cut, in percent, added to what the buyer is asked to pay */
+    commission: 0,
     label: '🌐 پرداخت آنلاین',
     /*
      * Where the pay button takes the buyer.
@@ -240,8 +243,29 @@ function authHeaders(g) {
  */
 function amountFor(price) {
   const g = settings();
-  const n = Math.round(Number(price) * (Number(g.multiplier) || 1));
+  const n = Math.round(chargeOf(price) * (Number(g.multiplier) || 1));
   return Number.isFinite(n) && n > 0 ? String(n) : '';
+}
+
+/**
+ * The gateway's commission, in percent: 0 to 100, and 0 when it is not set.
+ */
+function commission() {
+  const c = Number(settings().commission);
+  return Number.isFinite(c) && c > 0 ? Math.min(100, c) : 0;
+}
+
+/**
+ * What the buyer pays through the gateway, in the shop's own money: the price
+ * plus the commission, to the whole unit. A price of 100,000 with 10 percent
+ * is 110,000. With no commission the price comes back untouched, so a shop
+ * that never sets one charges exactly what it did before.
+ */
+function chargeOf(price) {
+  const p = Number(price);
+  const c = commission();
+  if (!c || !Number.isFinite(p)) return p;
+  return Math.round(p * (1 + c / 100));
 }
 
 /**
@@ -303,6 +327,10 @@ async function createLink(order) {
   const field = profile.create.send;
   const amount = amountFor(order.price);
   if (!amount) throw new Error('that order has no price to charge');
+  /* what this link was made for, kept: the check afterwards compares with
+     this and not with today's commission, which the admin may have changed
+     while the buyer was still paying */
+  order.payAmount = amount;
 
   const body = {};
   body[field.amount] = amount;
@@ -403,7 +431,7 @@ async function verify(order) {
 
   /* and for the money we billed. A gateway that allows a short payment will
      say so here, and a short payment is not a paid order. */
-  const wanted = Number(amountFor(order.price));
+  const wanted = Number(order.payAmount || amountFor(order.price));
   const settled = Number(res.body[got.paidAmount] || res.body[got.amount] || wanted);
   if (Number.isFinite(settled) && Number.isFinite(wanted) && settled + 1 < wanted) {
     return { ok: false, paid: false, reason: `only ${settled} of ${wanted} was paid` };
@@ -474,7 +502,7 @@ function newSecret() {
 module.exports = {
   settings, blank, ready, blockedReason,
   createLink, verify, look,
-  checkSignature, newSecret, amountFor, orderRef, startPayload, callbackFor, payUrlOf
+  checkSignature, newSecret, amountFor, chargeOf, commission, orderRef, startPayload, callbackFor, payUrlOf
 };
 
 /**

@@ -2681,13 +2681,17 @@ input.search-input:focus {
 .term-price { grid-area: price; display: flex; align-items: center; gap: 10px; min-width: 0; }
 .term-row > .switch { grid-area: toggle; }
 .term-price input { width: 130px; flex: 0 0 auto; }
+.term-price input.term-percent { width: 72px; text-align: center; }
+.term-plus { flex: none; }
 .term-price input:disabled { opacity: .45; cursor: not-allowed; }
 .term-price .faint { font-size: 11.5px; min-width: 0; }
 .term-notes { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .term-sum { font-size: 11px; opacity: .8; }
 @media (max-width: 560px) {
   .term-row { grid-template-columns: 1fr auto; grid-template-areas: "name toggle" "price price"; row-gap: 8px; }
+  .term-price { flex-wrap: wrap; }
   .term-price input { width: 110px; }
+  .term-price input.term-percent { width: 64px; }
 }
 
 /* ================================== bot ================================= */

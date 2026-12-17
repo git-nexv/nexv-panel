@@ -997,6 +997,24 @@ function gatewayCard(draft, bind, toggleOf, redraw) {
     el('div', { class: 'hint', text: 'Your plans are priced in Toman and Iranian gateways charge in Rial, so this is 10. Set it to 1 if your prices are already in the gateway’s unit.' })
   ]));
 
+  /* the gateway's cut, added to what the buyer pays: 10 percent turns 100,000
+     into 110,000. The example under the box is worked out as it is typed. */
+  const cutExample = el('div', { class: 'hint' });
+  const sayCut = () => {
+    const c = Math.min(100, Math.max(0, Number(g.commission) || 0));
+    cutExample.textContent = c
+      ? `${t('A plan of')} 100,000 ${t('is charged as')} ${Math.round(100000 * (1 + c / 100)).toLocaleString('en-US')}`
+      : t('Off - the buyer pays the plain price.');
+  };
+  const cut = numField(g.commission ?? 0, { placeholder: '0' });
+  cut.addEventListener('input', () => { g.commission = Math.min(100, Math.max(0, toNumber(cut.value))); sayCut(); });
+  sayCut();
+  grid.append(el('div', { class: 'field' }, [
+    el('label', { text: 'Commission (%)' }), cut,
+    el('div', { class: 'hint', text: 'A percentage added on top of the price for online payment. With 10 here, a plan of 100,000 is charged as 110,000, and the bot tells the buyer the total before they pay. Card and crypto payments are not affected.' }),
+    cutExample
+  ]));
+
   formField(grid, 'Return address', bind(g, 'callbackUrl', el('input', {
     value: g.callbackUrl || '', placeholder: 'https://t.me/yourbot?start=paid'
   })), { full: true, hint: 'Where the buyer is sent back to after paying. It must be an address the gateway has registered for you — your own site, or your bot. Nothing is delivered on the strength of this; it only brings them back.' });
@@ -9015,7 +9033,7 @@ async function renderBot(view) {
   /* ---- Manual plan: buying by the gigabyte, on a tab of its own ---- */
   const custom = draft.custom = draft.custom || { enable: false, minGB: 1, maxGB: 0, days: 30, inboundId: '' };
   if (!Array.isArray(custom.terms) || !custom.terms.length) {
-    custom.terms = [1, 3, 6, 12].map((months) => ({ months, enable: true, extra: 0 }));
+    custom.terms = [1, 3, 6, 12].map((months) => ({ months, enable: true, extra: 0, percent: 0 }));
   }
   const customGrid = el('div', { class: 'form-grid' });
   formField(customGrid, 'Minimum (GB)', bindTo(custom, 'minGB', el('input', { type: 'number', min: '1', value: custom.minGB ?? 1 }), Number), {
@@ -9082,14 +9100,22 @@ async function renderBot(view) {
       const sayTotal = () => {
         const per = Number(draft.pricePerGB) || 0;
         if (!per) { worked.textContent = t('set the price per GB on the Setup tab'); return; }
-        const extra = isBase ? 0 : (Number(term.extra) || 0);
         const sample = 10;
+        const extra = isBase ? 0 : Math.round(sample * per * (Number(term.percent) || 0) / 100) + (Number(term.extra) || 0);
         worked.textContent = `${t('10 GB would cost')} ${(sample * per + extra).toLocaleString('en-US')}`;
       };
       const price = numField(isBase ? 0 : (term.extra ?? 0), {
         disabled: isBase,
         onInput: (n) => { term.extra = Math.max(0, n); refreshTermSums(); }
       });
+      /* the same idea as a share of the volume price: 40 here makes this
+         length cost the volume plus another 40 percent of it */
+      const percent = numField(isBase ? 0 : (term.percent ?? 0), {
+        disabled: isBase, placeholder: '%',
+        onInput: (n) => { term.percent = Math.min(1000, Math.max(0, n)); refreshTermSums(); }
+      });
+      percent.classList.add('term-percent');
+      percent.title = t('percent of the volume price');
       sums.push(sayTotal);
       sayTotal();
       const toggle = switchFor(term, 'enable', '', true);
@@ -9103,8 +9129,11 @@ async function renderBot(view) {
         el('div', { class: 'term-name', text: term.months === 1 ? '1 month' : `${term.months} months` }),
         el('div', { class: 'term-price' }, [
           price,
+          isBase ? null : el('span', { class: 'term-plus faint', text: '+' }),
+          isBase ? null : percent,
+          isBase ? null : el('span', { class: 'term-plus faint', text: '%' }),
           el('div', { class: 'term-notes' }, [
-            el('div', { class: 'faint', text: isBase ? 'the volume price on its own' : 'added to the volume price' }),
+            el('div', { class: 'faint', text: isBase ? 'the volume price on its own' : 'amount, and/or percent of the volume price, added on top' }),
             worked
           ])
         ]),

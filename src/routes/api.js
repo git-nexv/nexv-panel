@@ -319,6 +319,7 @@ function payView(b) {
     callbackUrl: g.callbackUrl || '',
     webhookUrl: g.webhookUrl || '',
     multiplier: Number(g.multiplier) || 10,
+    commission: Number(g.commission) || 0,
     hasKey: !!g.apiKey,
     keyHint: g.apiKey ? `${String(g.apiKey).slice(0, 8)}…${String(g.apiKey).slice(-4)}` : '',
     /* how long the stored key is, so a paste that lost its tail - the usual
@@ -567,7 +568,8 @@ router.put('/bot', async (req, res) => {
           .map((t) => ({
             months: Math.max(1, Math.round(num(t.months))),
             enable: t.enable !== false,
-            extra: Math.max(0, Math.round(num(t.extra)))
+            extra: Math.max(0, Math.round(num(t.extra))),
+            percent: Math.min(1000, Math.max(0, Math.round(num(t.percent) * 100) / 100))
           }))
           .filter((t) => t.months > 0)
           .sort((a, c) => a.months - c.months)
@@ -612,6 +614,11 @@ router.put('/bot', async (req, res) => {
       if (want.apiKey === null) g.apiKey = '';
       if (want.callbackUrl !== undefined) g.callbackUrl = String(want.callbackUrl).trim().slice(0, 2000);
       if (want.webhookUrl !== undefined) g.webhookUrl = String(want.webhookUrl).trim().slice(0, 2000);
+      if (want.commission !== undefined) {
+        /* a percentage added to what the buyer pays: 0 is none, and more than
+           a hundred is certainly a typo */
+        g.commission = Math.min(100, Math.max(0, num(want.commission)));
+      }
       if (want.multiplier !== undefined) {
         /* the Toman-to-Rial factor. Zero or a negative would bill nothing or
            less than nothing, so the field simply refuses them. */

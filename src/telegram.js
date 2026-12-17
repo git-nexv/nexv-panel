@@ -351,10 +351,10 @@ function defaults() {
     custom: {
       enable: false, minGB: 1, maxGB: 0, days: 30, inboundId: '',
       terms: [
-        { months: 1, enable: true, extra: 0 },
-        { months: 3, enable: true, extra: 0 },
-        { months: 6, enable: true, extra: 0 },
-        { months: 12, enable: true, extra: 0 }
+        { months: 1, enable: true, extra: 0, percent: 0 },
+        { months: 3, enable: true, extra: 0, percent: 0 },
+        { months: 6, enable: true, extra: 0, percent: 0 },
+        { months: 12, enable: true, extra: 0, percent: 0 }
       ]
     },
 
@@ -1354,7 +1354,9 @@ function customTerms() {
       months: Math.max(1, Math.round(Number(t.months) || 0)),
       enable: t.enable !== false,
       // the first month is the base price; nothing is added to it
-      extra: Math.max(0, Math.round(Number(t.extra) || 0))
+      extra: Math.max(0, Math.round(Number(t.extra) || 0)),
+      // a share of the volume price on top, for the longer lengths
+      percent: Math.min(1000, Math.max(0, Number(t.percent) || 0))
     }))
     .filter((t) => t.months > 0)
     .sort((a, b) => a.months - b.months);
@@ -1393,6 +1395,18 @@ function picksTerm() {
  */
 function extraFor(term) {
   return term.months <= 1 ? 0 : term.extra;
+}
+
+/**
+ * Everything a length adds for this much volume: the percentage of the
+ * volume's price, plus the fixed amount, whichever of the two the admin wrote.
+ * Forty percent on 10 GB at 10,000 a gigabyte is 40,000 more. One month is
+ * the base and adds nothing, as before.
+ */
+function termAdd(term, gb) {
+  if (term.months <= 1) return 0;
+  const byPercent = Math.round(Number(gb) * pricePerGB() * (Number(term.percent) || 0) / 100);
+  return byPercent + extraFor(term);
 }
 
 /** Whether a config sold now should start its clock now or on first use. */
@@ -1504,7 +1518,7 @@ async function takeCustomGB(ctx, raw, waiting) {
    * asks, so the two cannot drift apart again.
    */
   const keys = terms.map((t) => {
-    const total = gb * per + extraFor(t);
+    const total = gb * per + termAdd(t, gb);
     const cost = planCost({ price: String(total), custom: true });
     /* currency before the discount tag, the same way a plan's key reads */
     const sum = `${cost.now.toLocaleString('en-US')} ${bot().currency || ''}`.trim();
@@ -1540,7 +1554,7 @@ async function takeCustomTerm(ctx, months, waiting) {
   const term = terms.find((t) => t.months === Number(months));
   if (!term) return null;
   forget(ctx.userId);
-  return makeCustomPlan(ctx, gb, term.months * DAYS_PER_MONTH, extraFor(term), data.renewId || '');
+  return makeCustomPlan(ctx, gb, term.months * DAYS_PER_MONTH, termAdd(term, gb), data.renewId || '');
 }
 
 /*
@@ -3542,6 +3556,19 @@ async function showGateway(ctx, order, lines) {
   /* straight to the gateway's payment page, unless the shop has asked to go
      through the gateway's own Telegram bot instead */
   const url = paygate.payUrlOf(link);
+  /* with a commission on, the buyer is told what they will really be asked
+     for here - the price and the gateway's share, and the total - rather than
+     finding a bigger number on the payment page */
+  const cut = paygate.commission();
+  if (cut) {
+    const cur = String(bot().currency || '').trim();
+    lines.push(
+      '',
+      `کارمزد درگاه: ${cut}٪`,
+      `<b>مبلغ قابل پرداخت: ${money(paygate.chargeOf(order.price))} ${escapeHtml(cur)}</b>`.trim(),
+      ''
+    );
+  }
   lines.push(
     `${escapeHtml(paygate.settings().label || '🌐 پرداخت آنلاین')}`,
     '',
@@ -5458,7 +5485,7 @@ function nextBackupAt() {
 
 module.exports = {
   bot, defaults, starterScreens, checkAdmin, migrateStarter, migrateUsageButton, migrateHelp, start, stop, status, whoAmI, resume,
-  resetTrials, trialsTaken, repairOrphanClients, dateUndatedClients, customTerms,
+  resetTrials, trialsTaken, repairOrphanClients, dateUndatedClients, customTerms, termAdd,
   /* the reward: its settings, where everybody stands, and the admin's view */
   rewardSettings, rewardPlan, rewardOn, rewardStanding, rewardRecord, rewardCode,
   creditReferral, showReward, claimReward, grantReward, resetRewards, shareText, shareUrl,
