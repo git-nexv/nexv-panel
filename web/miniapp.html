@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="robots" content="noindex, nofollow">
+<meta name="color-scheme" content="dark light">
+<title>Shop</title>
+<script>
+/* Before the first paint: the skin, the glass and light-or-dark the admin
+   chose, so the page opens in its look and does not change under the eye.
+   "Auto" follows Telegram - the colour of its own background says which. */
+(function () {
+  var m = window.__MINI__ || {};
+  var h = document.documentElement;
+  var q = new URLSearchParams(location.search);
+  var pre = q.get('preview') === '1';
+  function pick(key, ok, fallback) {
+    var v = pre && q.get(key) ? q.get(key) : m[key];
+    return ok.indexOf(v) >= 0 ? v : fallback;
+  }
+  h.dataset.skin = pick('skin', ['glass', 'flat', 'midnight', 'aurora', 'sunset', 'mono'], 'glass');
+  h.dataset.glass = pick('glass', ['clear', 'frosted', 'matte'], 'frosted');
+  var mode = pick('theme', ['auto', 'dark', 'light'], 'auto');
+  var scheme = mode;
+  if (mode === 'auto') {
+    scheme = 'dark';
+    try {
+      var tp = JSON.parse(new URLSearchParams(location.hash.slice(1)).get('tgWebAppThemeParams') || '{}');
+      if (tp.bg_color) {
+        var c = parseInt(String(tp.bg_color).slice(1), 16);
+        scheme = (0.299 * (c >> 16 & 255) + 0.587 * (c >> 8 & 255) + 0.114 * (c & 255)) < 140 ? 'dark' : 'light';
+      } else if (window.matchMedia && matchMedia('(prefers-color-scheme: light)').matches) {
+        scheme = 'light';
+      }
+    } catch (e) { /* dark */ }
+  }
+  h.dataset.theme = scheme;
+})();
+</script>
+<link rel="stylesheet" href="/miniapp/style.css">
+<link rel="stylesheet" href="/miniapp/mini.css">
+</head>
+<body dir="rtl">
+<div class="bg-dots" aria-hidden="true"></div>
+<div class="bg-glow" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+<div class="app"><div class="mini" id="root"></div></div>
+<script src="/miniapp/app.js"></script>
+</body>
+</html>

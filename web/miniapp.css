@@ -1,0 +1,40 @@
+/* The Mini App's own layout. Colour, glass, type and every card and key come
+   from the panel's stylesheet, loaded before this, so a skin chosen in the Bot
+   page looks here exactly as it does in the panel. */
+.mini { max-width: 560px; margin: 0 auto; padding: calc(14px + env(safe-area-inset-top)) 14px calc(104px + env(safe-area-inset-bottom)); display: grid; gap: 14px; align-content: start; }
+.mini h1 { margin: 0; font-size: 22px; }
+.mini h2 { margin: 0 4px; font-size: 14px; color: var(--muted); font-weight: 650; }
+.mini-hero { display: grid; gap: 6px; }
+.mini-hero .hint { margin: 0; }
+.mini-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.mini-row > * { min-width: 0; }
+.mini-name { font-size: 16px; font-weight: 700; overflow-wrap: anywhere; }
+.mini-stack { display: grid; gap: 12px; }
+.mini-figs { display: flex; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 12.5px; margin-top: 10px; }
+.mini-figs b { color: var(--text); font-weight: 650; }
+.mini-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.mini-actions .btn { flex: 1 1 auto; }
+.mini-price { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.mini-price b { font-size: 20px; }
+.mini-price s { color: var(--faint, var(--muted)); font-size: 13px; }
+.mini-facts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.mini-empty { text-align: center; color: var(--muted); padding: 26px 10px; }
+.mini-empty .btn { margin-top: 14px; }
+.mini-banner { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.mini-nav {
+  position: fixed; z-index: 20; left: 50%; transform: translateX(-50%);
+  bottom: calc(12px + env(safe-area-inset-bottom));
+  display: flex; gap: 4px; padding: 5px; border-radius: 999px;
+  background: var(--pane-sheen), var(--pane);
+  -webkit-backdrop-filter: blur(var(--blur, 24px)) saturate(1.5);
+  backdrop-filter: blur(var(--blur, 24px)) saturate(1.5);
+  box-shadow: var(--shadow), inset 0 0 0 1px var(--hair);
+}
+.mini-nav button { border: 0; background: transparent; color: var(--muted); font-weight: 650; font-size: 14px; padding: 11px 26px; border-radius: 999px; cursor: pointer; transition: background .2s, color .2s; }
+.mini-nav button.on { color: var(--text); background: color-mix(in srgb, var(--brand) 24%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--brand) 45%, transparent); }
+.mini-toast { position: fixed; z-index: 30; left: 50%; top: calc(14px + env(safe-area-inset-top)); transform: translate(-50%, -12px); opacity: 0; padding: 12px 18px; border-radius: 999px; max-width: calc(100vw - 28px); text-align: center; background: var(--pane-sheen), var(--pane-strong, var(--pane)); box-shadow: var(--shadow), inset 0 0 0 1px var(--hair-2, var(--hair)); transition: opacity .25s, transform .25s; pointer-events: none; }
+.mini-toast.on { opacity: 1; transform: translate(-50%, 0); }
+.mini-toast.err { color: var(--danger); }
+.mini-wait { display: grid; gap: 12px; }
+.mini-wait .skeleton { height: 96px; border-radius: var(--r-xl); }
+.mini-note { text-align: center; padding: 40px 14px; }

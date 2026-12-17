@@ -347,6 +347,9 @@ async function subscriptionRoute(req, res, next) {
   return serveSubscription(req, res);
 }
 
+/* the bot's Mini App: public like the subscription pages, and for the same
+   reason - a buyer must never be sent through the panel's secret path */
+app.use('/miniapp', require('./miniapp').router);
 app.get(/.*/, subscriptionRoute);
 
 /* ------------------------------- web path -------------------------------- */
@@ -936,6 +939,7 @@ if (require.main === module) {
       const subApp = express();
       subApp.disable('x-powered-by');
       subApp.set('trust proxy', true);
+      subApp.use('/miniapp', require('./miniapp').router);
       subApp.get(/.*/, subscriptionRoute);
       createServer(subApp, tls)
         .listen(subPort, host, () => console.log(`[nexv] subscriptions listening on ${scheme}://${host}:${subPort}`))

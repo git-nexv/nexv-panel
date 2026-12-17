@@ -307,6 +307,7 @@ function defaults() {
     brand: 'NexV',
     currency: 'تومان',
     screens: starterScreens(),
+    miniapp: { enable: false, title: '', welcome: '', button: '🛍 فروشگاه', skin: 'glass', theme: 'auto', glass: 'frosted', plans: true, trial: true },
     plans: [],
     orders: [],
     pay: {
@@ -1275,6 +1276,13 @@ function keyboardFor(screen) {
    * deciding it here does. An admin who has already placed a reward button of
    * their own gets no second one.
    */
+  /* the Mini App, first on the menu when it is switched on and has an
+     address Telegram can open - it is the better way in, so it leads */
+  if (screen.key === 'start') {
+    const m = miniSettings();
+    const link = m.enable ? require('./miniapp').url() : '';
+    if (link) out.unshift([{ text: m.button, web_app: { url: link } }]);
+  }
   if (screen.key === 'start' && rewardOn()) {
     const already = out.some((row) => row.some((b) => String(b.callback_data || '').startsWith('b:reward')));
     /* at the bottom, on a row of its own: it is the last thing on the menu
@@ -4491,6 +4499,127 @@ async function gate(ctx, force) {
   return true;
 }
 
+/* ------------------------------- the Mini App ---------------------------- */
+
+const MINI_SKINS = ['glass', 'flat', 'midnight', 'aurora', 'sunset', 'mono'];
+
+/**
+ * The Mini App's settings, made safe to read: a skin that exists, a theme
+ * mode of the three there are, and text cut to what fits on a button.
+ */
+function miniSettings() {
+  const m = bot().miniapp || {};
+  return {
+    enable: m.enable === true,
+    title: String(m.title || '').slice(0, 40),
+    welcome: String(m.welcome || '').slice(0, 240),
+    button: String(m.button || '🛍 فروشگاه').slice(0, 24) || '🛍 فروشگاه',
+    skin: MINI_SKINS.includes(m.skin) ? m.skin : 'glass',
+    theme: ['auto', 'dark', 'light'].includes(m.theme) ? m.theme : 'auto',
+    glass: ['clear', 'frosted', 'matte'].includes(m.glass) ? m.glass : 'frosted',
+    plans: m.plans !== false,
+    trial: m.trial !== false
+  };
+}
+
+/**
+ * Tell Telegram whether the bot has a Mini App. Switched on it becomes the
+ * bot's menu button in every private chat; off, the menu button goes back to
+ * the plain list of commands. Answers what happened rather than throwing, so
+ * the settings page can say why it did not take.
+ */
+async function syncMiniApp() {
+  const b = bot();
+  if (!b.token) return { ok: false, why: 'the bot has no token yet' };
+  const m = miniSettings();
+  const link = require('./miniapp').url();
+  try {
+    if (m.enable && link) {
+      await call('setChatMenuButton', {
+        menu_button: { type: 'web_app', text: m.button.slice(0, 16), web_app: { url: link } }
+      });
+    } else {
+      await call('setChatMenuButton', { menu_button: { type: 'default' } });
+    }
+    return { ok: true, linked: !!(m.enable && link) };
+  } catch (err) {
+    return { ok: false, why: err.message };
+  }
+}
+
+/** Everything the Mini App shows one person: their configs, the plans, the test. */
+function miniView(userId) {
+  const b = bot();
+  const m = miniSettings();
+  const api = require('./routes/api');
+  const cur = String(b.currency || '').trim();
+  const configs = clientsOf(userId).map((c) => {
+    const used = (c.up || 0) + (c.down || 0);
+    const quota = (c.totalGB || 0) * 1024 ** 3;
+    const expired = !!c.expiryTime && c.expiryTime < Date.now();
+    const depleted = !!quota && used >= quota;
+    const off = c.enable === false || !!c.autoDisabled;
+    return {
+      id: c.id, name: c.email, plan: planOf(c), trial: !!c.isTrial,
+      used, quota, left: timeLeft(c),
+      state: expired ? 'expired' : depleted ? 'depleted' : off ? 'off' : 'on',
+      link: api.subUrl(c.subId)
+    };
+  });
+  const plans = m.plans
+    ? (b.plans || []).filter((p) => p.enable !== false && !p.custom).map((p) => {
+      const cost = planCost(p);
+      return { id: p.id, name: p.name, gb: Number(p.gb) || 0, days: Number(p.days) || 0, price: cost.now, was: cost.was, percent: cost.percent };
+    })
+    : [];
+  const t = trialSettings();
+  const trial = m.trial && t.enable && (!t.oncePerUser || !hasTakenTrial(userId)) && sellingInbounds().length
+    ? { mb: t.mb, days: t.days } : null;
+  return {
+    brand: m.title || b.brand || 'NexV', welcome: m.welcome, currency: cur,
+    configs, plans, trial, custom: m.plans && customOn() ? { per: pricePerGB(), minGB: customSettings().minGB } : null
+  };
+}
+
+/**
+ * A tap in the Mini App, carried out by the same code the bot's own buttons
+ * use - so the payment details, the name question and the channel gate are
+ * exactly what they are in the chat, and the answer arrives there.
+ */
+async function miniDo(user, action, arg) {
+  if (!runtime.running) return { ok: false, error: 'ربات فعلاً روشن نیست.' };
+  const ctx = {
+    chatId: user.id, userId: user.id, username: user.username || '',
+    name: user.first_name || user.username || '', isAdmin: isAdmin({ id: user.id, username: user.username })
+  };
+  rememberUser(ctx);
+  if (await gate(ctx)) return { ok: true, gated: true };
+  const b = bot();
+  if (action === 'trial') {
+    if (!miniSettings().trial) return { ok: false, error: 'کانفیگ تست فعال نیست.' };
+    await startTrial(ctx);
+    return { ok: true };
+  }
+  if (action === 'custom') {
+    if (!customOn()) return { ok: false, error: 'خرید حجم دلخواه فعال نیست.' };
+    await startCustom(ctx, String((arg && arg.renewId) || ''));
+    return { ok: true };
+  }
+  if (action === 'buy') {
+    const plan = (b.plans || []).find((p) => p.id === String((arg && arg.planId) || '') && p.enable !== false && !p.custom);
+    if (!plan || !miniSettings().plans) return { ok: false, error: 'این اشتراک دیگر موجود نیست.' };
+    let renew = '';
+    if (arg && arg.renewId) {
+      const mine = clientsOf(user.id).find((c) => c.id === String(arg.renewId));
+      if (!mine) return { ok: false, error: 'این کانفیگ پیدا نشد.' };
+      renew = mine.id;
+    }
+    await askName(ctx, plan.id, renew);
+    return { ok: true };
+  }
+  return { ok: false, error: 'unknown action' };
+}
+
 /* ------------------------------ the dispatcher --------------------------- */
 
 /** Answer in place when the tap came from a button, otherwise send anew. */
@@ -4887,6 +5016,9 @@ async function start() {
   watchBackups();
   // and an online payment nobody confirmed still gets delivered
   watchGateway();
+  /* the Mini App's menu button, only when it is on: a bot whose owner set its
+     own menu button in BotFather keeps it until this is switched on */
+  if (miniSettings().enable) syncMiniApp().catch(() => {});
   return status();
 }
 
@@ -5485,6 +5617,7 @@ function nextBackupAt() {
 
 module.exports = {
   bot, defaults, starterScreens, checkAdmin, migrateStarter, migrateUsageButton, migrateHelp, start, stop, status, whoAmI, resume,
+  miniSettings, syncMiniApp, miniView, miniDo, MINI_SKINS,
   resetTrials, trialsTaken, repairOrphanClients, dateUndatedClients, customTerms, termAdd,
   /* the reward: its settings, where everybody stands, and the admin's view */
   rewardSettings, rewardPlan, rewardOn, rewardStanding, rewardRecord, rewardCode,

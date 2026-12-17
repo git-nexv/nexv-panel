@@ -388,6 +388,11 @@ function botView() {
     rewardStats: telegram.rewardStats(),
     custom: Object.assign({}, telegram.defaults().custom, b.custom || {},
       { terms: telegram.customTerms() }),
+    miniapp: Object.assign(telegram.miniSettings(), {
+      /* where Telegram will open it, and why it cannot be opened when it cannot */
+      url: require('../miniapp').url(),
+      problem: !db.settings.domain ? 'A Mini App needs a domain with a certificate (https) - set one in Settings.' : ''
+    }),
     startOnFirstUse: b.startOnFirstUse === true,
     buttonStyle: b.buttonStyle === undefined ? 'success' : b.buttonStyle,
     viaOutbound: b.viaOutbound || '',
@@ -576,6 +581,24 @@ router.put('/bot', async (req, res) => {
         : telegram.defaults().custom.terms
     };
   }
+  let miniChanged = false;
+  if (body.miniapp && typeof body.miniapp === 'object') {
+    const w = body.miniapp;
+    const cur = telegram.miniSettings();
+    const next = {
+      enable: w.enable !== undefined ? !!w.enable : cur.enable,
+      title: w.title !== undefined ? String(w.title).replace(/[\u0000-\u001f<>]/g, '').slice(0, 40) : cur.title,
+      welcome: w.welcome !== undefined ? String(w.welcome).replace(/[\u0000-\u001f<>]/g, ' ').slice(0, 240) : cur.welcome,
+      button: w.button !== undefined ? String(w.button).replace(/[\u0000-\u001f<>]/g, '').slice(0, 24) : cur.button,
+      skin: telegram.MINI_SKINS.includes(w.skin) ? w.skin : cur.skin,
+      theme: ['auto', 'dark', 'light'].includes(w.theme) ? w.theme : cur.theme,
+      glass: ['clear', 'frosted', 'matte'].includes(w.glass) ? w.glass : cur.glass,
+      plans: w.plans !== undefined ? !!w.plans : cur.plans,
+      trial: w.trial !== undefined ? !!w.trial : cur.trial
+    };
+    miniChanged = JSON.stringify(next) !== JSON.stringify(cur);
+    b.miniapp = next;
+  }
   if (body.startOnFirstUse !== undefined) b.startOnFirstUse = body.startOnFirstUse === true;
   if (body.access && typeof body.access === 'object') {
     b.access = { chooseName: body.access.chooseName !== false };
@@ -699,7 +722,15 @@ router.put('/bot', async (req, res) => {
   /* whatever the bot was holding from before this change goes, so the next
      tap in Telegram is built from what was just saved */
   try { await telegram.refresh({ light: true }); } catch (_) { /* never fails a save */ }
-  res.json(botView());
+  /* the menu button follows the switch: a look change needs nothing from
+     Telegram (the page reads it fresh), but on/off, the address and the label
+     do. What Telegram said goes back with the page, so a refusal is not silent. */
+  let mini = null;
+  if (miniChanged && telegram.status().running) {
+    mini = await telegram.syncMiniApp();
+    logEvent('bot', `Mini App ${telegram.miniSettings().enable ? 'switched on' : 'switched off'}${mini.ok ? '' : ` - Telegram said: ${mini.why}`}`);
+  }
+  res.json(Object.assign(botView(), mini ? { miniSync: mini } : {}));
 });
 
 /**

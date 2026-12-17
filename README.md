@@ -241,6 +241,23 @@ empty reuses the certificate configured for Xray inbounds. If the files cannot
 be read the panel logs a warning and stays on HTTP rather than refusing to
 start, so a wrong path never locks you out.
 
+## Telegram Mini App
+
+Bot > **Mini app** puts the shop inside Telegram as a page. Switched on, it is
+the bot's menu button and the first button on the start menu: people see their
+configs and usage, copy their subscription link and pick a plan, and a tap on
+buy carries on in the chat with the bot's own payment screens (so the card,
+crypto and gateway flows, the name question and the channel gate are the ones
+you already set up). It needs a domain with a certificate, because Telegram
+only opens https pages.
+
+It is served at `/miniapp` on the subscription port, beside the subscription
+pages and never behind the panel's secret path. Who is asking is Telegram's
+signed launch data, checked against the bot's token on every call; a person can
+only ever see and act on their own configs. The look is the panel's own: every
+skin, light or dark (or "follow Telegram"), and the glass level, chosen on that
+tab with a live preview.
+
 ## Servers (nodes)
 
 Other servers can be used as exits without installing the panel on them.

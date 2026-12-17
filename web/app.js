@@ -8137,7 +8137,7 @@ async function renderBot(view) {
    * untouched: they are still loaded, still saved, and still what the bot
    * shows; there is just no longer a tab for rewriting them.
    */
-  const { wrap, panels: topPanels } = tabbed(['Setup', 'Plans', 'Reward', 'Message', 'Access user', 'Payment', 'Help', 'Channel', 'Orders', 'AI']);
+  const { wrap, panels: topPanels } = tabbed(['Setup', 'Mini app', 'Plans', 'Reward', 'Message', 'Access user', 'Payment', 'Help', 'Channel', 'Orders', 'AI']);
   /* everything to do with the plans is one tab with a strip of its own: the
      list itself, the sale, the test config and buying by the gigabyte */
   const planTabs = tabbed(['Plans', 'Offer', 'Test config', 'Manual plan']);
@@ -9653,6 +9653,112 @@ async function renderBot(view) {
       })
     ]),
     proposal
+  ]));
+
+  /* ---- Mini app: the shop as a page inside Telegram ---- */
+  const mini = draft.miniapp = Object.assign(
+    { enable: false, title: '', welcome: '', button: '🛍 فروشگاه', skin: 'glass', theme: 'auto', glass: 'frosted', plans: true, trial: true },
+    data.miniapp || {}
+  );
+  const miniInfo = data.miniapp || {};
+
+  /* what Telegram said, so a refusal is read here rather than discovered in
+     the chat: the menu button is set when this is saved */
+  const saveMini = async () => {
+    try {
+      const out = await api.put('/bot', { miniapp: mini });
+      if (out.miniSync && !out.miniSync.ok) toast(`${t('Saved, but Telegram said')}: ${out.miniSync.why}`, 'err');
+      else toast(mini.enable && out.miniSync && out.miniSync.linked ? 'Mini app saved - it is in the bot now' : 'Mini app saved');
+    } catch (err) { toast(err.message, 'err'); }
+  };
+
+  const miniForm = el('div', { class: 'form-grid' });
+  formField(miniForm, 'Menu button text', bindTo(mini, 'button', el('input', { value: mini.button, maxlength: 16 })), {
+    hint: 'The label on the button beside the message box in the bot (up to 16 characters).'
+  });
+  formField(miniForm, 'Title', bindTo(mini, 'title', el('input', { value: mini.title, placeholder: data.brand || 'NexV' })), {
+    hint: 'The name at the top. Empty uses the bot’s brand.'
+  });
+  formField(miniForm, 'Welcome line', bindTo(mini, 'welcome', el('input', { value: mini.welcome, maxlength: 240 })), { full: true, hint: 'Shown under the greeting. Optional.' });
+  miniForm.append(el('div', { class: 'field full' }, [
+    switchFor(mini, 'plans', 'Show the plans and let people buy'),
+    switchFor(mini, 'trial', 'Offer the test config')
+  ]));
+
+  const addressLine = miniInfo.url
+    ? el('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px' }, [
+      el('span', { class: 'faint', text: t('Address') }),
+      el('code', { class: 'mono', dir: 'ltr', style: 'word-break:break-all', text: miniInfo.url }),
+      el('button', { class: 'btn icon ghost', title: 'Copy', html: icon('copy'), onclick: () => copy(miniInfo.url) })
+    ])
+    : null;
+
+  panels['Mini app'].append(el('div', { class: 'card' }, [
+    el('div', { class: 'between', style: 'margin-bottom:12px' }, [
+      el('strong', { text: '🛍 Telegram Mini App' }), switchFor(mini, 'enable', 'On')
+    ]),
+    el('div', { class: 'hint', style: 'margin-bottom:14px', text: 'The shop as a page inside Telegram. With this on it is the bot’s menu button and the first button on the start menu: people see their configs and usage, copy their link, pick a plan - and a tap on buy carries on in the chat, with the bot’s own payment screens.' }),
+    miniInfo.problem ? el('div', { class: 'notice warn', style: 'margin-bottom:14px', text: miniInfo.problem }) : null,
+    data.status && data.status.running ? null : el('div', { class: 'notice warn', style: 'margin-bottom:14px', text: 'The bot is not running. Start it on the Setup tab - the menu button is set when it runs.' }),
+    addressLine,
+    miniForm,
+    el('div', { class: 'row', style: 'margin-top:12px' }, [el('button', { class: 'btn primary', text: 'Save', onclick: saveMini })])
+  ]));
+
+  /* the look: every skin the panel has, chosen here, drawn live in a phone */
+  const phone = el('iframe', { class: 'mini-phone-frame', title: 'Mini app preview', loading: 'lazy' });
+  const previewQuery = () => `skin=${mini.skin}&theme=${mini.theme === 'auto' ? 'dark' : mini.theme}&glass=${mini.glass}`;
+  phone.src = `/miniapp/?preview=1&${previewQuery()}`;
+  const tellPreview = () => {
+    try { phone.contentWindow.postMessage({ mini: true, skin: mini.skin, theme: mini.theme, glass: mini.glass, brand: mini.title || data.brand }, location.origin); } catch (_) { /* not loaded yet */ }
+  };
+  const skinGrid = el('div', { class: 'skin-grid' });
+  const skinCards = [];
+  for (const skin of SKINS) {
+    const card = el('button', {
+      type: 'button', class: `skin-card ${skin.id === mini.skin ? 'on' : ''}`, 'data-skin': skin.id,
+      'aria-pressed': skin.id === mini.skin ? 'true' : 'false',
+      onclick: () => {
+        mini.skin = skin.id;
+        for (const other of skinCards) {
+          const on = other.dataset.skin === skin.id;
+          other.classList.toggle('on', on);
+          other.setAttribute('aria-pressed', on ? 'true' : 'false');
+        }
+        tellPreview();
+      }
+    }, [
+      el('span', { class: 'skin-preview' }, [
+        el('span', { class: 'sp-dots' }), el('span', { class: 'sp-glow' }),
+        el('span', { class: 'sp-pane sp-a' }), el('span', { class: 'sp-pane sp-b' }), el('span', { class: 'sp-pane sp-c' }),
+        el('span', { class: 'sp-pill' })
+      ]),
+      el('span', { class: 'skin-meta' }, [
+        el('span', { class: 'skin-name', text: skin.name }),
+        el('span', { class: 'skin-note', text: skin.note })
+      ])
+    ]);
+    skinCards.push(card);
+    skinGrid.append(card);
+  }
+  const themeSeg = segmented([
+    { value: 'auto', label: t('Follow Telegram') }, { value: 'dark', label: t('Dark') }, { value: 'light', label: t('Light') }
+  ], mini.theme, (v) => { mini.theme = v; tellPreview(); });
+  const glassSeg = segmented(GLASS_LEVELS.map((g) => ({ value: g.value, label: t(g.label) })), mini.glass, (v) => { mini.glass = v; tellPreview(); });
+  phone.addEventListener('load', tellPreview);
+
+  panels['Mini app'].append(el('div', { class: 'card' }, [
+    el('div', { class: 'between', style: 'margin-bottom:12px' }, [el('strong', { text: '🎨 Look of the Mini app' })]),
+    el('div', { class: 'hint', style: 'margin-bottom:12px', text: 'The same looks as the panel. “Follow Telegram” opens it light or dark to match the person’s own Telegram.' }),
+    skinGrid,
+    el('div', { class: 'form-grid', style: 'margin-top:16px' }, [
+      el('div', { class: 'field' }, [el('label', { text: 'Light or dark' }), themeSeg]),
+      el('div', { class: 'field' }, [el('label', { text: 'Glass' }), glassSeg,
+        el('div', { class: 'hint', text: 'Only the Liquid glass look is see-through. Matte has the highest contrast.' })])
+    ]),
+    el('div', { class: 'section-title', style: 'margin-top:18px', text: 'Preview' }),
+    el('div', { class: 'mini-phone' }, [phone]),
+    el('div', { class: 'row', style: 'margin-top:12px' }, [el('button', { class: 'btn primary', text: 'Save', onclick: saveMini })])
   ]));
 
   /* every option is closed until it is wanted, so the page is a list of
