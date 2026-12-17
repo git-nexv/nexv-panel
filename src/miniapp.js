@@ -95,6 +95,40 @@ const VERSION = require('../package.json').version;
 router.get('/style.css', (req, res) => sendFile(req, res, 'style.css', 'text/css; charset=utf-8', 3600));
 router.get('/mini.css', (req, res) => sendFile(req, res, 'miniapp.css', 'text/css; charset=utf-8', 3600));
 router.get('/app.js', (req, res) => sendFile(req, res, 'miniapp.js', 'application/javascript; charset=utf-8', 3600));
+/**
+ * The panel's dock lens - the drop of liquid that follows a finger - cut out
+ * of the panel's own script, so the Mini App's bar is the same code and moves
+ * the same way, and cannot drift from the panel's as that one is improved.
+ */
+let lensHeld = null;
+function lensCode() {
+  const file = path.join(WEB, 'app.js');
+  const stat = fs.statSync(file);
+  if (lensHeld && lensHeld.mtime === stat.mtimeMs) return lensHeld.entry;
+  const text = fs.readFileSync(file, 'utf8');
+  const a = text.indexOf('\nfunction liquidLens(');
+  const b = a < 0 ? -1 : text.indexOf('\n}\n', a);
+  let entry = null;
+  if (a >= 0 && b >= 0) {
+    const raw = Buffer.from(`/* the panel's own dock lens, cut from app.js */\nwindow.__nexvLens = (function () {${text.slice(a, b + 3)}\nreturn liquidLens;\n})();\n`);
+    entry = { raw, gzip: zlib.gzipSync(raw, { level: 9 }) };
+  }
+  lensHeld = { mtime: stat.mtimeMs, entry };
+  return entry;
+}
+
+router.get('/lens.js', (req, res) => {
+  let entry = null;
+  try { entry = lensCode(); } catch (_) { /* below */ }
+  // without it the page still works - the bar just does not drag
+  if (!entry) return res.type('application/javascript').send('/* the lens could not be read */');
+  res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=3600');
+  res.setHeader('Vary', 'Accept-Encoding');
+  if (/\bgzip\b/.test(req.headers['accept-encoding'] || '')) { res.setHeader('Content-Encoding', 'gzip'); return res.end(entry.gzip); }
+  return res.end(entry.raw);
+});
+
 router.get('/fonts/:name', (req, res) => {
   if (!['figtree.woff2', 'vazirmatn.woff2'].includes(req.params.name)) return res.status(404).end();
   return sendFile(req, res, `fonts/${req.params.name}`, 'font/woff2', 31536000);
@@ -114,7 +148,7 @@ router.get(['/', ''], (req, res) => {
     brand: m.title || b.brand || 'NexV', version: VERSION
   };
   /* the settings go in first, so the page's own first script can read them */
-  html = html.replace(/(href|src)="(\/miniapp\/(?:style\.css|mini\.css|app\.js))"/g, `$1="$2?v=${VERSION}"`)
+  html = html.replace(/(href|src)="(\/miniapp\/(?:style\.css|mini\.css|app\.js|lens\.js))"/g, `$1="$2?v=${VERSION}"`)
     .replace('<head>', `<head>\n<script>window.__MINI__=${JSON.stringify(boot).replace(/</g, '\\u003c')};</script>`);
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   res.setHeader('Cache-Control', 'no-store');

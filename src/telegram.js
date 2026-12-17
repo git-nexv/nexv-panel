@@ -4561,7 +4561,11 @@ function miniView(userId) {
     const off = c.enable === false || !!c.autoDisabled;
     return {
       id: c.id, name: c.email, plan: planOf(c), trial: !!c.isTrial,
-      used, quota, left: timeLeft(c),
+      used, quota,
+      /* the end as a moment, not as words: the page words it in whichever
+         language the person has chosen */
+      expiry: Number(c.expiryTime) || 0,
+      waiting: !c.expiryTime && c.startAfterFirstUse && c.expiryDays ? Number(c.expiryDays) : 0,
       state: expired ? 'expired' : depleted ? 'depleted' : off ? 'off' : 'on',
       link: api.subUrl(c.subId)
     };
