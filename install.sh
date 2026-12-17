@@ -618,6 +618,14 @@ install_xray() {
   # leaves a truncated binary behind, and that must not count as done
   if command -v xray >/dev/null && xray version >/dev/null 2>&1; then
     ok "Xray-core is already installed ($(xray version | head -1))"
+    # the binary can be here without its service - left by a node install, a
+    # half-finished run, or another panel's uninstall - and then "systemctl
+    # restart xray" says "Unit xray.service not found"
+    if [[ ! -f /etc/systemd/system/xray.service && ! -f /lib/systemd/system/xray.service && ! -f /usr/lib/systemd/system/xray.service ]]; then
+      [[ -x /usr/local/bin/xray ]] || ln -sf "$(command -v xray)" /usr/local/bin/xray
+      write_xray_unit
+      ok "Created the missing xray service"
+    fi
     return
   fi
   if command -v xray >/dev/null; then
