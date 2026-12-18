@@ -422,7 +422,7 @@ function usernameTaken(name, reseller) {
  * a new password when they need one. Changing the password drops that person's
  * sessions, which is the whole point of changing it.
  */
-async function setCredentials(reseller, { username, password }) {
+async function setCredentials(reseller, { username, password, hash }) {
   const name = username === undefined ? usernameOf(reseller) : String(username || '').trim();
   const pass = password === undefined || password === null ? '' : String(password);
   const existing = userOf(reseller);
@@ -430,10 +430,11 @@ async function setCredentials(reseller, { username, password }) {
   if (name.length < 3) return { ok: false, error: 'pick a username of at least three characters' };
   if (usernameTaken(name, reseller)) return { ok: false, error: 'that username is taken' };
   if (pass && pass.length < 8) return { ok: false, error: 'pick a password of at least eight characters' };
-  if (!existing && !pass) return { ok: false, error: 'a new account needs a password' };
+  if (!existing && !pass && !hash) return { ok: false, error: 'a new account needs a password' };
 
   if (!existing) {
-    const user = await auth.createUser(name, pass, 'reseller');
+    const user = await auth.createUser(name, pass || 'x'.repeat(24), 'reseller');
+    if (hash) user.password = String(hash);       // chosen at purchase, kept only as a hash
     user.resellerId = reseller.id;
     reseller.userId = user.id;
     db.saveNow();
@@ -563,5 +564,5 @@ module.exports = {
   priceFor, defaultPrice, isUnlimitedBalance, refundValue, refundClient,
   readBot, writeBot, botFile, clientsOf, summary, syncClients, syncAllClients,
   inboundIdsOf, setInbounds, inboundsOf,
-  userOf, usernameOf, setCredentials, clearCredentials, suggestPassword
+  userOf, usernameOf, usernameTaken, setCredentials, clearCredentials, suggestPassword
 };

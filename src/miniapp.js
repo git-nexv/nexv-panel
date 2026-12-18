@@ -215,6 +215,11 @@ router.post('/api/pay', answer((b, u) => telegram().miniPay(u, String(b.orderId 
 router.post('/api/receipt', answer((b, u) => telegram().miniReceipt(u, String(b.orderId || ''), b)));
 router.post('/api/status', answer((b, u) => telegram().miniStatus(u, String(b.orderId || ''))));
 router.post('/api/cancel', answer((b, u) => telegram().miniCancel(u, String(b.orderId || ''))));
+router.post('/api/reward', answer((b, u) => telegram().miniReward(u)));
+router.post('/api/claim', answer((b, u) => telegram().miniRewardClaim(u)));
+router.post('/api/config', answer((b, u) => telegram().miniConfig(u, String(b.id || ''), String(b.op || ''), String(b.name || ''))));
+router.post('/api/support', answer((b, u) => telegram().miniSupport(u, b.text)));
+router.post('/api/panel', answer((b, u) => telegram().miniPanel(u, b)));
 router.post('/api/trial', answer((b, u) => telegram().miniTrial(u, String(b.name || ''))));
 
 module.exports = { router, url, verify };

@@ -9782,12 +9782,12 @@ async function renderBot(view) {
 
   /* ---- Admin panels: selling reseller panels from the bot and the Mini app ---- */
   const sale = draft.adminSale = JSON.parse(JSON.stringify(Object.assign(
-    { enable: false, inBot: false, inMini: true, label: '🧑‍💼 پنل ادمین', text: '', plans: [] }, data.adminSale || {}
+    { enable: false, inBot: false, inMini: true, label: '🧑‍💼 پنل ادمین', text: '', charge: false, chargePerGB: 0, minGB: 1, maxGB: 0, plans: [] }, data.adminSale || {}
   )));
   const saleInbounds = (data.adminSale && data.adminSale.inbounds) || [];
   const saveSale = async () => {
     try {
-      const out = await api.put('/bot', { adminSale: { enable: sale.enable, inBot: sale.inBot, inMini: sale.inMini, label: sale.label, text: sale.text, plans: sale.plans } });
+      const out = await api.put('/bot', { adminSale: { enable: sale.enable, inBot: sale.inBot, inMini: sale.inMini, label: sale.label, text: sale.text, charge: sale.charge, chargePerGB: sale.chargePerGB, minGB: sale.minGB, maxGB: sale.maxGB, plans: sale.plans } });
       if (out.adminSale) sale.plans = JSON.parse(JSON.stringify(out.adminSale.plans));
       drawSalePlans();
       toast('Saved');
@@ -9799,14 +9799,18 @@ async function renderBot(view) {
   formField(saleForm, 'Short description', bindTo(sale, 'text', el('input', { value: sale.text, maxlength: 400 })), { full: true, hint: 'Shown above the plans. Optional.' });
   saleForm.append(el('div', { class: 'field full' }, [
     switchFor(sale, 'inMini', 'Show it in the Mini app', true),
-    switchFor(sale, 'inBot', 'Show it as a button on the bot’s start menu')
+    switchFor(sale, 'inBot', 'Show it as a button on the bot’s start menu'),
+    switchFor(sale, 'charge', 'Let owners charge their panel by the GB')
   ]));
+  formField(saleForm, 'Charge price per GB', numField(sale.chargePerGB || 0, { onInput: (n) => { sale.chargePerGB = Math.max(0, n); } }), { hint: 'What an owner pays for each GB they add to their panel.' });
+  formField(saleForm, 'Smallest amount (GB)', numField(sale.minGB || 1, { onInput: (n) => { sale.minGB = Math.max(1, n); } }));
+  formField(saleForm, 'Largest amount (GB)', numField(sale.maxGB || 0, { onInput: (n) => { sale.maxGB = Math.max(0, n); } }), { hint: '0 means no limit. Also applies to manual plans.' });
 
   panels['Admin panels'].append(el('div', { class: 'card' }, [
     el('div', { class: 'between', style: 'margin-bottom:12px' }, [
       el('strong', { text: '🧑‍💼 Sell admin panels' }), switchFor(sale, 'enable', 'On')
     ]),
-    el('div', { class: 'hint', style: 'margin-bottom:14px', text: 'Let people buy a reseller panel of their own. They pay like any other order (card, crypto or the gateway); when you approve - or the gateway confirms - the panel is made and its address is sent to them, in the Mini app and in the chat. Whoever opens that address first makes the username and password.' }),
+    el('div', { class: 'hint', style: 'margin-bottom:14px', text: 'Let people buy a reseller panel of their own. They pay like any other order (card, crypto or the gateway); when you approve - or the gateway confirms - the panel is made and its address is sent to them, in the Mini app and in the chat. The buyer chooses their username and password when they buy, and can change them later from the bot or the Mini app.' }),
     saleForm,
     el('div', { class: 'row', style: 'margin-top:12px' }, [el('button', { class: 'btn primary', text: 'Save', onclick: saveSale })])
   ]));
@@ -9821,7 +9825,9 @@ async function renderBot(view) {
       formField(grid, 'Price', numField(plan.price || '', { onInput: (n) => { plan.price = String(n || ''); } }), { hint: 'What the buyer pays. 0 or empty is free.' });
       formField(grid, 'Starting credit', numField(plan.balance || 0, { onInput: (n) => { plan.balance = Math.max(0, n); } }), { hint: 'Credit the new panel starts with, spent as it sells.' });
       formField(grid, 'Price per GB for them', numField(plan.pricePerGB || 0, { onInput: (n) => { plan.pricePerGB = Math.max(0, n); } }), { hint: '0 follows the panel-wide price.' });
+      formField(grid, 'Manual price per GB', numField(plan.gbPrice || 0, { onInput: (n) => { plan.gbPrice = Math.max(0, n); } }), { hint: 'Used when “Manual plan” is on: the buyer types the GB, pays this per GB and starts with that much credit.' });
       grid.append(el('div', { class: 'field full' }, [
+        switchFor(plan, 'manual', 'Manual plan - the buyer chooses the GB'),
         switchFor(plan, 'allowUnlimited', 'May make unlimited-traffic clients'),
         switchFor(plan, 'unlimitedBalance', 'Free - never charged')
       ]));
@@ -9855,7 +9861,7 @@ async function renderBot(view) {
     el('div', { class: 'between', style: 'margin-bottom:12px' }, [
       el('strong', { text: 'Admin-panel plans' }),
       el('button', { class: 'btn', html: `${icon('plus')} ${t('Add a plan')}`, onclick: () => {
-        sale.plans.push({ id: (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : String(Date.now()), name: '', price: '', balance: 0, pricePerGB: 0, allowUnlimited: false, unlimitedBalance: false, inboundIds: [], enable: true });
+        sale.plans.push({ id: (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : String(Date.now()), name: '', price: '', balance: 0, pricePerGB: 0, allowUnlimited: false, unlimitedBalance: false, manual: false, gbPrice: 0, inboundIds: [], enable: true });
         drawSalePlans();
       } })
     ]),

@@ -618,6 +618,8 @@ router.put('/bot', async (req, res) => {
         allowUnlimited: p.allowUnlimited === true,
         unlimitedBalance: p.unlimitedBalance === true,
         inboundIds: Array.isArray(p.inboundIds) ? p.inboundIds.map(String).filter((id) => live.has(id)) : [],
+        manual: p.manual === true,
+        gbPrice: Math.max(0, num(p.gbPrice)),
         enable: p.enable !== false
       })).filter((p) => p.name)
       : cur.plans;
@@ -627,6 +629,10 @@ router.put('/bot', async (req, res) => {
       inMini: w.inMini !== undefined ? !!w.inMini : cur.inMini,
       label: w.label !== undefined ? String(w.label).replace(/[\u0000-\u001f<>]/g, '').slice(0, 30) || cur.label : cur.label,
       text: w.text !== undefined ? String(w.text).replace(/[\u0000-\u001f<>]/g, ' ').slice(0, 400) : cur.text,
+      charge: w.charge !== undefined ? w.charge === true : cur.charge,
+      chargePerGB: w.chargePerGB !== undefined ? Math.max(0, num(w.chargePerGB)) : cur.chargePerGB,
+      minGB: w.minGB !== undefined ? Math.max(1, Math.floor(num(w.minGB)) || 1) : cur.minGB,
+      maxGB: w.maxGB !== undefined ? Math.max(0, Math.floor(num(w.maxGB))) : cur.maxGB,
       plans
     };
   }

@@ -3011,3 +3011,39 @@ input.search-input:focus {
 /* the Mini app preview: a phone-sized window onto the real page */
 .mini-phone { width: min(100%, 340px); height: 600px; margin-inline: auto; border-radius: 34px; overflow: hidden; background: var(--bg); box-shadow: 0 0 0 7px color-mix(in srgb, var(--text) 14%, transparent), var(--shadow); }
 .mini-phone-frame { display: block; width: 100%; height: 100%; border: 0; }
+
+/* ======================= motion: soft, the way Apple's is ======================= */
+@keyframes soft-rise {
+  from { opacity: 0; transform: translate3d(0, 16px, 0) scale(.985); }
+  to   { opacity: 1; transform: none; }
+}
+@keyframes soft-unfold {
+  from { opacity: 0; transform: translate3d(0, -8px, 0); }
+  to   { opacity: 1; transform: none; }
+}
+@keyframes soft-pop {
+  from { opacity: 0; transform: scale(.94); }
+  to   { opacity: 1; transform: none; }
+}
+#view > *,
+.tab-panel:not([hidden]) > .card,
+.mini-content > * {
+  animation: soft-rise .6s var(--glide) both;
+}
+#view > *:nth-child(2), .tab-panel > .card:nth-child(2), .mini-content > *:nth-child(2) { animation-delay: 40ms; }
+#view > *:nth-child(3), .tab-panel > .card:nth-child(3), .mini-content > *:nth-child(3) { animation-delay: 80ms; }
+#view > *:nth-child(4), .tab-panel > .card:nth-child(4), .mini-content > *:nth-child(4) { animation-delay: 120ms; }
+#view > *:nth-child(5), .tab-panel > .card:nth-child(5), .mini-content > *:nth-child(5) { animation-delay: 160ms; }
+#view > *:nth-child(n+6), .tab-panel > .card:nth-child(n+6), .mini-content > *:nth-child(n+6) { animation-delay: 200ms; }
+.fold.open > :not(.fold-head) { animation: soft-unfold .4s var(--glide) both; }
+.btn, .tab, .dock-solo, button.mini-term, .card.stat {
+  transition: transform .3s var(--spring), filter .25s var(--glide), background-color .25s var(--glide), box-shadow .3s var(--glide), opacity .25s var(--glide);
+}
+.btn:active, .tab:active, button.mini-term:active, button.card.stat:active { transform: scale(.965); }
+.toast, .mini-toast { transition-timing-function: var(--spring); }
+.switch .track { transition-timing-function: var(--spring); }
+.switch + .switch { margin-top: 14px; }
+.fold.open > .hint + *, .fold.open > .muted + * { margin-top: 12px; }
+@media (prefers-reduced-motion: reduce) {
+  #view > *, .tab-panel > .card, .mini-content > *, .fold.open > :not(.fold-head) { animation: none !important; }
+}

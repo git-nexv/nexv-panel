@@ -55,3 +55,38 @@ button.mini-term:active { transform: scale(.98); }
 .mini-copy > div:first-child { flex: 1 1 0; min-width: 0; display: grid; gap: 2px; }
 .mini-copy .btn { flex: none; }
 .mini-copy .mono { letter-spacing: .04em; }
+
+/* ---- smaller type: a phone-sized page does not need a desktop's sizes ---- */
+.mini-content { font-size: 13px; }
+.mini-content .btn { font-size: 12.5px; min-height: 38px; padding-inline: 14px; }
+.mini-content .btn.icon { min-height: 0; padding: 0; }
+.mini-content .btn svg { flex: none; }
+.mini-content .chip { font-size: 11.5px; }
+.mini-content .hint, .mini-content .faint { font-size: 12px; }
+.mini-hero h1 { font-size: 19px; }
+.mini-name { font-size: 14.5px; }
+.mini-price b { font-size: 17px; }
+.mini-stats .stat-num { font-size: 19px; }
+.mini-stats .stat-label { font-size: 11.5px; }
+.mini-figs { font-size: 12px; }
+.mini-content h2 { font-size: 13px; }
+.mini-content input, .mini-content textarea, .mini-content select { font-size: 13px; }
+.dock-item span { font-size: 10.5px; }
+.dock-row span { font-size: 13px; }
+
+/* the colours: buying is a calm matte grey, the rest follow the theme */
+.btn.mute {
+  color: var(--text);
+  background: color-mix(in srgb, var(--muted) 20%, var(--raised));
+  box-shadow: inset 0 0 0 1px var(--hair);
+}
+.btn.mute:hover { filter: brightness(1.06); }
+.btn.danger { color: var(--danger); }
+
+.mini-manage { margin-top: 10px; padding-top: 12px; border-top: 1px solid var(--hair); }
+.mini-manage .btn { flex: 1 1 calc(50% - 8px); display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.mini-text { white-space: pre-line; line-height: 1.85; overflow-wrap: anywhere; }
+.mini-content textarea { width: 100%; resize: vertical; }
+
+/* an owned panel's manage fold */
+.mini-fold { padding-top: 6px; animation: rise .3s cubic-bezier(.22,.8,.3,1) both; }

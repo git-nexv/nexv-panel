@@ -720,7 +720,7 @@ const DESTRUCTIVE = /^b:(cancel|del|delyes|no|power)\b/;
  * pressed - somebody who will not buy today may still bring five people who
  * will - so it carries the same colour as buying does.
  */
-const COLOURED = /^b:(plans|reward)\b/;
+const COLOURED = /^$a/;   // no key is painted but going back: buying is a calm grey, the free offer like the rest
 const BACK_ARROW = /^\s*⬅️/;
 
 /**
@@ -1285,16 +1285,18 @@ function keyboardFor(screen) {
     const link = m.enable ? require('./miniapp').url() : '';
     if (link && m.inline) out.unshift([{ text: m.button, web_app: { url: link } }]);
   }
+  /* the two offers at the foot of the menu - the admin panels and the free
+     subscription - share a row when both are there; a lone one takes the
+     whole row, bigger, at the bottom */
   if (screen.key === 'start') {
+    const offers = [];
     const a = adminSaleSettings();
-    if (a.enable && a.inBot && a.plans.length) out.push([{ text: a.label, callback_data: 'b:adminsale:' }]);
-  }
-  if (screen.key === 'start' && rewardOn()) {
-    const already = out.some((row) => row.some((b) => String(b.callback_data || '').startsWith('b:reward')));
-    /* at the bottom, on a row of its own: it is the last thing on the menu
-       rather than the second, so the keys somebody opens the bot to use stay
-       where they were and this sits under them where it reads as an offer */
-    if (!already) out.push([{ text: rewardSettings().label, callback_data: 'b:reward:' }]);
+    if (a.enable && a.inBot && a.plans.length) offers.push({ text: a.label, callback_data: 'b:adminsale:' });
+    if (rewardOn()) {
+      const already = out.some((row) => row.some((b) => String(b.callback_data || '').startsWith('b:reward')));
+      if (!already) offers.push({ text: rewardSettings().label, callback_data: 'b:reward:' });
+    }
+    if (offers.length) out.push(offers);
   }
   return out;
 }
@@ -3489,6 +3491,17 @@ function newOrder(ctx, found, clientName, renewId, opts) {
     method: '',
     status: 'awaiting'
   };
+  /* an admin panel order may carry what it was bought with: the gigabytes,
+     the account name and the password's hash (never the password), or the
+     panel it tops up */
+  if (opts && opts.spec) {
+    const sp = opts.spec;
+    if (sp.gb) order.gb = sp.gb;
+    if (sp.price != null) order.price = String(sp.price);
+    if (sp.user) order.panelUser = sp.user;
+    if (sp.hash) order.panelHash = sp.hash;
+    if (sp.topupOf) order.topupOf = sp.topupOf;
+  }
   b.orders.unshift(order);
   if (b.orders.length > 500) b.orders.length = 500;
   db.saveNow();
@@ -3497,7 +3510,7 @@ function newOrder(ctx, found, clientName, renewId, opts) {
 
 async function placeOrder(ctx, planId, clientName, renewId, opts) {
   const b = bot();
-  const found = sellable(planId);
+  const found = (opts && opts.found) || sellable(planId);
   if (!found) return reply(ctx, 'این اشتراک دیگر موجود نیست.', backRow());
   const plan = found.plan;
   const order = newOrder(ctx, found, clientName, renewId, opts);
@@ -4595,9 +4608,17 @@ function adminSaleSettings() {
     allowUnlimited: p.allowUnlimited === true,
     unlimitedBalance: p.unlimitedBalance === true,
     inboundIds: Array.isArray(p.inboundIds) ? p.inboundIds.map(String) : [],
+    /* manual: the buyer types the gigabytes; price is then per gigabyte */
+    manual: p.manual === true,
+    gbPrice: Math.max(0, Number(p.gbPrice) || 0),
     enable: p.enable !== false
   })).filter((p) => p.id && p.name);
   return {
+    /* topping up a panel by the gigabyte */
+    charge: a.charge === true,
+    chargePerGB: Math.max(0, Number(a.chargePerGB) || 0),
+    minGB: Math.max(1, Math.floor(Number(a.minGB) || 1)),
+    maxGB: Math.max(0, Math.floor(Number(a.maxGB) || 0)),
     enable: a.enable === true,
     inBot: a.inBot === true,
     inMini: a.inMini !== false,
@@ -4624,12 +4645,24 @@ function panelAddress(slug) {
  */
 async function deliverAdminPanel(order) {
   const resellers = require('./reseller');
+  /* a top-up: credit for the gigabytes paid for, once */
+  if (order.topupOf) {
+    const r = resellers.byId(order.topupOf);
+    if (!r) return { ok: false, error: 'پنل پیدا نشد' };
+    if (!order.credited) {
+      resellers.adjust(r, Math.round(order.gb * resellers.priceFor(r)), `شارژ ${order.gb} گیگ از ربات`);
+      order.credited = true;
+      order.panelId = r.id;
+      db.saveNow();
+    }
+    return { ok: true, topup: { gb: order.gb }, panel: panelView(r) };
+  }
   const a = adminSaleSettings();
   const plan = a.plans.find((p) => p.id === order.planId);
   if (!plan) return { ok: false, error: 'این پلن پنل ادمین پیدا نشد' };
   if (order.panelId) {
     const had = resellers.byId(order.panelId);
-    if (had) return { ok: true, plan, panel: { id: had.id, name: had.name, slug: had.slug, url: panelAddress(had.slug), balance: had.balance } };
+    if (had) return { ok: true, plan, panel: panelView(had) };
   }
   const { CLIENT_PROTOCOLS } = require('./xray');
   const live = (db.data.inbounds || []).filter((i) => i.enable !== false && CLIENT_PROTOCOLS.includes(i.protocol));
@@ -4637,27 +4670,134 @@ async function deliverAdminPanel(order) {
   const ids = chosen.length ? chosen : live.map((i) => i.id);
   if (!ids.length) return { ok: false, error: 'هیچ اینباند فعالی برای پنل ادمین وجود ندارد' };
   const taken = new Set(resellers.all().map((r) => r.name));
-  const base = cleanName(order.clientName || order.name || order.username) || `admin-${String(order.id).slice(0, 4)}`;
+  const base = cleanName(order.panelUser || order.clientName || order.name || order.username) || `admin-${String(order.id).slice(0, 4)}`;
   let name = base;
   let n = 2;
   while (taken.has(name)) name = `${base}-${n++}`;
   try {
+    const credit = order.gb ? Math.round(order.gb * (plan.pricePerGB || resellers.defaultPrice())) : plan.balance;
     const r = resellers.create({
-      name, inboundIds: ids, balance: plan.balance, pricePerGB: plan.pricePerGB,
+      name, inboundIds: ids, balance: credit, pricePerGB: plan.pricePerGB,
       allowUnlimited: plan.allowUnlimited, unlimitedBalance: plan.unlimitedBalance,
       note: `خرید از ربات · @${order.username || order.userId}`
     });
+    r.tgUserId = String(order.userId);
     order.panelId = r.id;
     db.saveNow();
-    return { ok: true, plan, panel: { id: r.id, name: r.name, slug: r.slug, url: panelAddress(r.slug), balance: r.balance } };
+    if (order.panelUser && order.panelHash) {
+      /* the name and password they chose when buying; if the name has been
+         taken since, the panel still opens the old way - first to open it */
+      const set = await resellers.setCredentials(r, { username: order.panelUser, hash: order.panelHash });
+      if (!set.ok) order.credentialsError = set.error;
+    }
+    delete order.panelHash;
+    db.saveNow();
+    return { ok: true, plan, panel: panelView(r) };
   } catch (err) {
     return { ok: false, error: err.message };
   }
 }
 
+/** The panels a Telegram person owns. */
+function panelsOf(userId) {
+  return require('./reseller').all().filter((r) => String(r.tgUserId || '') === String(userId));
+}
+
+/** What a panel says about itself, for the chat and the Mini App. */
+function panelView(r) {
+  const resellers = require('./reseller');
+  const a = adminSaleSettings();
+  const unlimited = resellers.isUnlimitedBalance(r);
+  return {
+    id: r.id, name: r.name, slug: r.slug, url: panelAddress(r.slug), balance: r.balance,
+    username: resellers.usernameOf(r), perGB: resellers.priceFor(r), unlimited,
+    charge: a.enable && a.charge && a.chargePerGB > 0 && !unlimited
+      ? { perGB: a.chargePerGB, min: a.minGB, max: a.maxGB } : null
+  };
+}
+
+const PANEL_USER = /^[A-Za-z0-9_.-]{3,32}$/;
+
+/** Why this name cannot be the account's, or '' when it can. */
+function panelUserProblem(name, selfPanel) {
+  const resellers = require('./reseller');
+  if (!PANEL_USER.test(String(name || ''))) return 'نام کاربری باید ۳ تا ۳۲ حرف انگلیسی، عدد یا . _ - باشد.';
+  if (resellers.usernameTaken(name, selfPanel)) return 'این نام کاربری گرفته شده است.';
+  const open = (bot().orders || []).some((o) => o.panelUser === name && ['awaiting', 'pending'].includes(o.status));
+  if (open && !(selfPanel && selfPanel.username === name)) return 'این نام کاربری گرفته شده است.';
+  return '';
+}
+
+function panelPassProblem(pass) {
+  const t = String(pass || '');
+  if (t.length < 8) return 'رمز باید دست‌کم ۸ نویسه باشد.';
+  if (t.length > 128) return 'رمز خیلی بلند است.';
+  return '';
+}
+
+/** The gigabytes typed, or why not. `limits` is { min, max }. */
+function panelGB(raw, limits) {
+  const n = Math.floor(Number(String(raw || '').replace(/[^\d.]/g, '')));
+  if (!Number.isFinite(n) || n <= 0) return { error: 'یک عدد درست بفرستید.' };
+  if (n < limits.min) return { error: `حداقل ${limits.min} گیگابایت است.` };
+  if (limits.max && n > limits.max) return { error: `حداکثر ${limits.max} گیگابایت است.` };
+  return { gb: n };
+}
+
+/** The same order the chat and the Mini App both place for a top-up. */
+function chargeFound(r, gb) {
+  const a = adminSaleSettings();
+  return { plan: { id: `charge:${r.id}`, name: `شارژ پنل ${r.name} · ${gb} گیگ`, price: String(gb * a.chargePerGB) }, kind: 'adminpanel' };
+}
+
+/** What an admin panel order is bought with: account name, password hash, gigabytes. */
+async function adminSpec(plan, a, body) {
+  const spec = {};
+  const user = String(body.username || '').trim();
+  const bad = panelUserProblem(user);
+  if (bad) return { error: bad };
+  const badPass = panelPassProblem(body.password);
+  if (badPass) return { error: badPass };
+  spec.user = user;
+  spec.hash = await require('bcryptjs').hash(String(body.password), 10);
+  if (plan.manual) {
+    const g = panelGB(body.gb, { min: a.minGB, max: a.maxGB });
+    if (g.error) return { error: g.error };
+    spec.gb = g.gb;
+    spec.price = g.gb * plan.gbPrice;
+  }
+  return spec;
+}
+
+/** Change a panel owner's username and/or password. */
+async function panelChange(userId, panelId, body) {
+  const r = panelsOf(userId).find((x) => x.id === String(panelId || ''));
+  if (!r) return { ok: false, error: 'این پنل پیدا نشد.' };
+  const resellers = require('./reseller');
+  const username = body.username ? String(body.username).trim() : undefined;
+  const password = body.password ? String(body.password) : undefined;
+  if (username === undefined && password === undefined) return { ok: false, error: 'چیزی برای تغییر نیست.' };
+  if (username !== undefined && username !== resellers.usernameOf(r)) {
+    const bad = panelUserProblem(username, r);
+    if (bad) return { ok: false, error: bad };
+  }
+  if (password !== undefined) {
+    const bad = panelPassProblem(password);
+    if (bad) return { ok: false, error: bad };
+  }
+  const done = await resellers.setCredentials(r, { username, password });
+  if (!done.ok) return { ok: false, error: done.error };
+  return { ok: true, panel: panelView(r) };
+}
+
 /** Tell the buyer, in the chat, that what they paid for is ready. */
 async function announceDelivery(order, handed, title, extra) {
   const to = order.chatId || order.userId;
+  if (handed.topup) {
+    const cur = escapeHtml(String(bot().currency || ''));
+    return send(to, [title, '', `⚡️ <b>${handed.topup.gb} گیگابایت</b> به پنل <b>${escapeHtml(handed.panel.name)}</b> اضافه شد.`,
+      `اعتبار فعلی: <b>${money(handed.panel.balance)}</b> ${cur}`].join('\n'));
+  }
   if (handed.panel) {
     const cur = escapeHtml(String(bot().currency || ''));
     return send(to, [
@@ -4669,7 +4809,9 @@ async function announceDelivery(order, handed, title, extra) {
       '🔗 <b>آدرس پنل شما</b>',
       `<code>${escapeHtml(handed.panel.url)}</code>`,
       '',
-      'این آدرس را باز کنید و نام کاربری و رمز دلخواهتان را بسازید. اولین نفری که آن را باز کند حساب را می‌سازد، پس آن را به کسی ندهید.'
+      handed.panel.username
+        ? `با نام کاربری <code>${escapeHtml(handed.panel.username)}</code> و رمزی که هنگام خرید دادید وارد شوید. از منوی «${escapeHtml(adminSaleSettings().label)}» می‌توانید نام و رمز را عوض کنید.`
+        : 'این آدرس را باز کنید و نام کاربری و رمز دلخواهتان را بسازید. اولین نفری که آن را باز کند حساب را می‌سازد، پس آن را به کسی ندهید.'
     ].filter((x) => x !== '').join('\n'));
   }
   return sendConfig(to, handed.client, title, extra);
@@ -4679,11 +4821,123 @@ async function announceDelivery(order, handed, title, extra) {
 async function showAdminSale(ctx) {
   const a = adminSaleSettings();
   const plans = a.enable ? a.plans.filter((p) => p.enable) : [];
-  if (!plans.length) return reply(ctx, 'فعلاً پنل ادمینی برای فروش نیست.', backRow());
+  const mine = panelsOf(ctx.userId);
+  if (!plans.length && !mine.length) return reply(ctx, 'فعلاً پنل ادمینی برای فروش نیست.', backRow());
   const cur = String(bot().currency || '').trim();
-  return reply(ctx, [`<b>${escapeHtml(a.label)}</b>`, a.text ? escapeHtml(a.text) : '', 'یکی را انتخاب کنید:'].filter(Boolean).join('\n\n'),
-    plans.map((p) => ([{ text: `${p.name}${p.price ? ` — ${money(p.price)} ${cur}` : ''}`.trim(), callback_data: `b:abuy:${p.id}` }]))
-      .concat(backRow()));
+  const rows = mine.map((r) => ([{ text: `⚙️ مدیریت ${r.name}`, callback_data: `b:pmanage:${r.id}` }]));
+  for (const p of plans) {
+    const price = p.manual ? `${money(p.gbPrice)} ${cur} / GB` : (p.price ? `${money(p.price)} ${cur}` : '');
+    rows.push([{ text: `${p.name}${price ? ` — ${price}` : ''}`.trim(), callback_data: `b:abuy:${p.id}` }]);
+  }
+  return reply(ctx, [`<b>${escapeHtml(a.label)}</b>`, a.text ? escapeHtml(a.text) : '', plans.length ? 'یکی را انتخاب کنید:' : ''].filter(Boolean).join('\n\n'),
+    rows.concat(backRow()));
+}
+
+/** A tap on a panel for sale: the gigabytes first if it is a manual one, then who they will be. */
+async function startAdminBuy(ctx, plan) {
+  const a = adminSaleSettings();
+  if (plan.manual) {
+    expect(ctx.userId, 'abGB', { planId: plan.id });
+    return reply(ctx, [`<b>${escapeHtml(plan.name)}</b>`, `هر گیگ: <b>${money(plan.gbPrice)}</b> ${escapeHtml(String(bot().currency || ''))}`, '',
+      `✏️ چند <b>گیگابایت</b> می‌خواهید؟ (از ${a.minGB}${a.maxGB ? ` تا ${a.maxGB}` : ''})`].join('\n'),
+    [[{ text: '⬅️ بازگشت', callback_data: 'b:adminsale:' }]]);
+  }
+  expect(ctx.userId, 'abUser', { planId: plan.id });
+  return askPanelUser(ctx, '<b>' + escapeHtml(plan.name) + '</b>');
+}
+
+function askPanelUser(ctx, head) {
+  return send(ctx.chatId, [head, '', '👤 یک <b>نام کاربری</b> برای پنلتان بفرستید.', 'حروف انگلیسی، عدد و . _ - ، دست‌کم ۳ نویسه.'].filter((x) => x !== undefined).join('\n'),
+    [[{ text: '⬅️ بازگشت', callback_data: 'b:adminsale:' }]]);
+}
+
+async function takeAdminGB(ctx, text, waiting) {
+  const a = adminSaleSettings();
+  const plan = a.plans.find((p) => p.id === waiting.data.planId);
+  if (!plan) { forget(ctx.userId); return showAdminSale(ctx); }
+  const g = panelGB(text, { min: a.minGB, max: a.maxGB });
+  if (g.error) return send(ctx.chatId, g.error);
+  expect(ctx.userId, 'abUser', { planId: plan.id, gb: g.gb });
+  const cur = escapeHtml(String(bot().currency || ''));
+  return askPanelUser(ctx, `<b>${escapeHtml(plan.name)}</b> · ${g.gb} گیگ = <b>${money(g.gb * plan.gbPrice)}</b> ${cur}`);
+}
+
+async function takeAdminUser(ctx, text, waiting) {
+  const name = String(text || '').trim();
+  const bad = panelUserProblem(name);
+  if (bad) return send(ctx.chatId, bad);
+  expect(ctx.userId, 'abPass', Object.assign({}, waiting.data, { user: name }));
+  return send(ctx.chatId, ['🔑 یک <b>رمز</b> بفرستید (دست‌کم ۸ نویسه).', 'بعد از دریافت، پیام رمز را از چت پاک کنید.'].join('\n'));
+}
+
+async function takeAdminPass(ctx, text, waiting, message) {
+  const bad = panelPassProblem(text);
+  if (bad) return send(ctx.chatId, bad);
+  const a = adminSaleSettings();
+  const plan = a.plans.find((p) => p.id === waiting.data.planId);
+  forget(ctx.userId);
+  if (!plan) return showAdminSale(ctx);
+  /* the password is wiped from the chat when Telegram lets us */
+  if (message && message.message_id) call('deleteMessage', { chat_id: ctx.chatId, message_id: message.message_id }).catch(() => {});
+  const spec = { user: waiting.data.user, hash: await require('bcryptjs').hash(String(text), 10) };
+  if (plan.manual) { spec.gb = waiting.data.gb; spec.price = waiting.data.gb * plan.gbPrice; }
+  const found = sellable(plan.id);
+  return placeOrder(ctx, plan.id, waiting.data.user, '', { spec, found });
+}
+
+/** The owner's screen for one panel. */
+async function showPanelManage(ctx, id) {
+  const r = panelsOf(ctx.userId).find((x) => x.id === String(id || ''));
+  if (!r) return showAdminSale(ctx);
+  const v = panelView(r);
+  const cur = escapeHtml(String(bot().currency || ''));
+  const rows = [
+    [{ text: '👤 تغییر نام کاربری', callback_data: `b:puser:${r.id}` }, { text: '🔑 تغییر رمز', callback_data: `b:ppass:${r.id}` }]
+  ];
+  if (v.charge) rows.push([{ text: '⚡️ درخواست شارژ', callback_data: `b:pcharge:${r.id}` }]);
+  rows.push([{ text: '⬅️ بازگشت', callback_data: 'b:adminsale:' }]);
+  return reply(ctx, [
+    `🧑‍💼 <b>${escapeHtml(v.name)}</b>`, '',
+    `🔗 <code>${escapeHtml(v.url)}</code>`,
+    v.username ? `👤 نام کاربری: <code>${escapeHtml(v.username)}</code>` : '👤 هنوز حسابی ساخته نشده',
+    `💰 اعتبار: <b>${v.unlimited ? 'نامحدود' : money(v.balance)}</b>${v.unlimited ? '' : ` ${cur}`}`,
+    v.unlimited ? '' : `هر گیگ برای شما: ${money(v.perGB)} ${cur}`,
+    v.charge ? `شارژ: هر گیگ ${money(v.charge.perGB)} ${cur}` : ''
+  ].filter((x) => x !== '').join('\n'), rows);
+}
+
+async function startPanelEdit(ctx, kind, id) {
+  const r = panelsOf(ctx.userId).find((x) => x.id === String(id || ''));
+  if (!r) return showAdminSale(ctx);
+  const back = [[{ text: '⬅️ بازگشت', callback_data: `b:pmanage:${r.id}` }]];
+  if (kind === 'pCharge') {
+    const v = panelView(r);
+    if (!v.charge) return showPanelManage(ctx, r.id);
+    expect(ctx.userId, 'pCharge', { id: r.id });
+    const cur = escapeHtml(String(bot().currency || ''));
+    return reply(ctx, `⚡️ چند <b>گیگابایت</b> شارژ می‌خواهید؟ (از ${v.charge.min}${v.charge.max ? ` تا ${v.charge.max}` : ''})\nهر گیگ: <b>${money(v.charge.perGB)}</b> ${cur}`, back);
+  }
+  expect(ctx.userId, kind, { id: r.id });
+  return reply(ctx, kind === 'pUser' ? '👤 نام کاربری تازه را بفرستید.' : '🔑 رمز تازه را بفرستید (دست‌کم ۸ نویسه). بعد از دریافت، پیام را از چت پاک کنید.', back);
+}
+
+async function takePanelEdit(ctx, text, waiting, message) {
+  const id = waiting.data.id;
+  if (waiting.kind === 'pCharge') {
+    const r = panelsOf(ctx.userId).find((x) => x.id === id);
+    const v = r && panelView(r);
+    if (!v || !v.charge) { forget(ctx.userId); return showAdminSale(ctx); }
+    const g = panelGB(text, v.charge);
+    if (g.error) return send(ctx.chatId, g.error);
+    forget(ctx.userId);
+    return placeOrder(ctx, '', '', '', { found: chargeFound(r, g.gb), spec: { gb: g.gb, topupOf: r.id } });
+  }
+  const done = await panelChange(ctx.userId, id, waiting.kind === 'pUser' ? { username: String(text).trim() } : { password: String(text) });
+  if (!done.ok) return send(ctx.chatId, done.error);
+  forget(ctx.userId);
+  if (waiting.kind === 'pPass' && message && message.message_id) call('deleteMessage', { chat_id: ctx.chatId, message_id: message.message_id }).catch(() => {});
+  await send(ctx.chatId, waiting.kind === 'pUser' ? '✅ نام کاربری عوض شد.' : '✅ رمز عوض شد. اگر در پنل وارد بودید، دوباره وارد شوید.');
+  return showPanelManage({ chatId: ctx.chatId, userId: ctx.userId }, id);
 }
 
 /* ------------------------------- the Mini App ---------------------------- */
@@ -4775,7 +5029,8 @@ function miniView(userId) {
       label: sale.label, text: sale.text,
       plans: sale.plans.filter((p) => p.enable).map((p) => ({
         id: p.id, name: p.name, price: Number(p.price) || 0, balance: p.balance,
-        perGB: p.pricePerGB, unlimited: p.allowUnlimited
+        perGB: p.pricePerGB, unlimited: p.allowUnlimited,
+        manual: p.manual, gbPrice: p.gbPrice, minGB: sale.minGB, maxGB: sale.maxGB
       }))
     }
     : null;
@@ -4783,9 +5038,93 @@ function miniView(userId) {
     brand: m.title || b.brand || 'NexV', welcome: m.welcome, currency: cur,
     configs, plans, trial, custom: m.plans && customOn() ? { per: pricePerGB(), minGB: customSettings().minGB, maxGB: customSettings().maxGB } : null,
     adminPanels: adminPanels && adminPanels.plans.length ? adminPanels : null,
+    panels: panelsOf(userId).map(panelView),
     askName: accessSettings().chooseName,
-    canPay: payWays().length > 0
+    canPay: payWays().length > 0,
+    reward: rewardOn() && rewardPlan() ? { label: rewardSettings().label, taken: rewardStanding(userId).taken } : null,
+    screens: miniScreens(),
+    support: !!adminChat()
   };
+}
+
+/** A screen's text as plain lines: the page draws its own, not Telegram's markup. */
+function plainText(html) {
+  return String(html || '')
+    .replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, '')
+    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+}
+
+/**
+ * The bot's own text screens - the guide and whatever else the admin wrote -
+ * for the page to show, with the entries that lead from one to the next.
+ */
+function miniScreens() {
+  const ctx = { name: '', userId: '' };
+  return (bot().screens || []).filter((sc) => sc.key !== 'start' && sc.key !== 'support').map((sc) => ({
+    key: sc.key, title: sc.title || sc.key, text: plainText(fill(sc.text, ctx)),
+    links: (Array.isArray(sc.buttons) ? sc.buttons : []).flat().filter((x) => x && x.action === 'screen' && x.value && x.value !== 'start')
+      .map((x) => ({ label: x.label, to: x.value }))
+  }));
+}
+
+/** What the reward screen shows, as data. */
+async function miniReward(user) {
+  if (!rewardOn() || !rewardPlan()) return MINI_ERR('فعلاً جایزه‌ای تعریف نشده است.');
+  const st = rewardStanding(user.id);
+  const r = rewardSettings();
+  const out = { ok: true, label: r.label, text: r.text ? r.text : rewardBlurb(rewardPlan(), st.need), credited: st.credited, need: st.need, left: st.left, taken: st.taken, ready: st.ready };
+  if (!st.taken) {
+    const me = await botUsername();
+    if (me) { out.link = `https://t.me/${me}?start=ref_${rewardCode(user.id)}`; out.share = shareUrl(out.link); }
+  }
+  return out;
+}
+
+/** The same check the bot's button does; a reached target hands the config over. */
+async function miniRewardClaim(user) {
+  const bad = await miniReady(user);
+  if (bad) return MINI_ERR(bad);
+  const plan = rewardPlan();
+  if (!rewardOn() || !plan) return MINI_ERR('این بخش فعلاً فعال نیست.');
+  const st = rewardStanding(user.id);
+  if (st.taken) return MINI_ERR('شما جایزه‌تان را قبلاً گرفته‌اید.');
+  if (!st.ready) return Object.assign(await miniReward(user), { granted: false });
+  const out = await grantReward(user.id, user.id, miniCtx(user));
+  if (!out.ok) return MINI_ERR('ساخت کانفیگ جایزه ممکن نشد. لطفاً به پشتیبانی بگویید.');
+  return { ok: true, granted: true };
+}
+
+/** Manage one of their own configs: switch, rename, new link, delete. */
+async function miniConfig(user, id, op, name) {
+  const ctx = miniCtx(user);
+  const c = myConfig(ctx, id);
+  if (!c) return MINI_ERR('این کانفیگ پیدا نشد.');
+  if (op === 'power') {
+    if (c.blockedReason) return MINI_ERR('این کانفیگ توسط پشتیبانی غیرفعال شده است.');
+    c.enable = c.enable === false; c.autoDisabled = false;
+    db.saveNow(); await require('./xray').apply();
+    return { ok: true };
+  }
+  if (op === 'rename') {
+    const wanted = uniqueName(cleanName(name), c.id);
+    if (!wanted) return MINI_ERR('یک اسم بنویسید.');
+    c.email = wanted; db.saveNow(); await require('./xray').apply();
+    return { ok: true };
+  }
+  if (op === 'newlink') {
+    c.subId = require('crypto').randomBytes(6).toString('base64url'); db.saveNow();
+    return { ok: true };
+  }
+  if (op === 'delete') { await removeClient(c.id); return { ok: true }; }
+  return MINI_ERR('unknown action');
+}
+
+/** A message to the support, the same road the chat's takes. */
+async function miniSupport(user, text) {
+  const msg = String(text || '').trim().slice(0, 2000);
+  if (!msg) return MINI_ERR('پیامتان را بنویسید.');
+  const ok = await toSupport(miniCtx(user), msg);
+  return ok === false ? MINI_ERR('پشتیبانی فعلاً در دسترس نیست.') : { ok: true };
 }
 
 /**
@@ -4906,6 +5245,7 @@ async function miniOrder(user, body) {
   name = name ? uniqueName(name) : '';
 
   let found = null;
+  const opts = {};
   if (body.kind === 'custom') {
     if (!m.plans || !customOn()) return MINI_ERR('خرید حجم دلخواه فعال نیست.');
     const q = miniQuote(body.gb);
@@ -4920,13 +5260,26 @@ async function miniOrder(user, body) {
     if (!a.enable || !a.inMini) return MINI_ERR('فروش پنل ادمین فعال نیست.');
     found = sellable(String(body.planId || ''));
     if (!found || found.kind !== 'adminpanel') return MINI_ERR('این پنل دیگر موجود نیست.');
-    name = cleanName(body.name);
+    const spec = await adminSpec(found.plan, a, body);
+    if (spec.error) return MINI_ERR(spec.error);
+    opts.spec = spec;
+    name = cleanName(spec.user);
+  } else if (body.kind === 'charge') {
+    const a = adminSaleSettings();
+    const r = panelsOf(user.id).find((x) => x.id === String(body.panelId || ''));
+    if (!r) return MINI_ERR('این پنل پیدا نشد.');
+    const view = panelView(r);
+    if (!view.charge) return MINI_ERR('شارژ این پنل فعال نیست.');
+    const g = panelGB(body.gb, { min: a.minGB, max: a.maxGB });
+    if (g.error) return MINI_ERR(g.error);
+    found = chargeFound(r, g.gb);
+    opts.spec = { gb: g.gb, topupOf: r.id };
   } else {
     if (!m.plans) return MINI_ERR('خرید فعلاً غیرفعال است.');
     found = sellable(String(body.planId || ''));
     if (!found || found.kind !== 'plan' || found.plan.custom || found.plan.enable === false) return MINI_ERR('این اشتراک دیگر موجود نیست.');
   }
-  const order = newOrder(ctx, found, name, renewId, {});
+  const order = newOrder(ctx, found, name, renewId, opts);
   const ways = payWays();
   /* nothing set up to take money: it goes to the admin as a request, as in the chat */
   if (!ways.length) {
@@ -4941,6 +5294,11 @@ async function miniOrder(user, body) {
     return { ok: true, order: miniOrderView(order), submitted: true };
   }
   return { ok: true, order: miniOrderView(order) };
+}
+
+/** The Mini App's panel management: change the username and password. */
+async function miniPanel(user, body) {
+  return panelChange(user.id, body.id, { username: body.username, password: body.password });
 }
 
 /** Where to send the money, for the method picked. */
@@ -4988,7 +5346,7 @@ async function miniPay(user, orderId, method) {
 async function miniDelivered(order) {
   if (order.panelId) {
     const r = require('./reseller').byId(order.panelId);
-    if (r) return { panel: { name: r.name, url: panelAddress(r.slug), balance: r.balance } };
+    if (r) return { panel: { name: r.name, url: panelAddress(r.slug), balance: r.balance, username: require('./reseller').usernameOf(r) }, topup: order.topupOf ? order.gb : 0 };
   }
   const client = order.clientId ? db.data.clients.find((c) => c.id === order.clientId) : null;
   if (!client) return {};
@@ -5084,8 +5442,12 @@ async function act(ctx, action, value) {
     case 'abuy': {
       const found = sellable(String(value || ''));
       if (!found || found.kind !== 'adminpanel') return showAdminSale(ctx);
-      return placeOrder(ctx, found.plan.id, '', '');
+      return startAdminBuy(ctx, found.plan);
     }
+    case 'pmanage': return showPanelManage(ctx, value);
+    case 'puser': return startPanelEdit(ctx, 'pUser', value);
+    case 'ppass': return startPanelEdit(ctx, 'pPass', value);
+    case 'pcharge': return startPanelEdit(ctx, 'pCharge', value);
     case 'configs': return showConfigs(ctx);
     /* the usage screen folded into the config list; an old button still works */
     case 'usage': return showConfigs(ctx);
@@ -5281,6 +5643,10 @@ async function handle(update) {
       if (waitingFor.kind === 'trialName') return takeTrialName(ctx, text);
       if (waitingFor.kind === 'customGB') return takeCustomGB(ctx, text, waitingFor);
       if (waitingFor.kind === 'orderName') return takeOrderName(ctx, text, waitingFor);
+      if (waitingFor.kind === 'abGB') return takeAdminGB(ctx, text, waitingFor);
+      if (waitingFor.kind === 'abUser') return takeAdminUser(ctx, text, waitingFor);
+      if (waitingFor.kind === 'abPass') return takeAdminPass(ctx, text, waitingFor, message);
+      if (['pUser', 'pPass', 'pCharge'].includes(waitingFor.kind)) return takePanelEdit(ctx, text, waitingFor, message);
       if (waitingFor.kind === 'renameConfig') return takeRename(ctx, text, waitingFor);
     }
     if (waitingFor && text.startsWith('/')) forget(ctx.userId);
@@ -6072,7 +6438,7 @@ function nextBackupAt() {
 module.exports = {
   bot, defaults, starterScreens, checkAdmin, migrateStarter, migrateUsageButton, migrateHelp, start, stop, status, whoAmI, resume,
   miniSettings, syncMiniApp, miniView, miniDo, MINI_SKINS,
-  miniQuote, miniOrder, miniPay, miniReceipt, miniStatus, miniCancel, miniTrial, adminSaleSettings, panelAddress,
+  miniReward, miniRewardClaim, miniConfig, miniSupport, miniPanel, miniQuote, miniOrder, miniPay, miniReceipt, miniStatus, miniCancel, miniTrial, adminSaleSettings, panelAddress,
   resetTrials, trialsTaken, repairOrphanClients, dateUndatedClients, customTerms, termAdd,
   /* the reward: its settings, where everybody stands, and the admin's view */
   rewardSettings, rewardPlan, rewardOn, rewardStanding, rewardRecord, rewardCode,
