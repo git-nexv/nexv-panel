@@ -173,10 +173,15 @@ function limited(req) {
   rec.n += 1;
   hits.set(key, rec);
   if (hits.size > 5000) for (const [k, v] of hits) if (now - v.at > 60000) hits.delete(k);
-  return rec.n > 90;
+  return rec.n > 240;
 }
 
-router.use('/api', express.json({ limit: '4kb' }), (req, res, next) => {
+/*
+ * In this order, and for a reason: the cheap checks come first and the body is
+ * only read - up to three megabytes, for a receipt picture - once the caller
+ * has proved who they are, so an unsigned request costs nothing to refuse.
+ */
+router.use('/api', (req, res, next) => {
   res.setHeader('Cache-Control', 'no-store');
   if (limited(req)) return res.status(429).json({ error: 'کمی بعد دوباره امتحان کنید.' });
   if (!telegram().miniSettings().enable) return res.status(403).json({ error: 'این بخش فعلاً غیرفعال است.' });
@@ -184,7 +189,16 @@ router.use('/api', express.json({ limit: '4kb' }), (req, res, next) => {
   if (!user) return res.status(401).json({ error: 'برای دیدن این صفحه، آن را از داخل ربات باز کنید.' });
   req.tgUser = user;
   return next();
-});
+}, express.json({ limit: '3.5mb' }));
+
+const answer = (fn) => async (req, res) => {
+  try {
+    res.json(await fn(req.body || {}, req.tgUser));
+  } catch (err) {
+    console.error('[miniapp]', err.message);
+    res.status(500).json({ ok: false, error: 'انجام نشد، دوباره امتحان کنید.' });
+  }
+};
 
 router.post('/api/me', (req, res) => {
   try {
@@ -194,14 +208,13 @@ router.post('/api/me', (req, res) => {
   }
 });
 
-router.post('/api/do', async (req, res) => {
-  const body = req.body || {};
-  if (!['buy', 'trial', 'custom'].includes(body.action)) return res.status(400).json({ error: 'unknown action' });
-  try {
-    res.json(await telegram().miniDo(req.tgUser, body.action, { planId: body.planId, renewId: body.renewId }));
-  } catch (err) {
-    res.status(500).json({ ok: false, error: 'انجام نشد، دوباره امتحان کنید.' });
-  }
-});
+/* the whole shop, as calls: nothing here sends the buyer back to the chat */
+router.post('/api/quote', answer((b) => telegram().miniQuote(b.gb)));
+router.post('/api/order', answer((b, u) => telegram().miniOrder(u, b)));
+router.post('/api/pay', answer((b, u) => telegram().miniPay(u, String(b.orderId || ''), String(b.method || ''))));
+router.post('/api/receipt', answer((b, u) => telegram().miniReceipt(u, String(b.orderId || ''), b)));
+router.post('/api/status', answer((b, u) => telegram().miniStatus(u, String(b.orderId || ''))));
+router.post('/api/cancel', answer((b, u) => telegram().miniCancel(u, String(b.orderId || ''))));
+router.post('/api/trial', answer((b, u) => telegram().miniTrial(u, String(b.name || ''))));
 
 module.exports = { router, url, verify };

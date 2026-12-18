@@ -307,7 +307,9 @@ function defaults() {
     brand: 'NexV',
     currency: 'تومان',
     screens: starterScreens(),
-    miniapp: { enable: false, title: '', welcome: '', button: '🛍 فروشگاه', skin: 'glass', theme: 'auto', glass: 'frosted', plans: true, trial: true },
+    miniapp: { enable: false, inline: true, title: '', welcome: '', button: '🛍 فروشگاه', skin: 'glass', theme: 'auto', glass: 'frosted', plans: true, trial: true },
+    /* selling reseller (admin) panels: switched off until the admin turns it on */
+    adminSale: { enable: false, inBot: false, inMini: true, label: '🧑‍💼 پنل ادمین', text: '', plans: [] },
     plans: [],
     orders: [],
     pay: {
@@ -1281,7 +1283,11 @@ function keyboardFor(screen) {
   if (screen.key === 'start') {
     const m = miniSettings();
     const link = m.enable ? require('./miniapp').url() : '';
-    if (link) out.unshift([{ text: m.button, web_app: { url: link } }]);
+    if (link && m.inline) out.unshift([{ text: m.button, web_app: { url: link } }]);
+  }
+  if (screen.key === 'start') {
+    const a = adminSaleSettings();
+    if (a.enable && a.inBot && a.plans.length) out.push([{ text: a.label, callback_data: 'b:adminsale:' }]);
   }
   if (screen.key === 'start' && rewardOn()) {
     const already = out.some((row) => row.some((b) => String(b.callback_data || '').startsWith('b:reward')));
@@ -1570,8 +1576,8 @@ async function takeCustomTerm(ctx, months, waiting) {
  * everything downstream - the receipt, the admin's approve button, delivery -
  * works on it without knowing it was not from the list.
  */
-async function makeCustomPlan(ctx, gb, days, extra, renewId) {
-  const c = customSettings();
+/** A one-off plan for this volume and length; kept so delivery can find it. */
+function buildCustomPlan(gb, days, extra) {
   const b = bot();
   const months = Math.max(1, Math.round(days / DAYS_PER_MONTH));
   const plan = {
@@ -1583,7 +1589,6 @@ async function makeCustomPlan(ctx, gb, days, extra, renewId) {
     enable: true,
     custom: true
   };
-  if (!sellingInbounds().length) return send(ctx.chatId, 'اینباندی برای فروش تنظیم نشده است.');
   /* kept with the plans so deliverOrder can find it later, and pruned so a
      year of one-off purchases does not pile up in the settings file */
   b.plans.push(plan);
@@ -1593,6 +1598,12 @@ async function makeCustomPlan(ctx, gb, days, extra, renewId) {
     b.plans = b.plans.filter((p) => !drop.has(p.id));
   }
   db.saveNow();
+  return plan;
+}
+
+async function makeCustomPlan(ctx, gb, days, extra, renewId) {
+  if (!sellingInbounds().length) return send(ctx.chatId, 'اینباندی برای فروش تنظیم نشده است.');
+  const plan = buildCustomPlan(gb, days, extra);
   return askName(ctx, plan.id, renewId);
 }
 
@@ -2095,35 +2106,36 @@ async function takeOrderName(ctx, raw, waiting) {
   return placeOrder(ctx, planId, name, '', { instant: read.coded });
 }
 
-async function takeTrialName(ctx, raw) {
+/** Why this person cannot have the test config, or '' when they can. */
+function trialBlock(userId) {
   const t = trialSettings();
-  const wanted = cleanName(raw);
-  if (!wanted) return send(ctx.chatId, 'یک اسم بفرستید.');
+  if (!t.enable) return 'کانفیگ تست فعلاً ارائه نمی‌شود.';
+  if (!sellingInbounds().length) return 'هنوز اینباند فعالی برای کانفیگ تست وجود ندارد.';
+  if (t.oncePerUser && hasTakenTrial(userId)) return 'شما قبلاً کانفیگ تست گرفته‌اید.';
+  return '';
+}
 
-  /* every inbound that is switched on, the same as a sale gets: one inbound
-     is one thing that can be blocked, and the taster is what decides whether
-     anybody buys at all */
+/**
+ * Make the test config. Shared by the chat (which asks for the name) and the
+ * Mini App (which asks on its own page); the rules are one set.
+ */
+async function createTrial(ctx, wanted) {
+  const t = trialSettings();
   const selling = sellingInbounds();
-  if (!selling.length) { forget(ctx.userId); return send(ctx.chatId, 'هیچ اینباند فعالی برای کانفیگ تست وجود ندارد.'); }
+  if (!selling.length) return { ok: false, error: 'هیچ اینباند فعالی برای کانفیگ تست وجود ندارد.' };
   const inbound = selling[0];
-
   // a name already in use would be refused outright, so it is made unique here
-  const email = uniqueName(wanted);
-
-  forget(ctx.userId);
+  const email = uniqueName(wanted || `test-${String(ctx.userId).slice(-4)}${Math.floor(Math.random() * 90 + 10)}`);
   try {
     const client = await require('./routes/api').createClient(inbound, {
       email,
+      /* every inbound that is switched on, the same as a sale gets: one inbound
+         is one thing that can be blocked, and the taster is what decides
+         whether anybody buys at all */
       inboundIds: selling.map((i) => i.id),
       totalGB: t.mb / 1024,                 // the quota is held in gigabytes
-      /*
-       * The same rule a sale gets, and not a rule of its own.
-       *
-       * This said "wait for first use" outright, whatever the panel was set
-       * to - so a test config came out with no expiry date at all and ran
-       * until somebody noticed. The days start at the sale by default, which
-       * is what every other config here does.
-       */
+      /* The same rule a sale gets, and not a rule of its own: the days start
+         at the sale by default, which is what every other config here does. */
       startAfterFirstUse: startsOnFirstUse(),
       expiryDays: t.days,
       expiryTime: startsOnFirstUse() || !t.days ? 0 : Date.now() + t.days * 86400000,
@@ -2133,13 +2145,21 @@ async function takeTrialName(ctx, raw) {
       comment: 'کانفیگ تست - ربات'
     });
     markTrialTaken(ctx.userId);
-    const url = require('./routes/api').subUrl(client.subId);
-    return sendConfig(ctx.chatId, client,
-      '<b>کانفیگ تست شما آماده شد ✅</b>',
-      `${t.mb} مگابایت · ${t.days} روز`);
+    return { ok: true, client, t };
   } catch (err) {
-    return send(ctx.chatId, `ساخت کانفیگ تست ممکن نشد: ${escapeHtml(err.message)}`, backRow());
+    return { ok: false, error: err.message };
   }
+}
+
+async function takeTrialName(ctx, raw) {
+  const wanted = cleanName(raw);
+  if (!wanted) return send(ctx.chatId, 'یک اسم بفرستید.');
+  forget(ctx.userId);
+  const out = await createTrial(ctx, wanted);
+  if (!out.ok) return send(ctx.chatId, `ساخت کانفیگ تست ممکن نشد: ${escapeHtml(out.error)}`, backRow());
+  return sendConfig(ctx.chatId, out.client,
+    '<b>کانفیگ تست شما آماده شد ✅</b>',
+    `${out.t.mb} مگابایت · ${out.t.days} روز`);
 }
 
 
@@ -3422,11 +3442,24 @@ function payLabel(way) {
 }
 
 /** A purchase starts here: pick how to pay, or go straight there if only one way. */
-async function placeOrder(ctx, planId, clientName, renewId, opts) {
+/**
+ * What is for sale under this id: a plan from the list, or - when the admin
+ * sells reseller panels - one of those. `kind` says which, so delivery knows
+ * whether to cut a config or open a panel.
+ */
+function sellable(planId) {
   const b = bot();
-  const plan = b.plans.find((p) => p.id === planId);
-  if (!plan) return reply(ctx, 'این اشتراک دیگر موجود نیست.', backRow());
+  const plan = (b.plans || []).find((p) => p.id === planId);
+  if (plan) return { plan, kind: 'plan' };
+  const a = adminSaleSettings();
+  const panel = a.enable ? a.plans.find((p) => p.id === planId && p.enable !== false) : null;
+  return panel ? { plan: panel, kind: 'adminpanel' } : null;
+}
 
+/** Write an order down. Shared by the chat and the Mini App. */
+function newOrder(ctx, found, clientName, renewId, opts) {
+  const b = bot();
+  const plan = found.plan;
   const order = {
     id: db.id(),
     at: Date.now(),
@@ -3434,9 +3467,10 @@ async function placeOrder(ctx, planId, clientName, renewId, opts) {
     planName: plan.name,
     /* what is actually owed: the plan keeps the price the admin typed, and
        the discount is applied here, once, where the money is decided */
-    price: chargeFor(plan),
+    price: found.kind === 'adminpanel' ? String(plan.price || '0') : chargeFor(plan),
     listPrice: String(plan.price || ''),
-    offerPercent: offerFor(plan),
+    offerPercent: found.kind === 'adminpanel' ? 0 : offerFor(plan),
+    kind: found.kind,
     userId: ctx.userId,
     /* where to write back to. In a private chat it is the same number as the
        user id, which is why nothing missed it before - but an order settled
@@ -3458,6 +3492,15 @@ async function placeOrder(ctx, planId, clientName, renewId, opts) {
   b.orders.unshift(order);
   if (b.orders.length > 500) b.orders.length = 500;
   db.saveNow();
+  return order;
+}
+
+async function placeOrder(ctx, planId, clientName, renewId, opts) {
+  const b = bot();
+  const found = sellable(planId);
+  if (!found) return reply(ctx, 'این اشتراک دیگر موجود نیست.', backRow());
+  const plan = found.plan;
+  const order = newOrder(ctx, found, clientName, renewId, opts);
 
   const ways = payWays();
   // nothing is configured to take money, so it goes straight to the admin
@@ -3662,19 +3705,18 @@ async function settleGateway(order, how) {
   }
 
   order.status = 'delivered';
-  order.clientId = handed.client.id;
+  order.clientId = handed.client ? handed.client.id : order.clientId;
   db.saveNow();
 
-  await sendConfig(order.chatId || order.userId, handed.client,
-    '<b>پرداخت شما تایید شد ✅</b>', escapeHtml(order.planName));
+  await announceDelivery(order, handed, '<b>پرداخت شما تایید شد ✅</b>', escapeHtml(order.planName));
 
   await tellAdmin([
     '<b>فروش آنلاین</b>',
-    `اشتراک: ${escapeHtml(order.planName)}`,
+    `${order.kind === 'adminpanel' ? 'پنل ادمین' : 'اشتراک'}: ${escapeHtml(order.planName)}`,
     `مبلغ: ${escapeHtml(String(order.price))} ${escapeHtml(bot().currency)}`,
     ...buyerLines(order),
     '',
-    `کانفیگ تحویل شد: <code>${escapeHtml(handed.client.email)}</code>`
+    handed.panel ? `پنل ساخته شد: <code>${escapeHtml(handed.panel.name)}</code>` : `کانفیگ تحویل شد: <code>${escapeHtml(handed.client.email)}</code>`
   ].join('\n'));
 
   return { ok: true, delivered: true };
@@ -4059,10 +4101,7 @@ function openOrder(userId) {
  * A receipt arrived - a photo, a file, or a transaction hash typed out. Pass it
  * to the admin with the buyer spelled out, and the buttons to settle it.
  */
-async function takeReceipt(ctx, message) {
-  const order = openOrder(ctx.userId);
-  if (!order) return false;
-
+async function receiveReceipt(order, receipt) {
   const b = bot();
   order.status = 'pending';
   order.receiptAt = Date.now();
@@ -4072,42 +4111,61 @@ async function takeReceipt(ctx, message) {
    * Hand the config over now, check the receipt afterwards - unless the admin
    * has chosen to approve first, in which case the buyer is told to wait and
    * the config is made when approve is pressed. The admin's code overrides
-   * that for one order.
+   * that for one order. A reseller panel is always approved first: it is not a
+   * config that can be taken back with one tap.
    */
-  const instant = deliverySettings().instant || order.instant;
+  const instant = order.kind !== 'adminpanel' && (deliverySettings().instant || order.instant);
   const handed = instant ? await deliverOrder(order) : { ok: false, held: true };
-  if (handed.held) {
-    order.status = 'pending';
-    db.saveNow();
-    await send(ctx.chatId, [
-      'رسید شما دریافت شد ✅',
-      'پس از بررسی و تایید، کانفیگ همینجا برایتان ارسال می‌شود. لطفاً کمی صبر کنید 🙏'
-    ].join('\n'));
-  } else if (handed.ok) {
+  if (handed.ok) {
     order.status = 'delivered';
     order.clientId = handed.client.id;
-    db.saveNow();
+  } else if (!handed.held) {
+    order.error = handed.error;
+  }
+  db.saveNow();
+  await forwardReceipt(order, handed, receipt);
+  return handed;
+}
+
+async function takeReceipt(ctx, message) {
+  const order = openOrder(ctx.userId);
+  if (!order) return false;
+
+  const receipt = message.photo && message.photo.length
+    ? { photo: message.photo[message.photo.length - 1].file_id }
+    : message.document ? { document: message.document.file_id } : { text: message.text || '' };
+  const handed = await receiveReceipt(order, receipt);
+  if (handed.held) {
+    await send(ctx.chatId, [
+      'رسید شما دریافت شد ✅',
+      order.kind === 'adminpanel'
+        ? 'پس از بررسی و تایید، آدرس پنل شما همینجا برایتان ارسال می‌شود. لطفاً کمی صبر کنید 🙏'
+        : 'پس از بررسی و تایید، کانفیگ همینجا برایتان ارسال می‌شود. لطفاً کمی صبر کنید 🙏'
+    ].join('\n'));
+  } else if (handed.ok) {
     await sendConfig(ctx.chatId, handed.client,
       '<b>اشتراک شما آماده است ✅</b>',
       `${escapeHtml(order.planName)}\nرسید شما در حال بررسی است؛ در صورت تایید نشدن، اشتراک قطع می‌شود.`);
   } else {
-    order.status = 'pending';
-    order.error = handed.error;
-    db.saveNow();
     await send(ctx.chatId, 'رسید شما دریافت شد ✅\nپس از بررسی، کانفیگ همینجا برایتان ارسال می‌شود.');
   }
+  return true;
+}
 
+/** The receipt, with the buyer spelled out and the buttons to settle it. */
+async function forwardReceipt(order, handed, receipt) {
+  const b = bot();
   const admin = adminChat();
   if (!admin) return true;
   const caption = [
     '<b>رسید پرداخت</b>',
-    `اشتراک: ${escapeHtml(order.planName)}`,
+    `${order.kind === 'adminpanel' ? 'پنل ادمین' : 'اشتراک'}: ${escapeHtml(order.planName)}`,
     `مبلغ: ${escapeHtml(String(order.price))} ${escapeHtml(b.currency)}`,
     `روش: ${order.method === 'crypto' ? 'ارز دیجیتال' : order.method === 'card' ? 'کارت به کارت' : '-'}`,
     ...buyerLines(order),
     '',
     handed.held
-      ? '⏳ <b>منتظر تایید شماست.</b> با «تایید» کانفیگ ساخته و برای خریدار ارسال می‌شود.'
+      ? `⏳ <b>منتظر تایید شماست.</b> با «تایید» ${order.kind === 'adminpanel' ? 'پنل ساخته و آدرسش' : 'کانفیگ ساخته و'} برای خریدار ارسال می‌شود.`
       : handed.ok
         ? `کانفیگ همین حالا تحویل داده شد: <code>${escapeHtml(handed.client.email)}</code>${order.instant && !deliverySettings().instant ? ' (با کد تحویل فوری)' : ''}\nاگر رسید درست نبود، «رد» بزنید تا قطع شود.`
         : `تحویل خودکار انجام نشد: ${escapeHtml(handed.error || 'نامشخص')}`
@@ -4117,13 +4175,20 @@ async function takeReceipt(ctx, message) {
     { text: '✖️ رد', callback_data: `b:no:${order.id}` }
   ]];
 
-  if (message.photo && message.photo.length) {
+  if (receipt.upload) {
+    // a picture the Mini App sent: uploaded, since Telegram has never seen it
+    try {
+      await uploadPhoto(admin, 'receipt.jpg', receipt.upload.buffer, caption.slice(0, 1000), keys, receipt.upload.type);
+    } catch (err) {
+      await send(admin, `${caption}\n\n(عکس رسید ارسال نشد: ${escapeHtml(err.message)})`, keys);
+    }
+  } else if (receipt.photo) {
     // the last entry is the biggest size Telegram kept
-    await sendPhoto(admin, message.photo[message.photo.length - 1].file_id, caption, keys);
-  } else if (message.document) {
-    await sendDocument(admin, message.document.file_id, caption, keys);
+    await sendPhoto(admin, receipt.photo, caption, keys);
+  } else if (receipt.document) {
+    await sendDocument(admin, receipt.document, caption, keys);
   } else {
-    await send(admin, `${caption}\n\nمتن ارسالی:\n<code>${escapeHtml(message.text || '')}</code>`, keys);
+    await send(admin, `${caption}\n\nمتن ارسالی:\n<code>${escapeHtml(receipt.text || '')}</code>`, keys);
   }
   return true;
 }
@@ -4167,6 +4232,7 @@ async function cancelOrder(ctx, orderId) {
  * admin approving an order that could not be delivered then.
  */
 async function deliverOrder(order) {
+  if (order.kind === 'adminpanel') return deliverAdminPanel(order);
   const b = bot();
   const plan = b.plans.find((p) => p.id === order.planId);
   const selling = sellingInbounds();
@@ -4338,9 +4404,16 @@ async function approveOrder(ctx, orderId) {
   }
 
   order.status = 'done';
-  order.clientId = handed.client.id;
+  order.clientId = handed.client ? handed.client.id : order.clientId;
   db.saveNow();
 
+  if (handed.panel) {
+    await announceDelivery(order, handed, '<b>پنل ادمین شما آماده شد ✅</b>', escapeHtml(handed.plan.name));
+    return markHandled(ctx, '✅ تایید شد — پنل ساخته شد', [
+      `<b>✅ سفارش تایید شد</b> — ${escapeHtml(order.planName || '')}`,
+      `پنل <code>${escapeHtml(handed.panel.name)}</code> ساخته و آدرسش برای خریدار ارسال شد.`
+    ].join('\n'));
+  }
   await sendConfig(order.chatId || order.userId, handed.client,
     '<b>اشتراک شما آماده شد ✅</b>',
     `${escapeHtml(handed.plan.name)} · ${handed.plan.gb ? `${handed.plan.gb} گیگ` : 'نامحدود'} · ${handed.plan.days} روز`);
@@ -4380,6 +4453,11 @@ async function rejectOrder(ctx, orderId) {
   let cut = false;
   if (order.clientId) cut = await removeClient(order.clientId);
   db.saveNow();
+  if (order.panelId) {
+    /* a panel that was already opened (a gateway payment) is the admin's to
+       deal with on the Admins page - it is never deleted from a button */
+    await tellAdmin('⚠️ این سفارش پنل ادمین رد شد ولی پنلش از قبل ساخته شده بود. اگر لازم است، از صفحهٔ «نمایندگان» تعلیق یا حذفش کنید.').catch(() => {});
+  }
 
   await send(order.userId, [
     'پرداخت شما تایید نشد.',
@@ -4499,6 +4577,115 @@ async function gate(ctx, force) {
   return true;
 }
 
+/* ---------------------------- selling admin panels ----------------------- */
+
+/**
+ * The reseller panels the admin sells, made safe to read. Each is a name, a
+ * price, and what the buyer's panel starts with: credit, a per-gigabyte price
+ * (0 follows the panel-wide one) and the two switches an admin has.
+ */
+function adminSaleSettings() {
+  const a = bot().adminSale || {};
+  const plans = (Array.isArray(a.plans) ? a.plans : []).map((p) => ({
+    id: String(p.id || ''),
+    name: String(p.name || '').slice(0, 60),
+    price: String(p.price == null ? '' : p.price).replace(/[^\d.]/g, ''),
+    balance: Math.max(0, Number(p.balance) || 0),
+    pricePerGB: Math.max(0, Number(p.pricePerGB) || 0),
+    allowUnlimited: p.allowUnlimited === true,
+    unlimitedBalance: p.unlimitedBalance === true,
+    inboundIds: Array.isArray(p.inboundIds) ? p.inboundIds.map(String) : [],
+    enable: p.enable !== false
+  })).filter((p) => p.id && p.name);
+  return {
+    enable: a.enable === true,
+    inBot: a.inBot === true,
+    inMini: a.inMini !== false,
+    label: String(a.label || '🧑‍💼 پنل ادمین').slice(0, 30),
+    text: String(a.text || '').slice(0, 400),
+    plans
+  };
+}
+
+/** The address a reseller opens to make their account. */
+function panelAddress(slug) {
+  const s = db.settings;
+  const host = s.domain || s.serverIP || '';
+  if (!host) return `/${slug}/`;
+  const secure = !!((s.panelCertFile || s.certFile) && (s.panelKeyFile || s.keyFile));
+  const port = Number(s.panelPort) || 2087;
+  return `${secure ? 'https' : 'http'}://${host}:${port}/${slug}/`;
+}
+
+/**
+ * Open a reseller panel for a paid order. Done once: asked again for the same
+ * order it hands back the panel it already made, so a double tap on Approve
+ * cannot open two.
+ */
+async function deliverAdminPanel(order) {
+  const resellers = require('./reseller');
+  const a = adminSaleSettings();
+  const plan = a.plans.find((p) => p.id === order.planId);
+  if (!plan) return { ok: false, error: 'این پلن پنل ادمین پیدا نشد' };
+  if (order.panelId) {
+    const had = resellers.byId(order.panelId);
+    if (had) return { ok: true, plan, panel: { id: had.id, name: had.name, slug: had.slug, url: panelAddress(had.slug), balance: had.balance } };
+  }
+  const { CLIENT_PROTOCOLS } = require('./xray');
+  const live = (db.data.inbounds || []).filter((i) => i.enable !== false && CLIENT_PROTOCOLS.includes(i.protocol));
+  const chosen = plan.inboundIds.filter((id) => live.some((i) => i.id === id));
+  const ids = chosen.length ? chosen : live.map((i) => i.id);
+  if (!ids.length) return { ok: false, error: 'هیچ اینباند فعالی برای پنل ادمین وجود ندارد' };
+  const taken = new Set(resellers.all().map((r) => r.name));
+  const base = cleanName(order.clientName || order.name || order.username) || `admin-${String(order.id).slice(0, 4)}`;
+  let name = base;
+  let n = 2;
+  while (taken.has(name)) name = `${base}-${n++}`;
+  try {
+    const r = resellers.create({
+      name, inboundIds: ids, balance: plan.balance, pricePerGB: plan.pricePerGB,
+      allowUnlimited: plan.allowUnlimited, unlimitedBalance: plan.unlimitedBalance,
+      note: `خرید از ربات · @${order.username || order.userId}`
+    });
+    order.panelId = r.id;
+    db.saveNow();
+    return { ok: true, plan, panel: { id: r.id, name: r.name, slug: r.slug, url: panelAddress(r.slug), balance: r.balance } };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+}
+
+/** Tell the buyer, in the chat, that what they paid for is ready. */
+async function announceDelivery(order, handed, title, extra) {
+  const to = order.chatId || order.userId;
+  if (handed.panel) {
+    const cur = escapeHtml(String(bot().currency || ''));
+    return send(to, [
+      title,
+      '',
+      `🧑‍💼 <b>${escapeHtml(handed.panel.name)}</b>`,
+      handed.panel.balance ? `اعتبار اولیه: <b>${money(handed.panel.balance)}</b> ${cur}` : '',
+      '',
+      '🔗 <b>آدرس پنل شما</b>',
+      `<code>${escapeHtml(handed.panel.url)}</code>`,
+      '',
+      'این آدرس را باز کنید و نام کاربری و رمز دلخواهتان را بسازید. اولین نفری که آن را باز کند حساب را می‌سازد، پس آن را به کسی ندهید.'
+    ].filter((x) => x !== '').join('\n'));
+  }
+  return sendConfig(to, handed.client, title, extra);
+}
+
+/** The chat's list of admin panels for sale. */
+async function showAdminSale(ctx) {
+  const a = adminSaleSettings();
+  const plans = a.enable ? a.plans.filter((p) => p.enable) : [];
+  if (!plans.length) return reply(ctx, 'فعلاً پنل ادمینی برای فروش نیست.', backRow());
+  const cur = String(bot().currency || '').trim();
+  return reply(ctx, [`<b>${escapeHtml(a.label)}</b>`, a.text ? escapeHtml(a.text) : '', 'یکی را انتخاب کنید:'].filter(Boolean).join('\n\n'),
+    plans.map((p) => ([{ text: `${p.name}${p.price ? ` — ${money(p.price)} ${cur}` : ''}`.trim(), callback_data: `b:abuy:${p.id}` }]))
+      .concat(backRow()));
+}
+
 /* ------------------------------- the Mini App ---------------------------- */
 
 const MINI_SKINS = ['glass', 'flat', 'midnight', 'aurora', 'sunset', 'mono'];
@@ -4511,6 +4698,9 @@ function miniSettings() {
   const m = bot().miniapp || {};
   return {
     enable: m.enable === true,
+    /* the shop key among the bot's inline buttons; the menu button beside the
+       message box stays whenever the Mini App is on */
+    inline: m.inline !== false,
     title: String(m.title || '').slice(0, 40),
     welcome: String(m.welcome || '').slice(0, 240),
     button: String(m.button || '🛍 فروشگاه').slice(0, 24) || '🛍 فروشگاه',
@@ -4579,9 +4769,22 @@ function miniView(userId) {
   const t = trialSettings();
   const trial = m.trial && t.enable && (!t.oncePerUser || !hasTakenTrial(userId)) && sellingInbounds().length
     ? { mb: t.mb, days: t.days } : null;
+  const sale = adminSaleSettings();
+  const adminPanels = sale.enable && sale.inMini
+    ? {
+      label: sale.label, text: sale.text,
+      plans: sale.plans.filter((p) => p.enable).map((p) => ({
+        id: p.id, name: p.name, price: Number(p.price) || 0, balance: p.balance,
+        perGB: p.pricePerGB, unlimited: p.allowUnlimited
+      }))
+    }
+    : null;
   return {
     brand: m.title || b.brand || 'NexV', welcome: m.welcome, currency: cur,
-    configs, plans, trial, custom: m.plans && customOn() ? { per: pricePerGB(), minGB: customSettings().minGB } : null
+    configs, plans, trial, custom: m.plans && customOn() ? { per: pricePerGB(), minGB: customSettings().minGB, maxGB: customSettings().maxGB } : null,
+    adminPanels: adminPanels && adminPanels.plans.length ? adminPanels : null,
+    askName: accessSettings().chooseName,
+    canPay: payWays().length > 0
   };
 }
 
@@ -4624,6 +4827,247 @@ async function miniDo(user, action, arg) {
   return { ok: false, error: 'unknown action' };
 }
 
+/* ------------------- buying inside the Mini App, start to end ------------- */
+
+/**
+ * Everything a purchase needs, answered as data for the page instead of
+ * messages in the chat. The rules are the bot's own: the same orders, the same
+ * payment methods and details, the same receipt going to the admin, the same
+ * approval, the same delivery - only the screens are the page's.
+ */
+const MINI_ERR = (error) => ({ ok: false, error });
+
+function miniCtx(user) {
+  return {
+    chatId: user.id, userId: user.id, username: user.username || '',
+    name: user.first_name || user.username || '', isAdmin: isAdmin({ id: user.id, username: user.username })
+  };
+}
+
+/** The order, if it is this person's. */
+function miniOrderOf(user, id) {
+  const order = (bot().orders || []).find((o) => o.id === String(id || ''));
+  return order && String(order.userId) === String(user.id) ? order : null;
+}
+
+async function miniReady(user) {
+  if (!runtime.running) return 'ربات فعلاً روشن نیست.';
+  const ctx = miniCtx(user);
+  rememberUser(ctx);
+  if (await gate(ctx)) return 'اول در کانال عضو شوید؛ توضیح در چت ربات فرستاده شد.';
+  return '';
+}
+
+/** What a custom volume costs for each length on offer. */
+function miniQuote(gb) {
+  if (!customOn()) return MINI_ERR('خرید حجم دلخواه فعال نیست.');
+  const c = customSettings();
+  const n = Math.floor(Number(gb));
+  if (!Number.isFinite(n) || n <= 0) return MINI_ERR('یک عدد درست بفرستید.');
+  if (n < c.minGB) return MINI_ERR(`حداقل ${c.minGB} گیگابایت است.`);
+  if (c.maxGB && n > c.maxGB) return MINI_ERR(`حداکثر ${c.maxGB} گیگابایت است.`);
+  const per = pricePerGB();
+  const terms = offeredTerms().map((t) => {
+    const cost = planCost({ price: String(n * per + termAdd(t, n)), custom: true });
+    return { months: t.months, price: cost.now, was: cost.was, percent: cost.percent };
+  });
+  return { ok: true, gb: n, per, terms };
+}
+
+/** How the buyer can pay, as the page draws it. */
+function miniWays() {
+  return payWays().map((way) => ({
+    id: way,
+    label: way === 'gateway' ? (paygate.settings().label || '🌐 پرداخت آنلاین') : way === 'card' ? '💳 کارت به کارت' : '🪙 ارز دیجیتال'
+  }));
+}
+
+/** What an order says about itself. */
+function miniOrderView(order) {
+  const cut = order.method === 'gateway' ? paygate.commission() : 0;
+  return {
+    id: order.id, status: order.status, kind: order.kind || 'plan', name: order.planName,
+    price: Number(order.price) || 0, method: order.method || '',
+    payable: order.method === 'gateway' && cut ? paygate.chargeOf(order.price) : Number(order.price) || 0,
+    commission: cut,
+    ways: miniWays()
+  };
+}
+
+/** Start a purchase: a plan, a volume, or an admin panel. */
+async function miniOrder(user, body) {
+  const bad = await miniReady(user);
+  if (bad) return MINI_ERR(bad);
+  const ctx = miniCtx(user);
+  const m = miniSettings();
+  const renewId = String(body.renewId || '');
+  if (renewId && !clientsOf(user.id).some((c) => c.id === renewId)) return MINI_ERR('این کانفیگ پیدا نشد.');
+  let name = accessSettings().chooseName && !renewId ? cleanName(body.name) : '';
+  name = name ? uniqueName(name) : '';
+
+  let found = null;
+  if (body.kind === 'custom') {
+    if (!m.plans || !customOn()) return MINI_ERR('خرید حجم دلخواه فعال نیست.');
+    const q = miniQuote(body.gb);
+    if (!q.ok) return q;
+    const term = q.terms.find((t) => t.months === Number(body.months));
+    const real = offeredTerms().find((t) => t.months === Number(body.months));
+    if (!term || !real) return MINI_ERR('این مدت در دسترس نیست.');
+    if (!sellingInbounds().length) return MINI_ERR('اینباندی برای فروش تنظیم نشده است.');
+    found = { plan: buildCustomPlan(q.gb, real.months * DAYS_PER_MONTH, termAdd(real, q.gb)), kind: 'plan' };
+  } else if (body.kind === 'admin') {
+    const a = adminSaleSettings();
+    if (!a.enable || !a.inMini) return MINI_ERR('فروش پنل ادمین فعال نیست.');
+    found = sellable(String(body.planId || ''));
+    if (!found || found.kind !== 'adminpanel') return MINI_ERR('این پنل دیگر موجود نیست.');
+    name = cleanName(body.name);
+  } else {
+    if (!m.plans) return MINI_ERR('خرید فعلاً غیرفعال است.');
+    found = sellable(String(body.planId || ''));
+    if (!found || found.kind !== 'plan' || found.plan.custom || found.plan.enable === false) return MINI_ERR('این اشتراک دیگر موجود نیست.');
+  }
+  const order = newOrder(ctx, found, name, renewId, {});
+  const ways = payWays();
+  /* nothing set up to take money: it goes to the admin as a request, as in the chat */
+  if (!ways.length) {
+    order.status = 'pending';
+    db.saveNow();
+    await tellAdmin([
+      `<b>درخواست ${order.kind === 'adminpanel' ? 'پنل ادمین' : 'اشتراک'}</b>`,
+      escapeHtml(order.planName), ...buyerLines(order)
+    ].join('\n'), [[
+      { text: '✅ تایید', callback_data: `b:ok:${order.id}` }, { text: '✖️ رد', callback_data: `b:no:${order.id}` }
+    ]]).catch(() => {});
+    return { ok: true, order: miniOrderView(order), submitted: true };
+  }
+  return { ok: true, order: miniOrderView(order) };
+}
+
+/** Where to send the money, for the method picked. */
+async function miniPay(user, orderId, method) {
+  const order = miniOrderOf(user, orderId);
+  if (!order) return MINI_ERR('این سفارش پیدا نشد.');
+  if (order.status !== 'awaiting') return MINI_ERR('این سفارش دیگر منتظر پرداخت نیست.');
+  if (!payWays().includes(method)) return MINI_ERR('این روش پرداخت فعال نیست.');
+  const b = bot();
+  const pay = b.pay || {};
+  order.method = method;
+  order.status = 'awaiting';
+  db.saveNow();
+  const view = miniOrderView(order);
+  if (method === 'card') {
+    const card = pay.card || {};
+    return { ok: true, order: view, card: { number: String(card.number || ''), holder: String(card.holder || ''), note: String(card.note || '') } };
+  }
+  if (method === 'crypto') {
+    const crypto = pay.crypto || {};
+    return {
+      ok: true, order: view,
+      crypto: { note: String(crypto.note || ''), wallets: (crypto.wallets || []).filter((w) => w.address).map((w) => ({ asset: String(w.asset || 'USDT'), network: String(w.network || ''), address: String(w.address) })) }
+    };
+  }
+  let link;
+  try {
+    link = await paygate.createLink(order);
+  } catch (err) {
+    order.error = err.message;
+    db.saveNow();
+    await warnAdminAboutGateway(err.message);
+    return MINI_ERR('درگاه پرداخت در دسترس نیست. از روش دیگری پرداخت کنید یا کمی بعد دوباره تلاش کنید.');
+  }
+  order.payToken = link.token;
+  order.payRef = link.ref;
+  order.payUrl = link.url;
+  order.payAt = Date.now();
+  db.saveNow();
+  watchOrder(order.id);
+  return { ok: true, order: miniOrderView(order), gateway: { url: paygate.payUrlOf(link) } };
+}
+
+/** What was bought, for the page: the config with its link and QR, or the panel. */
+async function miniDelivered(order) {
+  if (order.panelId) {
+    const r = require('./reseller').byId(order.panelId);
+    if (r) return { panel: { name: r.name, url: panelAddress(r.slug), balance: r.balance } };
+  }
+  const client = order.clientId ? db.data.clients.find((c) => c.id === order.clientId) : null;
+  if (!client) return {};
+  const link = require('./routes/api').subUrl(client.subId);
+  let qr = '';
+  try { qr = `data:image/png;base64,${(await qrPng(link)).toString('base64')}`; } catch (_) { /* the link still copies */ }
+  const used = (client.up || 0) + (client.down || 0);
+  return {
+    config: {
+      id: client.id, name: client.email, link, qr,
+      used, quota: (client.totalGB || 0) * 1024 ** 3,
+      expiry: Number(client.expiryTime) || 0,
+      waiting: !client.expiryTime && client.startAfterFirstUse && client.expiryDays ? Number(client.expiryDays) : 0
+    }
+  };
+}
+
+const RECEIPT_TYPES = { 'image/jpeg': 1, 'image/png': 1, 'image/webp': 1 };
+
+/** The receipt: a picture or a typed transaction hash, on its way to the admin. */
+async function miniReceipt(user, orderId, body) {
+  const order = miniOrderOf(user, orderId);
+  if (!order) return MINI_ERR('این سفارش پیدا نشد.');
+  if (order.status !== 'awaiting' || !['card', 'crypto'].includes(order.method)) return MINI_ERR('برای این سفارش رسیدی لازم نیست.');
+  let receipt;
+  const photo = String((body && body.photo) || '');
+  if (photo) {
+    const m = /^data:([a-z\/]+);base64,([A-Za-z0-9+\/=]+)$/.exec(photo);
+    if (!m || !RECEIPT_TYPES[m[1]]) return MINI_ERR('عکس باید JPG، PNG یا WebP باشد.');
+    const buffer = Buffer.from(m[2], 'base64');
+    if (!buffer.length || buffer.length > 2.5 * 1024 * 1024) return MINI_ERR('عکس خالی است یا بیشتر از ۲٫۵ مگابایت است.');
+    receipt = { upload: { buffer, type: m[1] } };
+  } else {
+    const text = String((body && body.text) || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 300);
+    if (text.length < 6) return MINI_ERR('عکس رسید یا هش تراکنش را بفرستید.');
+    if (order.method !== 'crypto') return MINI_ERR('برای کارت به کارت، عکس رسید را بفرستید.');
+    receipt = { text };
+  }
+  const handed = await receiveReceipt(order, receipt);
+  const delivered = handed.ok ? await miniDelivered(order) : {};
+  if (handed.ok) {
+    // the chat gets its copy too, as it does when the receipt is sent there
+    announceDelivery(order, handed, '<b>اشتراک شما آماده است ✅</b>', `${escapeHtml(order.planName)}\nرسید شما در حال بررسی است؛ در صورت تایید نشدن، اشتراک قطع می‌شود.`).catch(() => {});
+  }
+  return Object.assign({ ok: true, order: miniOrderView(order), held: !!handed.held }, delivered);
+}
+
+/** Where an order stands - and, for an online payment, ask the gateway. */
+async function miniStatus(user, orderId) {
+  const order = miniOrderOf(user, orderId);
+  if (!order) return MINI_ERR('این سفارش پیدا نشد.');
+  const done = () => order.status === 'delivered' || order.status === 'done';
+  if (order.method === 'gateway' && !done() && order.payToken && Date.now() - (order.miniCheckedAt || 0) > 2500) {
+    order.miniCheckedAt = Date.now();
+    try { await settleGateway(order, 'mini'); } catch (_) { /* asked again on the next look */ }
+  }
+  const delivered = done() ? await miniDelivered(order) : {};
+  return Object.assign({ ok: true, order: miniOrderView(order) }, delivered);
+}
+
+async function miniCancel(user, orderId) {
+  const order = miniOrderOf(user, orderId);
+  if (order && order.status === 'awaiting') { order.status = 'cancelled'; db.saveNow(); }
+  return { ok: true };
+}
+
+/** The test config, from its own page in the Mini App. */
+async function miniTrial(user, name) {
+  const bad = await miniReady(user);
+  if (bad) return MINI_ERR(bad);
+  if (!miniSettings().trial) return MINI_ERR('کانفیگ تست فعال نیست.');
+  const block = trialBlock(user.id);
+  if (block) return MINI_ERR(block);
+  const out = await createTrial(miniCtx(user), cleanName(name));
+  if (!out.ok) return MINI_ERR(out.error);
+  announceDelivery({ chatId: user.id, userId: user.id }, { client: out.client }, '<b>کانفیگ تست شما آماده شد ✅</b>', `${out.t.mb} مگابایت · ${out.t.days} روز`).catch(() => {});
+  return Object.assign({ ok: true }, await miniDelivered({ clientId: out.client.id }));
+}
+
 /* ------------------------------ the dispatcher --------------------------- */
 
 /** Answer in place when the tap came from a button, otherwise send anew. */
@@ -4636,6 +5080,12 @@ async function act(ctx, action, value) {
   switch (action) {
     case 'screen': return showScreen(ctx, value || 'start');
     case 'plans': return showPlans(ctx);
+    case 'adminsale': return showAdminSale(ctx);
+    case 'abuy': {
+      const found = sellable(String(value || ''));
+      if (!found || found.kind !== 'adminpanel') return showAdminSale(ctx);
+      return placeOrder(ctx, found.plan.id, '', '');
+    }
     case 'configs': return showConfigs(ctx);
     /* the usage screen folded into the config list; an old button still works */
     case 'usage': return showConfigs(ctx);
@@ -5622,6 +6072,7 @@ function nextBackupAt() {
 module.exports = {
   bot, defaults, starterScreens, checkAdmin, migrateStarter, migrateUsageButton, migrateHelp, start, stop, status, whoAmI, resume,
   miniSettings, syncMiniApp, miniView, miniDo, MINI_SKINS,
+  miniQuote, miniOrder, miniPay, miniReceipt, miniStatus, miniCancel, miniTrial, adminSaleSettings, panelAddress,
   resetTrials, trialsTaken, repairOrphanClients, dateUndatedClients, customTerms, termAdd,
   /* the reward: its settings, where everybody stands, and the admin's view */
   rewardSettings, rewardPlan, rewardOn, rewardStanding, rewardRecord, rewardCode,

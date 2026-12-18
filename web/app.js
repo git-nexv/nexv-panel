@@ -1506,6 +1506,20 @@ function foldCards(box, memory) {
   });
 }
 
+/** Fold a card that has no heading of its own, giving it one first. */
+function foldTitled(card, title) {
+  if (!card || card.classList.contains('fold')) return card;
+  card.prepend(el('div', { class: 'between' }, [el('strong', { text: t(title) })]));
+  return foldCard(card);
+}
+
+/** Fold every card in `box` that has no heading, titled in order. */
+function foldUntitled(box, titles) {
+  [...box.children].filter((c) => c.classList.contains('card') && !c.classList.contains('fold')).forEach((c, i) => {
+    foldTitled(c, titles[Math.min(i, titles.length - 1)]);
+  });
+}
+
 /**
  * What is using the server, and what it could do without.
  *
@@ -3139,7 +3153,7 @@ async function renderInbounds(view) {
    * being an inbound at all: nothing listens for it, it is one of the real
    * ones wearing a different name.
    */
-  view.append(infoRowCard(), alertCard());
+  view.append(foldTitled(infoRowCard(), 'Info line'), foldTitled(alertCard(), 'Alert'));
 
   await loadProtocols();
   state.inbounds = await api.get('/inbounds');
@@ -7059,6 +7073,7 @@ async function renderSettings(view) {
   /* ---- Firewall ---- */
   renderFirewall(panels.Firewall);
   renderGuard(panels.DDoS);
+  for (const [tab, title] of [['General','General'],['Access','Access'],['Limits','Limits'],['Config names','Config names'],['TLS','TLS'],['Theme','Theme'],['Backup','Backup'],['Firewall','Firewall'],['DDoS','DDoS']]) foldUntitled(panels[tab], [title]);
 
   /* ---- Account and Logs: the pages they already were ---- */
   await renderAccount(panels.Account);
@@ -8137,7 +8152,7 @@ async function renderBot(view) {
    * untouched: they are still loaded, still saved, and still what the bot
    * shows; there is just no longer a tab for rewriting them.
    */
-  const { wrap, panels: topPanels } = tabbed(['Setup', 'Mini app', 'Plans', 'Reward', 'Message', 'Access user', 'Payment', 'Help', 'Channel', 'Orders', 'AI']);
+  const { wrap, panels: topPanels } = tabbed(['Setup', 'Mini app', 'Admin panels', 'Plans', 'Reward', 'Message', 'Access user', 'Payment', 'Help', 'Channel', 'Orders', 'AI']);
   /* everything to do with the plans is one tab with a strip of its own: the
      list itself, the sale, the test config and buying by the gigabyte */
   const planTabs = tabbed(['Plans', 'Offer', 'Test config', 'Manual plan']);
@@ -9684,6 +9699,10 @@ async function renderBot(view) {
     switchFor(mini, 'plans', 'Show the plans and let people buy'),
     switchFor(mini, 'trial', 'Offer the test config')
   ]));
+  miniForm.append(el('div', { class: 'field full' }, [
+    switchFor(mini, 'inline', 'Put the shop button among the bot’s inline buttons'),
+    el('div', { class: 'hint', text: 'On: the first button on the bot’s start menu opens the shop. Off: that button is not there, and the shop is opened only from the menu button Telegram puts beside the message box.' })
+  ]));
 
   const addressLine = miniInfo.url
     ? el('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px' }, [
@@ -9759,6 +9778,89 @@ async function renderBot(view) {
     el('div', { class: 'section-title', style: 'margin-top:18px', text: 'Preview' }),
     el('div', { class: 'mini-phone' }, [phone]),
     el('div', { class: 'row', style: 'margin-top:12px' }, [el('button', { class: 'btn primary', text: 'Save', onclick: saveMini })])
+  ]));
+
+  /* ---- Admin panels: selling reseller panels from the bot and the Mini app ---- */
+  const sale = draft.adminSale = JSON.parse(JSON.stringify(Object.assign(
+    { enable: false, inBot: false, inMini: true, label: '🧑‍💼 پنل ادمین', text: '', plans: [] }, data.adminSale || {}
+  )));
+  const saleInbounds = (data.adminSale && data.adminSale.inbounds) || [];
+  const saveSale = async () => {
+    try {
+      const out = await api.put('/bot', { adminSale: { enable: sale.enable, inBot: sale.inBot, inMini: sale.inMini, label: sale.label, text: sale.text, plans: sale.plans } });
+      if (out.adminSale) sale.plans = JSON.parse(JSON.stringify(out.adminSale.plans));
+      drawSalePlans();
+      toast('Saved');
+    } catch (err) { toast(err.message, 'err'); }
+  };
+
+  const saleForm = el('div', { class: 'form-grid' });
+  formField(saleForm, 'Button text', bindTo(sale, 'label', el('input', { value: sale.label, maxlength: 30 })), { hint: 'Used on the bot’s menu button and as the title of the Mini app page.' });
+  formField(saleForm, 'Short description', bindTo(sale, 'text', el('input', { value: sale.text, maxlength: 400 })), { full: true, hint: 'Shown above the plans. Optional.' });
+  saleForm.append(el('div', { class: 'field full' }, [
+    switchFor(sale, 'inMini', 'Show it in the Mini app', true),
+    switchFor(sale, 'inBot', 'Show it as a button on the bot’s start menu')
+  ]));
+
+  panels['Admin panels'].append(el('div', { class: 'card' }, [
+    el('div', { class: 'between', style: 'margin-bottom:12px' }, [
+      el('strong', { text: '🧑‍💼 Sell admin panels' }), switchFor(sale, 'enable', 'On')
+    ]),
+    el('div', { class: 'hint', style: 'margin-bottom:14px', text: 'Let people buy a reseller panel of their own. They pay like any other order (card, crypto or the gateway); when you approve - or the gateway confirms - the panel is made and its address is sent to them, in the Mini app and in the chat. Whoever opens that address first makes the username and password.' }),
+    saleForm,
+    el('div', { class: 'row', style: 'margin-top:12px' }, [el('button', { class: 'btn primary', text: 'Save', onclick: saveSale })])
+  ]));
+
+  const salePlansBox = el('div', { class: 'stack' });
+  const drawSalePlans = () => {
+    salePlansBox.innerHTML = '';
+    if (!sale.plans.length) salePlansBox.append(el('div', { class: 'hint', text: 'No admin-panel plans yet. Add one.' }));
+    sale.plans.forEach((plan, index) => {
+      const grid = el('div', { class: 'form-grid' });
+      formField(grid, 'Name', bindTo(plan, 'name', el('input', { value: plan.name || '', maxlength: 60 })));
+      formField(grid, 'Price', numField(plan.price || '', { onInput: (n) => { plan.price = String(n || ''); } }), { hint: 'What the buyer pays. 0 or empty is free.' });
+      formField(grid, 'Starting credit', numField(plan.balance || 0, { onInput: (n) => { plan.balance = Math.max(0, n); } }), { hint: 'Credit the new panel starts with, spent as it sells.' });
+      formField(grid, 'Price per GB for them', numField(plan.pricePerGB || 0, { onInput: (n) => { plan.pricePerGB = Math.max(0, n); } }), { hint: '0 follows the panel-wide price.' });
+      grid.append(el('div', { class: 'field full' }, [
+        switchFor(plan, 'allowUnlimited', 'May make unlimited-traffic clients'),
+        switchFor(plan, 'unlimitedBalance', 'Free - never charged')
+      ]));
+      const chips = el('div', { class: 'chips' });
+      for (const inb of saleInbounds) {
+        const box = el('input', { type: 'checkbox', value: inb.id });
+        box.checked = (plan.inboundIds || []).includes(inb.id);
+        box.addEventListener('change', () => {
+          const set = new Set(plan.inboundIds || []);
+          if (box.checked) set.add(inb.id); else set.delete(inb.id);
+          plan.inboundIds = [...set];
+        });
+        chips.append(el('label', {}, [box, inb.label]));
+      }
+      formField(grid, 'Inbounds', saleInbounds.length ? chips : el('div', { class: 'hint', text: 'No inbounds that take clients yet.' }), { full: true, hint: 'The inbounds every client of this panel goes on. None ticked means all of them.' });
+      salePlansBox.append(el('div', { class: 'card soft' }, [
+        el('div', { class: 'between', style: 'margin-bottom:10px' }, [
+          el('strong', { text: plan.name || `Plan ${index + 1}` }),
+          el('div', { class: 'row', style: 'gap:8px;align-items:center' }, [
+            switchFor(plan, 'enable', 'On', true),
+            el('button', { class: 'btn icon danger', title: 'Remove', html: icon('trash'), onclick: () => { sale.plans.splice(index, 1); drawSalePlans(); } })
+          ])
+        ]),
+        grid
+      ]));
+    });
+    hydrateIcons(salePlansBox);
+  };
+  drawSalePlans();
+  panels['Admin panels'].append(el('div', { class: 'card' }, [
+    el('div', { class: 'between', style: 'margin-bottom:12px' }, [
+      el('strong', { text: 'Admin-panel plans' }),
+      el('button', { class: 'btn', html: `${icon('plus')} ${t('Add a plan')}`, onclick: () => {
+        sale.plans.push({ id: (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : String(Date.now()), name: '', price: '', balance: 0, pricePerGB: 0, allowUnlimited: false, unlimitedBalance: false, inboundIds: [], enable: true });
+        drawSalePlans();
+      } })
+    ]),
+    salePlansBox,
+    el('div', { class: 'row', style: 'margin-top:12px' }, [el('button', { class: 'btn primary', text: 'Save', onclick: saveSale })])
   ]));
 
   /* every option is closed until it is wanted, so the page is a list of

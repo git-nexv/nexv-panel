@@ -32,7 +32,7 @@
     document.documentElement.dir = lang === 'en' ? 'ltr' : 'rtl';
     document.body.dir = lang === 'en' ? 'ltr' : 'rtl';
   }
-  var ICONS = {"dashboard": "<path d=\"M3 13h8V3H3v10Zm0 8h8v-6H3v6Zm10 0h8V11h-8v10Zm0-18v6h8V3h-8Z\"/>", "clients": "<path d=\"M16 11a4 4 0 1 0-4-4 4 4 0 0 0 4 4Zm-8 1a3 3 0 1 0-3-3 3 3 0 0 0 3 3Zm0 2c-2.7 0-6 1.3-6 3.5V20h8v-2.5c0-1 .5-2 1.4-2.8A11 11 0 0 0 8 14Zm8 0c-3 0-8 1.5-8 4.2V20h16v-1.8C24 15.5 19 14 16 14Z\"/>", "wallet": "<path d=\"M3 6a3 3 0 0 1 3-3h11v2H6a1 1 0 0 0 0 2h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V6Zm13 6a2 2 0 1 0 0 4h5v-4h-5Z\"/>"};
+  var ICONS = {"dashboard": "<path d=\"M3 13h8V3H3v10Zm0 8h8v-6H3v6Zm10 0h8V11h-8v10Zm0-18v6h8V3h-8Z\"/>", "clients": "<path d=\"M16 11a4 4 0 1 0-4-4 4 4 0 0 0 4 4Zm-8 1a3 3 0 1 0-3-3 3 3 0 0 0 3 3Zm0 2c-2.7 0-6 1.3-6 3.5V20h8v-2.5c0-1 .5-2 1.4-2.8A11 11 0 0 0 8 14Zm8 0c-3 0-8 1.5-8 4.2V20h16v-1.8C24 15.5 19 14 16 14Z\"/>", "wallet": "<path d=\"M3 6a3 3 0 0 1 3-3h11v2H6a1 1 0 0 0 0 2h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V6Zm13 6a2 2 0 1 0 0 4h5v-4h-5Z\"/>", "admins": "<path d=\"M12 12a4 4 0 1 0-4-4 4 4 0 0 0 4 4Zm-7 8v-1c0-2.7 4.5-4 7-4s7 1.3 7 4v1H5Zm14.5-9.5 1.2 2.4 2.6.4-1.9 1.8.5 2.6-2.4-1.3-2.4 1.3.5-2.6-1.9-1.8 2.6-.4 1.2-2.4Z\"/>", "copy": "<path d=\"M8 4h10a2 2 0 0 1 2 2v10h-2V6H8V4ZM5 8h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2Z\"/>"};
   function svg(name, size) {
     return '<svg viewBox="0 0 24 24" width="' + (size || 22) + '" height="' + (size || 22) + '" fill="currentColor" aria-hidden="true">' + (ICONS[name] || '') + '</svg>';
   }
@@ -130,7 +130,12 @@
         { id: 'p2', name: tx('سه ماهه ۱۰۰ گیگ', '3 months, 100 GB'), gb: 100, days: 90, price: 315000, was: 350000, percent: 10 },
         { id: 'p3', name: tx('شش ماهه ۲۰۰ گیگ', '6 months, 200 GB'), gb: 200, days: 180, price: 540000, was: 0, percent: 0 }
       ],
-      custom: { per: 4000, minGB: 1 }
+      custom: { per: 4000, minGB: 1, maxGB: 0 },
+      askName: true,
+      adminPanels: { label: tx('پنل ادمین', 'Admin panel'), text: tx('پنل فروش اختصاصی خودتان را داشته باشید.', 'Run a shop of your own.'), plans: [
+        { id: 'a1', name: tx('پنل ادمین پایه', 'Starter admin panel'), price: 500000, balance: 300000, perGB: 3000, unlimited: false },
+        { id: 'a2', name: tx('پنل ادمین حرفه‌ای', 'Pro admin panel'), price: 1500000, balance: 1200000, perGB: 2500, unlimited: true }
+      ] }
     };
   }
 
@@ -147,15 +152,85 @@
     });
   }
 
-  function act(action, extra) {
-    if (PREVIEW) return toast(tx('این فقط پیش‌نمایش است', 'This is only a preview'));
-    api('do', Object.assign({ action: action }, extra || {})).then(function (out) {
-      if (!out.ok) return toast(out.error || tx('انجام نشد', 'It did not work'), true);
-      toast(out.gated
-        ? tx('اول در کانال عضو شوید؛ توضیح در چت ربات است 👇', 'Join the channel first - the details are in the bot chat 👇')
-        : tx('ادامه در چت ربات 👇', 'Carry on in the bot chat 👇'));
-      setTimeout(function () { tgEvent('web_app_close'); }, 1000);
-    }).catch(function (e) { toast(e.message, true); });
+  /* ---- buying, start to end, on these pages ---- */
+  var flow = null;       // the purchase being made, or null
+  var poller = 0;
+
+  function stopPoll() { clearInterval(poller); poller = 0; }
+  function leaveFlow() { stopPoll(); flow = null; }
+  function busy(btn, on) { if (btn) { btn.disabled = !!on; btn.classList.toggle('loading', !!on); } }
+  function call(path, body, btn) {
+    if (PREVIEW) { toast(tx('این فقط پیش‌نمایش است', 'This is only a preview')); return Promise.reject(new Error('preview')); }
+    busy(btn, true);
+    return api(path, body).then(function (o) { busy(btn, false); if (o && o.ok === false) throw new Error(o.error || tx('انجام نشد', 'It did not work')); return o; },
+      function (e) { busy(btn, false); throw e; });
+  }
+  function fail(e) { if (e && e.message !== 'preview') toast(e.message, true); }
+
+  function startBuy(plan, kind) {
+    flow = { screen: 'name', kind: kind || 'plan', plan: plan, renew: kind === 'admin' ? null : renew };
+    draw(); window.scrollTo(0, 0);
+  }
+
+  function createOrder() {
+    var f = flow;
+    var body = f.kind === 'custom' ? { kind: 'custom', gb: f.gb, months: f.months } : f.kind === 'admin' ? { kind: 'admin', planId: f.plan.id } : { kind: 'plan', planId: f.plan.id };
+    if (f.renew) body.renewId = f.renew.id;
+    if (f.name) body.name = f.name;
+    return call('order', body, f.btn).then(function (o) {
+      f.order = o.order;
+      if (o.submitted) { f.screen = 'wait'; f.held = true; return draw(); }
+      if (o.order.ways.length === 1) return choosePay(o.order.ways[0].id);
+      f.screen = 'method'; draw();
+    }).catch(fail);
+  }
+
+  function choosePay(method) {
+    var f = flow;
+    return call('pay', { orderId: f.order.id, method: method }, f.btn).then(function (o) {
+      f.order = o.order; f.pay = o;
+      if (o.gateway) { f.screen = 'gateway'; startPoll(); } else f.screen = method;
+      draw(); window.scrollTo(0, 0);
+    }).catch(fail);
+  }
+
+  function showDone(o) {
+    stopPoll();
+    flow.screen = 'done'; flow.result = o; draw(); window.scrollTo(0, 0);
+  }
+
+  function startPoll() {
+    stopPoll();
+    var f = flow;
+    var look = function () {
+      if (flow !== f) return stopPoll();
+      api('status', { orderId: f.order.id }).then(function (o) {
+        if (flow !== f || !o.order) return;
+        f.order = o.order;
+        if (o.order.status === 'delivered' || o.order.status === 'done') showDone(o);
+        else if (o.order.status === 'rejected' || o.order.status === 'cancelled') { stopPoll(); toast(tx('این سفارش بسته شد', 'This order was closed'), true); leaveFlow(); draw(); }
+      }).catch(function () { /* looked again shortly */ });
+    };
+    poller = setInterval(look, 3500);
+  }
+
+  /* a picture, made small enough to send: the phone's own is several
+     megabytes and the receipt only has to be readable */
+  function shrink(file, done) {
+    var url = URL.createObjectURL(file);
+    var img = new Image();
+    img.onload = function () {
+      var max = 1500; var k = Math.min(1, max / Math.max(img.width, img.height));
+      var c = document.createElement('canvas');
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      var q = 0.85; var out = c.toDataURL('image/jpeg', q);
+      while (out.length * 0.75 > 2.3 * 1024 * 1024 && q > 0.35) { q -= 0.15; out = c.toDataURL('image/jpeg', q); }
+      done(out);
+    };
+    img.onerror = function () { URL.revokeObjectURL(url); toast(tx('این عکس باز نشد', 'That picture would not open'), true); };
+    img.src = url;
   }
 
   /* how long is left, said in the chosen language */
@@ -220,7 +295,7 @@
         ]),
         h('button', {
           class: 'btn primary', text: renew ? tx('تمدید با این', 'Renew with this') : tx('خرید', 'Buy'),
-          onclick: function () { act('buy', { planId: p.id, renewId: renew ? renew.id : undefined }); }
+          onclick: function () { startBuy(p, 'plan'); }
         })
       ])
     ]);
@@ -242,7 +317,7 @@
     if (data.trial) {
       kids.push(h('section', { class: 'card' }, [h('div', { class: 'mini-row' }, [
         h('div', {}, [h('div', { class: 'mini-name', text: tx('🎁 کانفیگ تست رایگان', '🎁 Free test config') }), h('div', { class: 'faint', text: data.trial.mb + tx(' مگابایت · ', ' MB · ') + data.trial.days + tx(' روز', ' day(s)') })]),
-        h('button', { class: 'btn primary', text: tx('دریافت', 'Get it'), onclick: function () { act('trial'); } })
+        h('button', { class: 'btn primary', text: tx('دریافت', 'Get it'), onclick: function () { flow = { screen: 'trial' }; draw(); window.scrollTo(0, 0); } })
       ])]));
     }
     if (data.plans.length) {
@@ -280,9 +355,250 @@
     if (data.custom) {
       kids.push(h('section', { class: 'card' }, [h('div', { class: 'mini-row' }, [
         h('div', {}, [h('div', { class: 'mini-name', text: tx('🎚 حجم و زمان دلخواه', '🎚 Your own size and time') }), h('div', { class: 'faint', text: tx('هر گیگ ', 'Per GB ') + money(data.custom.per) + ' ' + data.currency })]),
-        h('button', { class: 'btn', text: tx('انتخاب', 'Choose'), onclick: function () { act('custom', { renewId: renew ? renew.id : undefined }); } })
+        h('button', { class: 'btn', text: tx('انتخاب', 'Choose'), onclick: function () { flow = { screen: 'custom', kind: 'custom', renew: renew }; draw(); window.scrollTo(0, 0); } })
       ])]));
     }
+    return kids;
+  }
+
+
+  /* ---- the purchase screens ---- */
+  function backTo(label, fn) {
+    return h('button', { class: 'btn ghost mini-back', text: '‹ ' + label, onclick: fn });
+  }
+  function leave() { leaveFlow(); draw(); window.scrollTo(0, 0); }
+  function leaveAndCancel() {
+    if (flow && flow.order && flow.order.status === 'awaiting' && !PREVIEW) api('cancel', { orderId: flow.order.id }).catch(function () {});
+    leave();
+  }
+  function titleOf(f) { return f.kind === 'custom' ? tx('حجم دلخواه', 'Custom size') : f.plan ? f.plan.name : ''; }
+  function sumLine(f) {
+    var o = f.order;
+    return h('section', { class: 'card' }, [
+      h('div', { class: 'mini-row' }, [
+        h('div', { class: 'mini-name', text: (o && o.name) || titleOf(f) }),
+        o ? h('div', { class: 'mini-price' }, [h('b', { dir: 'ltr', text: money(o.price) }), h('span', { class: 'faint', text: data.currency })]) : null
+      ]),
+      o && o.method === 'gateway' && o.commission ? h('div', { class: 'faint', style: 'margin-top:8px', text: tx('کارمزد درگاه ', 'Gateway fee ') + o.commission + '٪ · ' + tx('مبلغ قابل پرداخت ', 'To pay ') + money(o.payable) + ' ' + data.currency }) : null
+    ]);
+  }
+  function copyRow(label, value) {
+    return h('div', { class: 'mini-copy' }, [
+      h('div', {}, [h('div', { class: 'faint', text: label }), h('div', { class: 'mono', dir: 'ltr', text: value })]),
+      h('button', { class: 'btn icon ghost', title: tx('کپی', 'Copy'), html: svg('copy', 18), onclick: function () { copy(value); } })
+    ]);
+  }
+
+  /* what to call it - asked here, on the page, when the shop asks it at all */
+  function screenName(f) {
+    var needs = f.kind === 'admin' || (data.askName && !f.renew);
+    var input = h('input', { type: 'text', maxlength: 32, autocomplete: 'off', placeholder: f.kind === 'admin' ? tx('نام پنل (اختیاری)', 'Panel name (optional)') : tx('مثلاً گوشی علی', 'for example my-phone'), value: f.name || '' });
+    input.addEventListener('input', function () { f.name = input.value; });
+    var go = h('button', { class: 'btn primary', text: tx('ادامه', 'Continue'), onclick: function () { f.btn = go; createOrder(); } });
+    f.btn = go;
+    var kids = [backTo(tx('بازگشت', 'Back'), leave), sumLine(f)];
+    if (needs) kids.push(h('section', { class: 'card mini-form' }, [h('label', { text: f.kind === 'admin' ? tx('اسم پنل', 'Panel name') : tx('یک نام برای کانفیگ', 'A name for your config') }), input, h('div', { class: 'hint', text: tx('فارسی یا انگلیسی، هرطور دوست دارید.', 'Persian or English, as you like.') })]));
+    kids.push(go);
+    if (!needs) setTimeout(function () { if (flow === f && f.screen === 'name' && !f.started) { f.started = true; createOrder(); } }, 0);
+    return kids;
+  }
+
+  /* a volume of your own: type the gigabytes, then pick how long */
+  function screenCustom(f) {
+    var c = data.custom;
+    var input = h('input', { type: 'number', inputmode: 'numeric', min: c.minGB || 1, placeholder: tx('چند گیگابایت؟', 'How many GB?'), value: f.gb || '' });
+    var box = h('div', { class: 'mini-stack' });
+    var timer = 0;
+    var quote = function () {
+      var n = Math.floor(Number(input.value));
+      f.gb = n; box.innerHTML = '';
+      if (!n) return;
+      api('quote', { gb: n }).then(function (q) {
+        if (flow !== f || Math.floor(Number(input.value)) !== n) return;
+        box.innerHTML = '';
+        if (q.ok === false) return box.append(h('div', { class: 'hint bad-text', text: q.error }));
+        f.terms = q.terms;
+        q.terms.forEach(function (t) {
+          box.append(h('button', { class: 'card mini-term', onclick: function () { f.months = t.months; f.screen = 'name'; f.started = false; draw(); } }, [
+            h('span', { class: 'mini-name', text: t.months === 1 ? tx('۱ ماهه', '1 month') : t.months + tx(' ماهه', ' months') }),
+            h('span', { class: 'mini-price' }, [h('b', { dir: 'ltr', text: money(t.price) }), h('span', { class: 'faint', text: data.currency }), t.was ? h('s', { dir: 'ltr', text: money(t.was) }) : null])
+          ]));
+        });
+      }).catch(function () { /* typed again */ });
+    };
+    input.addEventListener('input', function () { clearTimeout(timer); timer = setTimeout(quote, 280); });
+    if (f.gb) setTimeout(quote, 0);
+    return [backTo(tx('بازگشت', 'Back'), leave),
+      h('section', { class: 'card mini-form' }, [
+        h('div', { class: 'mini-name', text: tx('🎚 حجم و زمان دلخواه', '🎚 Your own size and time') }),
+        h('div', { class: 'faint', text: tx('هر گیگ ', 'Per GB ') + money(c.per) + ' ' + data.currency + (c.minGB ? ' · ' + tx('حداقل ', 'min ') + c.minGB + tx(' گیگ', ' GB') : '') + (c.maxGB ? ' · ' + tx('حداکثر ', 'max ') + c.maxGB : '') }),
+        input]),
+      box];
+  }
+
+  function screenMethod(f) {
+    var kids = [backTo(tx('انصراف', 'Cancel'), leaveAndCancel), sumLine(f), h('h2', { text: tx('پرداخت را چطور انجام می‌دهید؟', 'How would you like to pay?') })];
+    f.order.ways.forEach(function (w) {
+      kids.push(h('button', { class: 'card mini-term', onclick: function () { f.btn = null; choosePay(w.id); } }, [h('span', { class: 'mini-name', text: w.label })]));
+    });
+    return kids;
+  }
+
+  /* card or crypto: where to send it, then the receipt */
+  function screenReceipt(f, method) {
+    var kids = [backTo(tx('انصراف', 'Cancel'), leaveAndCancel), sumLine(f)];
+    var pay = f.pay;
+    if (method === 'card') {
+      kids.push(h('section', { class: 'card mini-stack' }, [
+        h('div', { class: 'mini-name', text: '💳 ' + tx('کارت به کارت', 'Card to card') }),
+        copyRow(tx('شماره کارت', 'Card number'), pay.card.number),
+        pay.card.holder ? h('div', {}, [h('span', { class: 'faint', text: tx('به نام ', 'Name ') }), h('b', { text: pay.card.holder })]) : null,
+        pay.card.note ? h('div', { class: 'hint', text: pay.card.note }) : null
+      ]));
+    } else {
+      kids.push(h('section', { class: 'card mini-stack' }, [h('div', { class: 'mini-name', text: '🪙 ' + tx('ارز دیجیتال', 'Crypto') })].concat(
+        pay.crypto.wallets.map(function (w) { return copyRow(w.asset + (w.network ? ' · ' + w.network : ''), w.address); }),
+        pay.crypto.note ? [h('div', { class: 'hint', text: pay.crypto.note })] : [])));
+    }
+    var picked = null;
+    var preview = h('img', { class: 'mini-shot', alt: '' });
+    preview.hidden = true;
+    var file = h('input', { type: 'file', accept: 'image/*', hidden: true });
+    var hash = method === 'crypto' ? h('input', { type: 'text', dir: 'ltr', placeholder: tx('یا هش تراکنش', 'or the transaction hash'), autocomplete: 'off' }) : null;
+    var send = h('button', { class: 'btn primary', text: tx('ارسال رسید', 'Send the receipt') });
+    file.addEventListener('change', function () {
+      if (!file.files || !file.files[0]) return;
+      shrink(file.files[0], function (dataUrl) { picked = dataUrl; preview.src = dataUrl; preview.hidden = false; });
+    });
+    send.addEventListener('click', function () {
+      var body = { orderId: f.order.id };
+      if (picked) body.photo = picked; else if (hash && hash.value.trim()) body.text = hash.value.trim();
+      else return toast(method === 'card' ? tx('اول عکس رسید را انتخاب کنید', 'Choose the receipt picture first') : tx('عکس رسید یا هش تراکنش را بدهید', 'Add the receipt picture or the hash'), true);
+      call('receipt', body, send).then(function (o) {
+        f.order = o.order;
+        if (o.config || o.panel) showDone(o); else { f.screen = 'wait'; f.held = true; draw(); window.scrollTo(0, 0); startPoll(); }
+      }).catch(fail);
+    });
+    kids.push(h('section', { class: 'card mini-stack' }, [
+      h('div', { class: 'mini-name', text: '📸 ' + tx('رسید پرداخت', 'Payment receipt') }),
+      h('div', { class: 'hint', text: tx('بعد از واریز، عکس رسید را اینجا بفرستید تا بررسی شود.', 'After you have paid, send the receipt here to be checked.') }),
+      h('button', { class: 'btn', text: tx('انتخاب عکس', 'Choose a picture'), onclick: function () { file.click(); } }),
+      file, preview, hash, send
+    ]));
+    return kids;
+  }
+
+  function screenGateway(f) {
+    return [backTo(tx('انصراف', 'Cancel'), leaveAndCancel), sumLine(f),
+      h('section', { class: 'card mini-stack' }, [
+        h('div', { class: 'mini-name', text: '🌐 ' + tx('پرداخت آنلاین', 'Online payment') }),
+        h('div', { class: 'hint', text: tx('روی «پرداخت» بزنید و در صفحهٔ درگاه پرداخت را انجام دهید. بعد برگردید اینجا؛ خودکار بررسی می‌شود.', 'Tap Pay, pay on the gateway page, then come back here - it is checked by itself.') }),
+        h('button', { class: 'btn primary', text: tx('پرداخت', 'Pay') + ' · ' + money(f.order.payable) + ' ' + data.currency, onclick: function () { openLink(f.pay.gateway.url); } }),
+        h('button', { class: 'btn', text: tx('پرداخت کردم', 'I have paid'), onclick: function (e) {
+          var b2 = e.currentTarget; busy(b2, true);
+          api('status', { orderId: f.order.id }).then(function (o) {
+            busy(b2, false); if (flow !== f) return;
+            f.order = o.order;
+            if (o.order.status === 'delivered' || o.order.status === 'done') showDone(o);
+            else toast(tx('هنوز پرداختی دیده نشده؛ چند لحظه بعد دوباره امتحان کنید.', 'No payment seen yet - try again in a moment.'));
+          }).catch(function (er) { busy(b2, false); fail(er); });
+        } }),
+        h('div', { class: 'faint', text: tx('در حال بررسی خودکار…', 'Checking by itself…') })
+      ])];
+  }
+
+  function screenWait(f) {
+    return [h('section', { class: 'card mini-note' }, [
+      h('div', { class: 'mini-big', text: '✅' }),
+      h('div', { class: 'mini-name', text: tx('رسید شما دریافت شد', 'Your receipt was received') }),
+      h('div', { class: 'hint', text: f.kind === 'admin' ? tx('بعد از تأیید، آدرس پنل شما همین‌جا نشان داده می‌شود.', 'Once it is approved, your panel address shows here.') : tx('بعد از تأیید، کانفیگ شما همین‌جا نشان داده می‌شود. این صفحه را باز نگه دارید یا بعداً به «اشتراک‌ها» بروید.', 'Once it is approved your config shows here. Keep this open, or find it later under Subscriptions.') }),
+      h('button', { class: 'btn', style: 'margin-top:14px', text: tx('بازگشت به خانه', 'Back to Home'), onclick: function () { leave(); if (!PREVIEW) load(); go('home'); } })
+    ])];
+  }
+
+  function configResult(c) {
+    var pct = c.quota ? Math.min(100, (c.used / c.quota) * 100) : 0;
+    return h('section', { class: 'card mini-stack' }, [
+      h('div', { class: 'mini-name', text: c.name }),
+      c.qr ? h('img', { class: 'mini-qr', src: c.qr, alt: 'QR' }) : null,
+      h('div', { class: 'bar' }, [h('i', { style: 'width:' + Math.max(c.quota ? 2 : 100, pct) + '%' })]),
+      h('div', { class: 'mini-figs' }, [h('span', {}, [c.quota ? [tx('حجم ', 'Data '), h('b', { dir: 'ltr', text: bytes(c.quota) })] : tx('نامحدود', 'Unlimited')].flat()), h('span', {}, ['⏳ ', h('b', { text: leftText(c) })])]),
+      h('div', { class: 'mini-actions' }, [
+        h('button', { class: 'btn primary', text: tx('کپی لینک اشتراک', 'Copy subscription link'), onclick: function () { copy(c.link); } }),
+        h('button', { class: 'btn', text: tx('صفحهٔ اشتراک', 'Subscription page'), onclick: function () { openLink(c.link); } })
+      ]),
+      h('div', { class: 'hint', text: tx('این لینک را در برنامه‌تان به‌عنوان Subscription اضافه کنید.', 'Add this link to your app as a Subscription.') })
+    ]);
+  }
+
+  function screenDone(f) {
+    var r = f.result || {};
+    var kids = [h('section', { class: 'card mini-note' }, [
+      h('div', { class: 'mini-big', text: '🎉' }),
+      h('div', { class: 'mini-name', text: r.panel ? tx('پنل ادمین شما آماده است', 'Your admin panel is ready') : tx('اشتراک شما آماده است', 'Your subscription is ready') })
+    ])];
+    if (r.config) kids.push(configResult(r.config));
+    if (r.panel) {
+      kids.push(h('section', { class: 'card mini-stack' }, [
+        h('div', { class: 'mini-name', text: r.panel.name }),
+        r.panel.balance ? h('div', { class: 'faint', text: tx('اعتبار اولیه ', 'Starting credit ') + money(r.panel.balance) + ' ' + data.currency }) : null,
+        copyRow(tx('آدرس پنل', 'Panel address'), r.panel.url),
+        h('div', { class: 'mini-actions' }, [h('button', { class: 'btn primary', text: tx('باز کردن پنل', 'Open the panel'), onclick: function () { openLink(r.panel.url); } })]),
+        h('div', { class: 'hint', text: tx('اولین نفری که این آدرس را باز کند، نام کاربری و رمز را می‌سازد؛ پس آن را به کسی ندهید.', 'Whoever opens this first makes the username and password - do not share it.') })
+      ]));
+    }
+    kids.push(h('button', { class: 'btn', text: tx('بازگشت به خانه', 'Back to Home'), onclick: function () { leave(); if (!PREVIEW) load(); go('home'); } }));
+    return kids;
+  }
+
+  function screenTrial(f) {
+    var t = data.trial || { mb: 100, days: 1 };
+    var input = h('input', { type: 'text', maxlength: 32, autocomplete: 'off', placeholder: tx('یک نام (اختیاری)', 'A name (optional)') });
+    input.addEventListener('input', function () { f.name = input.value; });
+    var go2 = h('button', { class: 'btn primary', text: tx('دریافت کانفیگ تست', 'Get the test config') });
+    go2.addEventListener('click', function () {
+      call('trial', { name: f.name || '' }, go2).then(function (o) { flow.screen = 'done'; flow.result = o; draw(); window.scrollTo(0, 0); }).catch(fail);
+    });
+    return [backTo(tx('بازگشت', 'Back'), leave), h('section', { class: 'card mini-form' }, [
+      h('div', { class: 'mini-name', text: tx('🎁 کانفیگ تست رایگان', '🎁 Free test config') }),
+      h('div', { class: 'faint', text: t.mb + tx(' مگابایت · ', ' MB · ') + t.days + tx(' روز', ' day(s)') }),
+      data.askName ? input : null, go2])];
+  }
+
+  function renderFlow() {
+    var f = flow;
+    switch (f.screen) {
+      case 'custom': return screenCustom(f);
+      case 'name': return screenName(f);
+      case 'method': return screenMethod(f);
+      case 'card': return screenReceipt(f, 'card');
+      case 'crypto': return screenReceipt(f, 'crypto');
+      case 'gateway': return screenGateway(f);
+      case 'wait': return screenWait(f);
+      case 'done': return screenDone(f);
+      case 'trial': return screenTrial(f);
+      default: return [];
+    }
+  }
+
+  /* ---- the admin-panel page ---- */
+  function pageAdmin() {
+    var a = data.adminPanels;
+    var kids = [h('section', { class: 'card mini-hero' }, [h('h1', { text: a.label || tx('پنل ادمین', 'Admin panel') }), a.text ? h('div', { class: 'hint', text: a.text }) : null])];
+    a.plans.forEach(function (p) {
+      kids.push(h('section', { class: 'card' }, [
+        h('div', { class: 'mini-name', text: p.name }),
+        h('div', { class: 'mini-facts' }, [
+          p.balance ? h('span', { class: 'chip', text: tx('اعتبار ', 'Credit ') + money(p.balance) }) : null,
+          p.perGB ? h('span', { class: 'chip', text: tx('هر گیگ ', 'Per GB ') + money(p.perGB) }) : null,
+          p.unlimited ? h('span', { class: 'chip ok', text: tx('حجم نامحدود', 'Unlimited clients') }) : null
+        ]),
+        h('div', { class: 'mini-row', style: 'margin-top:14px' }, [
+          h('div', { class: 'mini-price' }, [p.price ? h('b', { dir: 'ltr', text: money(p.price) }) : h('b', { text: tx('رایگان', 'Free') }), p.price ? h('span', { class: 'faint', text: data.currency }) : null]),
+          h('button', { class: 'btn primary', text: tx('خرید', 'Buy'), onclick: function () { startBuy(p, 'admin'); } })
+        ])
+      ]));
+    });
     return kids;
   }
 
@@ -307,11 +623,15 @@
     );
   }
 
-  var TABS = [
+  var BASE_TABS = [
     { id: 'home', icon: 'dashboard', fa: 'خانه', en: 'Home' },
     { id: 'subs', icon: 'clients', fa: 'اشتراک‌ها', en: 'Subscriptions' },
     { id: 'shop', icon: 'wallet', fa: 'خرید', en: 'Buy' }
   ];
+  /* the admin-panel page is a tab only while the shop sells them */
+  function tabs() {
+    return data && data.adminPanels ? BASE_TABS.concat([{ id: 'admin', icon: 'admins', fa: 'پنل ادمین', en: 'Admin panel' }]) : BASE_TABS;
+  }
 
   /* The same bar as the panel's - the capsule that rides under the current
      item, lifts into a lens on a press and follows a finger - because it is
@@ -320,7 +640,7 @@
     if (dockHost) dockHost.remove();
     var host = h('div', { class: 'dock no-more' });
     var bar = h('div', { class: 'dock-bar glass' }, [h('span', { class: 'dock-thumb' })]);
-    TABS.forEach(function (t) {
+    tabs().forEach(function (t) {
       bar.append(h('button', { class: 'dock-item', type: 'button', 'data-page': t.id, html: svg(t.icon, 22) + '<span>' + tx(t.fa, t.en) + '</span>' }));
     });
     host.append(bar);
@@ -336,7 +656,8 @@
   }
 
   function go(id) {
-    if (id !== 'shop' && id !== 'home' && id !== 'subs') return;
+    if (!tabs().some(function (t) { return t.id === id; })) return;
+    leaveFlow();
     var changed = id !== tab;
     tab = id;
     if (changed) window.scrollTo(0, 0);
@@ -346,7 +667,7 @@
 
   function draw() {
     root.innerHTML = '';
-    var kids = tab === 'shop' ? pageShop() : tab === 'subs' ? pageSubs() : pageHome();
+    var kids = flow ? renderFlow() : tab === 'shop' ? pageShop() : tab === 'subs' ? pageSubs() : tab === 'admin' && data.adminPanels ? pageAdmin() : pageHome();
     kids.forEach(function (n) { root.append(n); });
   }
 

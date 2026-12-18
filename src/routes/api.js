@@ -388,6 +388,10 @@ function botView() {
     rewardStats: telegram.rewardStats(),
     custom: Object.assign({}, telegram.defaults().custom, b.custom || {},
       { terms: telegram.customTerms() }),
+    adminSale: Object.assign(telegram.adminSaleSettings(), {
+      /* what the plans may be opened on: the inbounds that take clients */
+      inbounds: (db.data.inbounds || []).filter((i) => xray.CLIENT_PROTOCOLS.includes(i.protocol)).map((i) => ({ id: i.id, label: `${i.remark || i.tag} · ${i.protocol}:${i.port}` }))
+    }),
     miniapp: Object.assign(telegram.miniSettings(), {
       /* where Telegram will open it, and why it cannot be opened when it cannot */
       url: require('../miniapp').url(),
@@ -587,6 +591,7 @@ router.put('/bot', async (req, res) => {
     const cur = telegram.miniSettings();
     const next = {
       enable: w.enable !== undefined ? !!w.enable : cur.enable,
+      inline: w.inline !== undefined ? !!w.inline : cur.inline,
       title: w.title !== undefined ? String(w.title).replace(/[\u0000-\u001f<>]/g, '').slice(0, 40) : cur.title,
       welcome: w.welcome !== undefined ? String(w.welcome).replace(/[\u0000-\u001f<>]/g, ' ').slice(0, 240) : cur.welcome,
       button: w.button !== undefined ? String(w.button).replace(/[\u0000-\u001f<>]/g, '').slice(0, 24) : cur.button,
@@ -598,6 +603,32 @@ router.put('/bot', async (req, res) => {
     };
     miniChanged = JSON.stringify(next) !== JSON.stringify(cur);
     b.miniapp = next;
+  }
+  if (body.adminSale && typeof body.adminSale === 'object') {
+    const w = body.adminSale;
+    const cur = telegram.adminSaleSettings();
+    const live = new Set((db.data.inbounds || []).map((i) => i.id));
+    const plans = Array.isArray(w.plans)
+      ? w.plans.slice(0, 30).map((p) => ({
+        id: String(p.id || '').slice(0, 64) || db.id(),
+        name: String(p.name || '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 60),
+        price: String(p.price == null ? '' : p.price).replace(/[^\d.]/g, '').slice(0, 14),
+        balance: Math.max(0, num(p.balance)),
+        pricePerGB: Math.max(0, num(p.pricePerGB)),
+        allowUnlimited: p.allowUnlimited === true,
+        unlimitedBalance: p.unlimitedBalance === true,
+        inboundIds: Array.isArray(p.inboundIds) ? p.inboundIds.map(String).filter((id) => live.has(id)) : [],
+        enable: p.enable !== false
+      })).filter((p) => p.name)
+      : cur.plans;
+    b.adminSale = {
+      enable: w.enable !== undefined ? !!w.enable : cur.enable,
+      inBot: w.inBot !== undefined ? !!w.inBot : cur.inBot,
+      inMini: w.inMini !== undefined ? !!w.inMini : cur.inMini,
+      label: w.label !== undefined ? String(w.label).replace(/[\u0000-\u001f<>]/g, '').slice(0, 30) || cur.label : cur.label,
+      text: w.text !== undefined ? String(w.text).replace(/[\u0000-\u001f<>]/g, ' ').slice(0, 400) : cur.text,
+      plans
+    };
   }
   if (body.startOnFirstUse !== undefined) b.startOnFirstUse = body.startOnFirstUse === true;
   if (body.access && typeof body.access === 'object') {
