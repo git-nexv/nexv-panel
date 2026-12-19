@@ -479,10 +479,16 @@ function outboundStream(out) {
   if (security === 'tls') {
     s.tlsSettings = {
       serverName: out.sni || out.address || '',
-      fingerprint: out.fingerprint || 'chrome',
-      allowInsecure: !!out.allowInsecure
+      fingerprint: out.fingerprint || 'chrome'
     };
+    // newer Xray refuses allowInsecure: true (it wants pcs/vcn instead), so send it only when asked
+    if (out.allowInsecure) s.tlsSettings.allowInsecure = true;
     if (out.alpn && out.alpn.length) s.tlsSettings.alpn = out.alpn;
+    if (out.pinnedPeerCertSha256 && out.pinnedPeerCertSha256.length) {
+      // Xray reads this as one string of hex hashes, comma separated
+      s.tlsSettings.pinnedPeerCertSha256 = [].concat(out.pinnedPeerCertSha256).join(',');
+    }
+    if (out.verifyPeerCertByName) s.tlsSettings.verifyPeerCertByName = out.verifyPeerCertByName;
   } else if (security === 'reality') {
     s.realitySettings = {
       serverName: out.sni || '',
@@ -532,7 +538,7 @@ function outboundConfig(out) {
           vnext: [{
             address: host,
             port,
-            users: [{ id: out.uuid || '', encryption: 'none', flow: out.flow || '' }]
+            users: [{ id: out.uuid || '', encryption: out.vlessEncryption || 'none', flow: out.flow || '' }]
           }]
         },
         streamSettings: stream()

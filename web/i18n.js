@@ -826,6 +826,12 @@ const FA = {
   'Flow': 'Flow',
   'XHTTP mode': 'حالت XHTTP',
   'Host header': 'هدر Host',
+  'VLESS encryption': 'رمزنگاری VLESS',
+  'Leave empty for none; a pasted link fills it in': 'خالی یعنی none؛ لینک پیست‌شده خودش پرش می‌کند',
+  'Verify certificate by name': 'بررسی گواهی با نام',
+  'When the certificate carries a name other than the SNI': 'وقتی نام روی گواهی با SNI فرق دارد',
+  'Pinned certificate SHA-256': 'SHA-256 گواهی پین‌شده',
+  'Hex hashes, comma separated': 'هش‌های هگز، جدا با کاما',
   'Accept one that does not verify': 'گواهی تأییدنشده هم پذیرفته شود',
   'From the other server’s inbound - its public key, not the private one':
     'از اینباند سرور مقابل — کلید عمومی‌اش، نه کلید خصوصی',

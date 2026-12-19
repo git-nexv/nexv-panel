@@ -39,6 +39,11 @@ function fromParams(params, out) {
   if (get('sni')) out.sni = get('sni');
   if (get('alpn')) out.alpn = get('alpn').split(',').map((a) => a.trim()).filter(Boolean);
   if (get('allowInsecure') === '1' || get('allowInsecure') === 'true') out.allowInsecure = true;
+  if (get('insecure') === '1' || get('insecure') === 'true') out.allowInsecure = true;
+  /* pinned certificate hashes (pcs) and the name to check the certificate
+     against (vcn) - a fronted link asks for one name and verifies another */
+  if (get('pcs')) out.pinnedPeerCertSha256 = get('pcs').split(/[,~]/).map((a) => a.trim()).filter(Boolean);
+  if (get('vcn')) out.verifyPeerCertByName = get('vcn');
 
   /* REALITY: the peer's public key and one short id, which is all a client
      needs and none of what a server needs */
@@ -53,13 +58,18 @@ function fromParams(params, out) {
 
 function parseVless(url) {
   const u = new URL(url);
-  return fromParams(u.searchParams, {
+  const out = fromParams(u.searchParams, {
     protocol: 'vless',
     address: decodeURIComponent(u.hostname).replace(/^\[|\]$/g, ''),
     port: Number(u.port || 443),
     uuid: decodeURIComponent(u.username || ''),
     remark: decodeURIComponent(u.hash.slice(1) || '')
   });
+  /* VLESS encryption (mlkem768x25519plus...): the server refuses a client
+     that says none when it asks for this, so it has to be carried over whole */
+  const enc = (u.searchParams.get('encryption') || '').trim().replace(/ /g, '+');
+  if (enc && enc !== 'none') out.vlessEncryption = enc;
+  return out;
 }
 
 function parseTrojan(url) {

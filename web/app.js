@@ -6023,6 +6023,11 @@ function outboundForm(existing) {
   const method = input('Cipher', v.method || 'aes-256-gcm', {
     options: ['aes-128-gcm', 'aes-256-gcm', 'chacha20-ietf-poly1305', '2022-blake3-aes-128-gcm', '2022-blake3-aes-256-gcm', '2022-blake3-chacha20-poly1305']
   });
+  /* VLESS encryption: the far server's mlkem768x25519plus... string when it asks
+     for one. Saying none to a server that wants it gets nothing back. */
+  const vlessEncryption = input('VLESS encryption', v.vlessEncryption || '', {
+    full: true, placeholder: 'none', hint: 'Leave empty for none; a pasted link fills it in'
+  });
   const flow = input('Flow', v.flow || '', { options: [{ value: '', label: 'No flow' }, { value: 'xtls-rprx-vision', label: 'xtls-rprx-vision' }] });
   const network = input('Transport', v.network || 'tcp', {
     options: [
@@ -6046,6 +6051,13 @@ function outboundForm(existing) {
   const sni = input('SNI', v.sni || '', { hint: 'The name to ask the far server for' });
   const fingerprint = input('Fingerprint', v.fingerprint || 'chrome', {
     options: ['chrome', 'firefox', 'safari', 'ios', 'android', 'edge', 'random', 'randomized']
+  });
+  const alpn = input('ALPN', (v.alpn || []).join(','), { placeholder: 'h2,http/1.1' });
+  const verifyName = input('Verify certificate by name', v.verifyPeerCertByName || '', {
+    hint: 'When the certificate carries a name other than the SNI'
+  });
+  const pinnedCert = input('Pinned certificate SHA-256', (v.pinnedPeerCertSha256 || []).join(','), {
+    full: true, hint: 'Hex hashes, comma separated'
   });
   const allowInsecure = el('input', { type: 'checkbox' });
   allowInsecure.checked = !!v.allowInsecure;
@@ -6080,12 +6092,13 @@ function outboundForm(existing) {
     userpass: [fieldOf(username), fieldOf(password)],
     passwordOnly: [fieldOf(password)],
     ss: [fieldOf(method)],
-    flow: [fieldOf(flow)],
+    flow: [fieldOf(flow), fieldOf(vlessEncryption)],
     stream: [fieldOf(network), fieldOf(security)],
     ws: [fieldOf(wsPath), fieldOf(wsHost)],
     xhttp: [fieldOf(xhttpMode)],
     grpc: [fieldOf(grpcService)],
     tls: [fieldOf(sni), fieldOf(fingerprint), allowInsecure.closest('.field')],
+    tlsOnly: [fieldOf(alpn), fieldOf(verifyName), fieldOf(pinnedCert)],
     reality: [fieldOf(realityPublicKey), fieldOf(realityShortId), fieldOf(realitySpiderX)],
     freedom: [fieldOf(domainStrategy)],
     blackhole: [fieldOf(blackholeResponse)],
@@ -6111,6 +6124,7 @@ function outboundForm(existing) {
     show(groups.reality, proxyLike && security.value === 'reality');
     // a certificate that does not verify is a TLS idea; REALITY has no such thing
     show([allowInsecure.closest('.field')], proxyLike && security.value === 'tls');
+    show(groups.tlsOnly, proxyLike && security.value === 'tls');
     show(groups.freedom, p === 'freedom');
     show(groups.blackhole, p === 'blackhole');
     show(groups.wg, p === 'wireguard');
@@ -6138,6 +6152,10 @@ function outboundForm(existing) {
     sni: sni.value,
     fingerprint: fingerprint.value,
     allowInsecure: allowInsecure.checked,
+    alpn: alpn.value,
+    verifyPeerCertByName: verifyName.value.trim(),
+    pinnedPeerCertSha256: pinnedCert.value,
+    vlessEncryption: vlessEncryption.value.trim() === 'none' ? '' : vlessEncryption.value.trim(),
     realityPublicKey: realityPublicKey.value.trim(),
     realityShortId: realityShortId.value.trim(),
     realitySpiderX: realitySpiderX.value.trim() || '/',
@@ -6212,6 +6230,10 @@ function outboundForm(existing) {
           sni: sni.value,
           fingerprint: fingerprint.value,
           allowInsecure: allowInsecure.checked,
+          alpn: alpn.value,
+          verifyPeerCertByName: verifyName.value.trim(),
+          pinnedPeerCertSha256: pinnedCert.value,
+          vlessEncryption: vlessEncryption.value.trim() === 'none' ? '' : vlessEncryption.value.trim(),
           realityPublicKey: realityPublicKey.value.trim(),
           realityShortId: realityShortId.value.trim(),
           realitySpiderX: realitySpiderX.value.trim() || '/',
