@@ -6223,7 +6223,7 @@ function outboundForm(existing) {
           wgMtu: Number(wgMtu.value)
         };
         try {
-          if (existing) await api.put(`/outbounds/${existing.id}`, payload);
+          if (existing && existing.id) await api.put(`/outbounds/${existing.id}`, payload);
           else await api.post('/outbounds', payload);
           close();
           toast('Outbound saved');
