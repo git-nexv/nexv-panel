@@ -6021,7 +6021,7 @@ function outboundForm(existing) {
   const username = input('Username', v.username || '');
   const password = input('Password', v.password || '');
   const method = input('Cipher', v.method || 'aes-256-gcm', {
-    options: ['aes-128-gcm', 'aes-256-gcm', 'chacha20-ietf-poly1305', '2022-blake3-aes-128-gcm', '2022-blake3-aes-256-gcm']
+    options: ['aes-128-gcm', 'aes-256-gcm', 'chacha20-ietf-poly1305', '2022-blake3-aes-128-gcm', '2022-blake3-aes-256-gcm', '2022-blake3-chacha20-poly1305']
   });
   const flow = input('Flow', v.flow || '', { options: [{ value: '', label: 'No flow' }, { value: 'xtls-rprx-vision', label: 'xtls-rprx-vision' }] });
   const network = input('Transport', v.network || 'tcp', {
