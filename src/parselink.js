@@ -63,7 +63,7 @@ function parseVless(url) {
     address: decodeURIComponent(u.hostname).replace(/^\[|\]$/g, ''),
     port: Number(u.port || 443),
     uuid: decodeURIComponent(u.username || ''),
-    remark: decodeURIComponent(u.hash.slice(1) || '')
+    remark: safeDecode(u.hash.slice(1) || '')
   });
   /* VLESS encryption (mlkem768x25519plus...): the server refuses a client
      that says none when it asks for this, so it has to be carried over whole */
@@ -79,7 +79,7 @@ function parseTrojan(url) {
     address: decodeURIComponent(u.hostname).replace(/^\[|\]$/g, ''),
     port: Number(u.port || 443),
     password: decodeURIComponent(u.username || ''),
-    remark: decodeURIComponent(u.hash.slice(1) || '')
+    remark: safeDecode(u.hash.slice(1) || '')
   });
 }
 
@@ -109,29 +109,57 @@ function parseVmess(url) {
 
 /** ss:// is base64 of method:password, or the same in userinfo form. */
 function parseShadowsocks(url) {
-  const body = url.slice('ss://'.length);
+  let body = url.slice('ss://'.length).trim();
   const hash = body.indexOf('#');
-  const remark = hash >= 0 ? decodeURIComponent(body.slice(hash + 1)) : '';
-  const main = hash >= 0 ? body.slice(0, hash) : body;
-  const at = main.lastIndexOf('@');
+  const remark = hash >= 0 ? safeDecode(body.slice(hash + 1)) : '';
+  if (hash >= 0) body = body.slice(0, hash);
+  const q = body.indexOf('?');
+  const params = new URLSearchParams(q >= 0 ? body.slice(q + 1) : '');
+  if (q >= 0) body = body.slice(0, q);
+  // "host:port/" - many apps put a slash after the port; it is not part of it
+  body = body.replace(/\/+$/, '');
+
+  /* the old form is one base64 blob of method:password@host:port */
+  if (!body.includes('@')) body = decodeBase64(safeDecode(body)).trim();
+  const at = body.lastIndexOf('@');
   if (at < 0) throw new Error('that shadowsocks link is missing its server');
 
-  let userinfo = main.slice(0, at);
+  let userinfo = safeDecode(body.slice(0, at));
   if (!userinfo.includes(':')) userinfo = decodeBase64(userinfo);
   const colon = userinfo.indexOf(':');
+  if (colon < 0) throw new Error('that shadowsocks link has no cipher and password');
 
-  const hostPart = main.slice(at + 1).split('?')[0];
+  const hostPart = body.slice(at + 1).split('/')[0];
   const lastColon = hostPart.lastIndexOf(':');
-  return {
+  const port = Number(lastColon >= 0 ? hostPart.slice(lastColon + 1) : '');
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error(`that shadowsocks link has no usable port ("${hostPart}")`);
+  }
+
+  /* a plugin (obfs, v2ray-plugin...) is a separate program Xray cannot run */
+  const plugin = (params.get('plugin') || '').split(';')[0].trim();
+  if (plugin && plugin !== 'none') {
+    throw new Error(`it needs the "${plugin}" plugin, which Xray cannot run`);
+  }
+
+  const out = {
     protocol: 'shadowsocks',
-    method: userinfo.slice(0, colon),
-    password: decodeURIComponent(userinfo.slice(colon + 1)),
+    method: userinfo.slice(0, colon).trim().toLowerCase(),
+    password: userinfo.slice(colon + 1),
     address: hostPart.slice(0, lastColon).replace(/^\[|\]$/g, ''),
-    port: Number(hostPart.slice(lastColon + 1)) || 443,
+    port,
     network: 'tcp',
     security: 'none',
     remark
   };
+  // some apps carry a transport on shadowsocks too (type=ws&path=...)
+  if (params.get('type') || params.get('security')) fromParams(params, out);
+  return out;
+}
+
+/* decodeURIComponent that leaves a stray % alone instead of throwing */
+function safeDecode(text) {
+  try { return decodeURIComponent(text); } catch (_) { return text; }
 }
 
 /** An Xray outbound as JSON - what the other panel's clipboard holds. */

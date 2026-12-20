@@ -6020,9 +6020,12 @@ function outboundForm(existing) {
   const uuid = input('UUID', v.uuid || '', { full: true });
   const username = input('Username', v.username || '');
   const password = input('Password', v.password || '');
-  const method = input('Cipher', v.method || 'aes-256-gcm', {
-    options: ['aes-128-gcm', 'aes-256-gcm', 'chacha20-ietf-poly1305', '2022-blake3-aes-128-gcm', '2022-blake3-aes-256-gcm', '2022-blake3-chacha20-poly1305']
-  });
+  /* every cipher Xray speaks, and whatever a pasted link named on top - a
+     list that lacks it would quietly put the first one in its place */
+  const ciphers = ['aes-128-gcm', 'aes-256-gcm', 'chacha20-ietf-poly1305', 'xchacha20-ietf-poly1305',
+    '2022-blake3-aes-128-gcm', '2022-blake3-aes-256-gcm', '2022-blake3-chacha20-poly1305', 'none'];
+  if (v.method && !ciphers.includes(v.method)) ciphers.push(v.method);
+  const method = input('Cipher', v.method || 'aes-256-gcm', { options: ciphers });
   /* VLESS encryption: the far server's mlkem768x25519plus... string when it asks
      for one. Saying none to a server that wants it gets nothing back. */
   const vlessEncryption = input('VLESS encryption', v.vlessEncryption || '', {
