@@ -720,7 +720,7 @@ const DESTRUCTIVE = /^b:(cancel|del|delyes|no|power)\b/;
  * pressed - somebody who will not buy today may still bring five people who
  * will - so it carries the same colour as buying does.
  */
-const COLOURED = /^$a/;   // no key is painted but going back: buying is a calm grey, the free offer like the rest
+const COLOURED = /^b:plans\b/;   // buying is green again; the free offer stays like the rest
 const BACK_ARROW = /^\s*⬅️/;
 
 /**

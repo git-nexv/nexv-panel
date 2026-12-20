@@ -929,6 +929,70 @@ function portOwner(donor, fallbacks) {
  * that is not there, and that would take the whole config down - every client
  * offline because a bot setting went stale.
  */
+/*
+ * Switching to a backup outbound when one goes down.
+ *
+ * A rule with backups becomes an Xray balancer over its outbounds, and the
+ * observatory tries each of them every half minute through a real request.
+ * leastPing then sends the traffic to the quickest one that answered, so a
+ * dead outbound drops out on its own and comes back once it answers again;
+ * before anything has been measured - right after a restart - the rule's own
+ * outbound is used.
+ *
+ * Xray picks a balancer's members by tag PREFIX: "proxy" would also take in
+ * "proxy-2". A member whose tag is the start of another outbound's tag gets
+ * a copy under a name nothing else begins with, so a rule only ever switches
+ * between the outbounds that were ticked for it.
+ *
+ * Switched off, a rule simply uses its own outbound and the backups wait.
+ */
+const FAILOVER_PROBE_URL = 'https://www.google.com/generate_204';
+const FAILOVER_INTERVAL = '30s';
+
+function failoverPlan(d, outbounds) {
+  const plan = { balancers: [], byRule: new Map(), observatory: null };
+  if (d.settings.routingFailover === false) return plan;
+
+  const present = new Map(outbounds.map((o) => [o.tag, o]));
+  const watched = new Set();
+  let n = 0;
+  for (const rule of (d.routing || [])) {
+    if (rule.enable === false) continue;
+    const wanted = [rule.outboundTag || 'direct', ...(rule.backupTags || [])]
+      .filter((t, i, all) => all.indexOf(t) === i && present.has(t));
+    if (wanted.length < 2 || wanted[0] !== (rule.outboundTag || 'direct')) continue;
+    n += 1;
+
+    const members = wanted.map((tag, i) => {
+      // the copies made here all start with "failover-", so those count as well
+      const clash = 'failover-'.startsWith(tag)
+        || [...present.keys()].some((other) => other !== tag && other.startsWith(tag));
+      if (!clash) return tag;
+      const copy = Object.assign({}, present.get(tag), { tag: `failover-${n}-${i}` });
+      outbounds.push(copy);
+      return copy.tag;
+    });
+    const tag = `failover-${n}`;
+    plan.balancers.push({
+      tag,
+      selector: members,
+      strategy: { type: 'leastPing' },
+      fallbackTag: members[0]
+    });
+    plan.byRule.set(rule, tag);
+    for (const m of members) watched.add(m);
+  }
+  if (watched.size) {
+    plan.observatory = {
+      subjectSelector: [...watched],
+      probeUrl: FAILOVER_PROBE_URL,
+      probeInterval: FAILOVER_INTERVAL,
+      enableConcurrency: true
+    };
+  }
+  return plan;
+}
+
 function botVia(d) {
   const tag = String(((d.bot || {}).viaOutbound) || '').trim();
   if (!tag) return '';
@@ -1034,10 +1098,17 @@ function buildConfig() {
   /* above the admin's own rules: a device over its account's limit is refused
      whatever else the routing says, so no hand-written rule can let it past */
   for (const rule of ipBlockRules(d)) rules.push(rule);
+  const failover = failoverPlan(d, outbounds);
   for (const rule of (d.routing || [])) {
     if (rule.enable === false) continue;
     const rendered = routingRule(rule);
-    if (rendered) rules.push(rendered);
+    if (!rendered) continue;
+    const balancer = failover.byRule.get(rule);
+    if (balancer) {
+      delete rendered.outboundTag;
+      rendered.balancerTag = balancer;
+    }
+    rules.push(rendered);
   }
   if (d.settings.blockTorrent) {
     rules.push({ type: 'field', protocol: ['bittorrent'], outboundTag: 'blocked' });
@@ -1058,7 +1129,11 @@ function buildConfig() {
     },
     inbounds,
     outbounds,
-    routing: { domainStrategy: d.settings.domainStrategy || 'AsIs', rules }
+    routing: Object.assign(
+      { domainStrategy: d.settings.domainStrategy || 'AsIs', rules },
+      failover.balancers.length ? { balancers: failover.balancers } : {}
+    ),
+    ...(failover.observatory ? { observatory: failover.observatory } : {})
   };
 }
 /**

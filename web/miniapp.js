@@ -798,6 +798,17 @@
     );
   }
 
+  function esc(text) {
+    return String(text).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; });
+  }
+
+  /* a label without its emoji: pictographs, flags, keycaps and the joiners between them */
+  function noEmoji(text) {
+    return String(text || '')
+      .replace(/[\u{1F1E6}-\u{1F1FF}]|\p{Extended_Pictographic}|[\u{FE0E}\u{FE0F}\u{200D}\u{20E3}]|[\u{1F3FB}-\u{1F3FF}]/gu, '')
+      .replace(/\s+/g, ' ').trim() || String(text || '').trim();
+  }
+
   var BASE_TABS = [
     { id: 'home', icon: 'dashboard', fa: 'خانه', en: 'Home' },
     { id: 'subs', icon: 'clients', fa: 'اشتراک‌ها', en: 'Sub' },
@@ -852,7 +863,8 @@
       moreBtn = h('button', { class: 'dock-solo glass', type: 'button', title: tx('بیشتر', 'More'), html: svg('more', 22) });
       moreSheet = h('div', { class: 'dock-more glass' }, [h('span', { class: 'dock-thumb' })]);
       more.forEach(function (t) {
-        moreSheet.append(h('button', { class: 'dock-row', type: 'button', 'data-page': t.id, html: svg(t.icon, 20) + '<span>' + tx(t.fa, t.en) + '</span>' }));
+        // the row already has its icon; an emoji from the bot's label beside it knocks the rows out of line
+        moreSheet.append(h('button', { class: 'dock-row', type: 'button', 'data-page': t.id, html: svg(t.icon, 20) + '<span>' + esc(noEmoji(tx(t.fa, t.en))) + '</span>' }));
       });
       host.append(moreBtn);
       moreBtn.addEventListener('click', function (e) { e.stopPropagation(); if (moreOpen) closeMore(); else openMore(); });

@@ -3558,6 +3558,10 @@ router.delete('/outbounds/:id', async (req, res) => {
   if (used.length) {
     return bad(res, `"${out.tag}" is still used by ${used.length} routing rule(s)`);
   }
+  // a backup is only a fallback, so it leaves the rules quietly
+  for (const r of d.routing) {
+    if (r.backupTags && r.backupTags.includes(out.tag)) r.backupTags = r.backupTags.filter((t) => t !== out.tag);
+  }
   d.outbounds = d.outbounds.filter((o) => o.id !== out.id);
   if (d.settings.defaultOutbound === out.tag) d.settings.defaultOutbound = 'direct';
   db.saveNow();
@@ -3582,6 +3586,13 @@ function normalizeRule(body, existing) {
   return Object.assign({}, existing || {}, {
     name: text(body.name, existing?.name ?? 'rule'),
     outboundTag: text(body.outboundTag, existing?.outboundTag ?? 'direct'),
+    /* where the traffic goes instead when the outbound above stops answering,
+       in the order they are tried; the primary itself is never listed twice */
+    backupTags: (body.backupTags === undefined
+      ? (existing?.backupTags || [])
+      : listOf(body.backupTags, []))
+      .filter((t, i, all) => all.indexOf(t) === i)
+      .filter((t) => t !== text(body.outboundTag, existing?.outboundTag ?? 'direct')),
     domain: text(body.domain, existing?.domain ?? ''),
     ip: text(body.ip, existing?.ip ?? ''),
     port: text(body.port, existing?.port ?? ''),
@@ -3603,6 +3614,8 @@ function validateRule(rule) {
   if (!knownTags().includes(rule.outboundTag)) {
     return `unknown outbound "${rule.outboundTag}"`;
   }
+  const stray = (rule.backupTags || []).find((t) => !knownTags().includes(t));
+  if (stray) return `unknown outbound "${stray}"`;
   const conditions = ['domain', 'ip', 'port', 'sourcePort', 'network', 'protocol', 'source', 'user', 'inboundTag'];
   if (!conditions.some((key) => rule[key])) {
     return 'a rule needs at least one condition, otherwise it would match every connection';
@@ -3621,7 +3634,9 @@ router.get('/routing', (req, res) => res.json({
     label: `${i.remark || i.tag} · ${i.protocol}:${i.port}`
   })),
   defaultOutbound: db.settings.defaultOutbound || 'direct',
-  domainStrategy: db.settings.domainStrategy || 'AsIs'
+  domainStrategy: db.settings.domainStrategy || 'AsIs',
+  // switching to a backup outbound when one goes down; on unless turned off
+  failover: db.settings.routingFailover !== false
 }));
 
 router.post('/routing', async (req, res) => {
@@ -3747,7 +3762,7 @@ router.post('/settings/remark-preview', (req, res) => {
 router.put('/settings', async (req, res) => {
   const allowed = ['panelPort', 'webBasePath', 'domain', 'subDomain', 'subPort', 'subPath',
     'tgBotToken', 'tgAdminId', 'theme', 'lang', 'certFile', 'keyFile', 'xrayLogLevel',
-    'blockTorrent', 'serverIP', 'trafficResetDay', 'defaultOutbound', 'domainStrategy', 'trackIps',
+    'blockTorrent', 'serverIP', 'trafficResetDay', 'defaultOutbound', 'domainStrategy', 'trackIps', 'routingFailover',
     'subTitle', 'panelCertFile', 'panelKeyFile', 'httpRedirect', 'remarkTemplate', 'infoTemplate', 'pricePerGB',
     'panelListen', 'panelDomain', 'sessionHours', 'trustedProxies', 'ipLimitAllowlist',
     'pageSize', 'restartXrayOnAutoDisable', 'expireWarnDays', 'trafficWarnGB',
@@ -4425,6 +4440,9 @@ router.delete('/nodes/:id', leaderOnly, async (req, res) => {
   if (tag) {
     rules = d.routing.filter((r) => r.outboundTag === tag).length;
     d.routing = d.routing.filter((r) => r.outboundTag !== tag);
+    for (const r of d.routing) {
+      if (r.backupTags && r.backupTags.includes(tag)) r.backupTags = r.backupTags.filter((t) => t !== tag);
+    }
     d.outbounds = d.outbounds.filter((o) => o.tag !== tag);
     if (db.settings.defaultOutbound === tag) db.settings.defaultOutbound = 'direct';
   }

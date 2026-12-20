@@ -169,6 +169,12 @@ const FA = {
   'New rule': 'قانون جدید',
   'Rules': 'قانون‌ها',
   'Default outbound': 'اوت‌باند پیش‌فرض',
+  'Switch outbounds automatically': 'سوییچ خودکار اوت‌باندها',
+  'A rule with backup outbounds moves its traffic to the quickest one that still answers when its own goes down, and back when it returns. Off: every rule uses its own outbound only.': 'قانونی که اوت‌باند پشتیبان دارد، وقتی اوت‌باند خودش قطع شود ترافیک را به سریع‌ترین اوت‌باندی که هنوز جواب می‌دهد می‌برد و وقتی وصل شد برمی‌گرداند. خاموش: هر قانون فقط از اوت‌باند خودش استفاده می‌کند.',
+  'Automatic switching is on': 'سوییچ خودکار روشن شد',
+  'Automatic switching is off': 'سوییچ خودکار خاموش شد',
+  'If it goes down, switch to': 'اگر قطع شد، سوییچ کن به',
+  'Optional. Tick one or more outbounds to fall back on.': 'اختیاری. یک یا چند اوت‌باند پشتیبان را تیک بزنید.',
   'Used when no rule matches': 'وقتی هیچ قانونی تطبیق نکند از این استفاده می‌شود',
   'Domain strategy': 'راهبرد دامنه',
   'How domains are resolved before matching IP rules':

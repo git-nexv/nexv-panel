@@ -6296,6 +6296,28 @@ async function renderRouting(view) {
     })
   ]);
   view.insertBefore(controls, wrap);
+
+  /* switching to a rule's backup outbounds when its own goes down. It takes
+     effect as soon as it is flipped, the way a switch is expected to. */
+  const failover = el('input', { type: 'checkbox' });
+  failover.checked = data.failover !== false;
+  failover.addEventListener('change', async () => {
+    failover.disabled = true;
+    try {
+      await api.put('/settings', { routingFailover: failover.checked });
+      toast(failover.checked ? 'Automatic switching is on' : 'Automatic switching is off');
+    } catch (err) {
+      failover.checked = !failover.checked;
+      toast(err.message, 'err');
+    } finally { failover.disabled = false; }
+  });
+  view.insertBefore(el('div', { class: 'card' }, [
+    el('label', { class: 'switch' }, [
+      failover, el('span', { class: 'track' }),
+      el('span', { html: `<strong>${t('Switch outbounds automatically')}</strong>` })
+    ]),
+    el('div', { class: 'hint', style: 'margin-top:6px', text: 'A rule with backup outbounds moves its traffic to the quickest one that still answers when its own goes down, and back when it returns. Off: every rule uses its own outbound only.' })
+  ]), wrap);
   view.insertBefore(el('div', { class: 'section-title', text: 'Rules' }), wrap);
 
   if (!state.routing.length) {
@@ -6337,7 +6359,10 @@ async function renderRouting(view) {
       el('td', { class: 'muted', style: 'max-width:320px' }, [
         el('div', { class: 'mono', style: 'white-space:normal', text: conditions.join('  ·  ') })
       ]),
-      el('td', {}, [el('span', { class: 'chip brand', text: rule.outboundTag })]),
+      el('td', {}, [el('div', { class: 'row', style: 'gap:4px;flex-wrap:wrap' }, [
+        el('span', { class: 'chip brand', text: rule.outboundTag }),
+        ...(rule.backupTags || []).map((tag) => el('span', { class: 'chip', title: 'Backup', text: `\u21b3 ${tag}` }))
+      ])]),
       el('td', {}, [el('span', {
         class: `chip ${rule.enable === false ? '' : 'ok'}`,
         html: `<i></i>${rule.enable === false ? 'Disabled' : 'Enabled'}`
@@ -6380,6 +6405,29 @@ async function routingForm(existing, tags, inbounds) {
 
   const name = formField(form, 'Rule name', el('input', { value: v.name || 'rule-1' }));
   const outboundTag = formField(form, 'Send matching traffic to', selectOf(outboundTags, v.outboundTag || 'direct'));
+  /*
+   * The backups, in the order they were ticked. When the outbound above stops
+   * answering the traffic moves to one of these on its own - as long as the
+   * switch on the Routing page is on.
+   */
+  let backups = (v.backupTags || []).filter((tag) => outboundTags.includes(tag));
+  const backupPick = el('div', { class: 'chips' });
+  const drawBackups = () => {
+    backups = backups.filter((tag) => tag !== outboundTag.value);
+    backupPick.replaceChildren(...outboundTags.filter((tag) => tag !== outboundTag.value).map((tag) => {
+      const box = el('input', { type: 'checkbox', value: tag });
+      box.checked = backups.includes(tag);
+      box.addEventListener('change', () => {
+        backups = box.checked ? backups.concat(tag) : backups.filter((x) => x !== tag);
+      });
+      return el('label', {}, [box, tag]);
+    }));
+  };
+  drawBackups();
+  outboundTag.addEventListener('change', drawBackups);
+  formField(form, 'If it goes down, switch to', backupPick, {
+    full: true, hint: 'Optional. Tick one or more outbounds to fall back on.'
+  });
   const domain = formField(form, 'Domains', el('input', { value: v.domain || '', placeholder: 'geosite:category-ads-all, example.com' }),
     { full: true, hint: 'Comma separated. Supports geosite:, domain:, full: and regexp: prefixes.' });
   const ip = formField(form, 'IP ranges', el('input', { value: v.ip || '', placeholder: 'geoip:ir, 1.1.1.1/32' }),
@@ -6423,6 +6471,7 @@ async function routingForm(existing, tags, inbounds) {
         const payload = {
           name: name.value.trim(),
           outboundTag: outboundTag.value,
+          backupTags: backups,
           domain: domain.value,
           ip: ip.value,
           port: port.value,
