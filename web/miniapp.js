@@ -420,7 +420,7 @@
         h('div', { class: 'mini-name', text: (o && o.name) || titleOf(f) }),
         o ? h('div', { class: 'mini-price' }, [h('b', { dir: 'ltr', text: money(o.price) }), h('span', { class: 'faint', text: data.currency })]) : null
       ]),
-      o && o.method === 'gateway' && o.commission ? h('div', { class: 'faint', style: 'margin-top:8px', text: tx('کارمزد درگاه ', 'Gateway fee ') + o.commission + '٪ · ' + tx('مبلغ قابل پرداخت ', 'To pay ') + money(o.payable) + ' ' + data.currency }) : null
+      o && (o.method === 'gateway' || o.method === 'nowpay') && o.commission ? h('div', { class: 'faint', style: 'margin-top:8px', text: tx('کارمزد درگاه ', 'Gateway fee ') + o.commission + '٪ · ' + tx('مبلغ قابل پرداخت ', 'To pay ') + money(o.payable) + ' ' + data.currency }) : null
     ]);
   }
   function copyRow(label, value) {
@@ -532,9 +532,11 @@
   function screenGateway(f) {
     return [backTo(tx('انصراف', 'Cancel'), leaveAndCancel), sumLine(f),
       h('section', { class: 'card mini-stack' }, [
-        h('div', { class: 'mini-name', text: '🌐 ' + tx('پرداخت آنلاین', 'Online payment') }),
-        h('div', { class: 'hint', text: tx('روی «پرداخت» بزنید و در صفحهٔ درگاه پرداخت را انجام دهید. بعد برگردید اینجا؛ خودکار بررسی می‌شود.', 'Tap Pay, pay on the gateway page, then come back here - it is checked by itself.') }),
-        h('button', { class: 'btn primary', text: tx('پرداخت', 'Pay') + ' · ' + money(f.order.payable) + ' ' + data.currency, onclick: function () { openLink(f.pay.gateway.url); } }),
+        h('div', { class: 'mini-name', text: f.pay.gateway.label || ('🌐 ' + tx('پرداخت آنلاین', 'Online payment')) }),
+        h('div', { class: 'hint', text: f.pay.gateway.usd
+          ? tx('روی «پرداخت» بزنید؛ آدرس کیف پول و مبلغ دقیق تتر در صفحهٔ باز شده نشان داده می‌شود. همان مبلغ را روی همان شبکه بفرستید و برگردید اینجا؛ خودکار بررسی می‌شود.', 'Tap Pay; the page shows the wallet address and the exact USDT amount. Send exactly that on that network, then come back here - it is checked by itself.')
+          : tx('روی «پرداخت» بزنید و در صفحهٔ درگاه پرداخت را انجام دهید. بعد برگردید اینجا؛ خودکار بررسی می‌شود.', 'Tap Pay, pay on the gateway page, then come back here - it is checked by itself.') }),
+        h('button', { class: 'btn primary', text: tx('پرداخت', 'Pay') + ' · ' + (f.pay.gateway.usd ? f.pay.gateway.usd + ' USD' : money(f.order.payable) + ' ' + data.currency), onclick: function () { openLink(f.pay.gateway.url); } }),
         h('button', { class: 'btn', text: tx('پرداخت کردم', 'I have paid'), onclick: function (e) {
           var b2 = e.currentTarget; busy(b2, true);
           api('status', { orderId: f.order.id }).then(function (o) {

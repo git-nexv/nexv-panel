@@ -1093,6 +1093,122 @@ function gatewayCard(draft, bind, toggleOf, redraw) {
 }
 
 /**
+ * NOWPayments: USDT (or another coin) paid on NOWPayments' own page, and the
+ * config handed over the moment its API says the coins arrived.
+ *
+ * Beside the Rial gateway rather than instead of it, so a shop can take cards
+ * through one and crypto through the other.
+ */
+function nowpayCard(draft, toggleOf) {
+  draft.pay.nowpay = draft.pay.nowpay || { enable: false, payCurrency: 'usdttrc20' };
+  const n = draft.pay.nowpay;
+  const bind = (field, control) => { control.addEventListener('input', () => { n[field] = control.value.trim(); }); return control; };
+  const secret = (field, has, placeholder) => {
+    const input = el('input', { type: 'password', autocomplete: 'new-password', placeholder: has ? t('leave empty to keep it') : placeholder });
+    input.addEventListener('input', () => { n[field] = input.value.trim(); });
+    return input;
+  };
+
+  const body = el('div');
+  const card = el('div', { class: 'card' }, [
+    el('div', { class: 'between', style: 'margin-bottom:12px' }, [
+      el('strong', { text: '💎 USDT through NOWPayments' }),
+      toggleOf(n, 'Offer this method')
+    ]),
+    body
+  ]);
+
+  body.append(el('div', { class: 'hint', style: 'margin-bottom:12px', text: 'The buyer is sent to NOWPayments’ page, which shows the wallet address and the exact amount. The config is delivered by itself as soon as NOWPayments confirms the coins arrived. The money goes to the payout wallet you set in NOWPayments.' }));
+
+  if (n.blockedBy && n.enable) {
+    body.append(el('div', { class: 'notice danger', style: 'margin:12px 0' }, [`${t('Buyers are not being offered this yet')}: ${n.blockedBy}`]));
+  } else if (n.enable && n.hasKey) {
+    body.append(el('div', { class: 'notice ok', style: 'margin:12px 0' }, ['Ready — buyers see this alongside your other payment methods.']));
+  }
+  if (n.lastError) body.append(el('div', { class: 'notice warn', style: 'margin:12px 0' }, [`${t('The last call failed')}: ${n.lastError}`]));
+
+  const grid = el('div', { class: 'form-grid' });
+  formField(grid, 'API key', secret('apiKey', n.hasKey, 'XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX'), {
+    full: true, hint: n.hasKey ? `${t('Stored key')}: ${n.keyHint}` : 'NOWPayments dashboard → Settings → Payments → API keys.'
+  });
+  formField(grid, 'IPN secret', secret('ipnSecret', n.hasIpnSecret, t('paste the IPN secret')), {
+    full: true, hint: 'NOWPayments dashboard → Settings → Payments → Instant payment notifications. With it, a payment is delivered the moment it lands.'
+  });
+  formField(grid, 'IPN address', bind('ipnUrl', el('input', { value: n.ipnUrl || '', placeholder: n.suggestedIpnUrl || 'https://panel.example.com/pay/nowpayments' })), {
+    full: true, hint: 'This panel’s address with /pay/nowpayments on the end. It must be reachable from the internet over HTTPS. It is sent with every invoice; nothing to set at NOWPayments.'
+  });
+  const rate = numField(n.rate || '', { placeholder: '100000' });
+  rate.addEventListener('input', () => { n.rate = toNumber(rate.value); sayRate(); });
+  const rateExample = el('div', { class: 'hint' });
+  const sayRate = () => {
+    const r = Number(n.rate) || 0;
+    const c = Math.min(100, Math.max(0, Number(n.commission) || 0));
+    rateExample.textContent = r
+      ? `${t('A plan of')} 100,000 = ${(Math.round((100000 * (1 + c / 100) / r) * 100) / 100).toLocaleString('en-US')} USD`
+      : t('Set it, or this method is not offered.');
+  };
+  grid.append(el('div', { class: 'field' }, [
+    el('label', { text: 'One dollar is (in your currency)' }), rate,
+    el('div', { class: 'hint', text: 'Your prices are divided by this to make the invoice in dollars. Update it when the dollar moves.' }),
+    rateExample
+  ]));
+  const cut = numField(n.commission ?? 0, { placeholder: '0' });
+  cut.addEventListener('input', () => { n.commission = Math.min(100, Math.max(0, toNumber(cut.value))); sayRate(); });
+  grid.append(el('div', { class: 'field' }, [
+    el('label', { text: 'Commission (%)' }), cut,
+    el('div', { class: 'hint', text: 'Added on top of the price for this method only, to cover NOWPayments’ fee.' })
+  ]));
+  sayRate();
+  const coin = selectOf([
+    { value: 'usdttrc20', label: 'USDT · TRC20 (Tron)' },
+    { value: 'usdtbsc', label: 'USDT · BEP20 (BSC)' },
+    { value: 'usdterc20', label: 'USDT · ERC20 (Ethereum)' },
+    { value: 'usdtton', label: 'USDT · TON' },
+    { value: 'usdtsol', label: 'USDT · Solana' },
+    { value: '', label: t('Let the buyer choose the coin') }
+  ].concat(n.payCurrency && !['usdttrc20', 'usdtbsc', 'usdterc20', 'usdtton', 'usdtsol'].includes(n.payCurrency) ? [{ value: n.payCurrency, label: n.payCurrency }] : []), n.payCurrency ?? 'usdttrc20');
+  coin.addEventListener('change', () => { n.payCurrency = coin.value; });
+  grid.append(el('div', { class: 'field' }, [el('label', { text: 'Coin and network' }), coin]));
+  grid.append(el('div', { class: 'field' }, [el('label', { text: 'Button label' }),
+    bind('label', el('input', { value: n.label || '', placeholder: '💎 پرداخت با تتر (USDT)' }))]));
+  formField(grid, 'Return address', bind('returnUrl', el('input', { value: n.returnUrl || '', placeholder: n.suggestedReturnUrl || 'https://t.me/yourbot' })), {
+    full: true, hint: 'Where the buyer is sent back to after paying. Your bot’s t.me link brings them back to the bot, which checks the payment at once.'
+  });
+  formField(grid, 'NOWPayments email (optional)', bind('email', el('input', { value: n.email || '', autocomplete: 'off', placeholder: 'you@example.com' })), {
+    hint: 'Only if the IPN address cannot be reached: with your login the panel finds the payment itself.'
+  });
+  formField(grid, 'NOWPayments password (optional)', secret('password', n.hasPassword, ''), {});
+  const sandbox = el('input', { type: 'checkbox' });
+  sandbox.checked = !!n.sandbox;
+  sandbox.addEventListener('change', () => { n.sandbox = sandbox.checked; });
+  grid.append(el('div', { class: 'field full' }, [el('label', { class: 'switch' }, [sandbox, el('span', { class: 'track' }),
+    el('span', { class: 'muted', text: t('Sandbox (test account at sandbox.nowpayments.io, no real money)') })])]));
+  body.append(grid);
+
+  body.append(el('div', { class: 'row', style: 'margin-top:14px;flex-wrap:wrap' }, [
+    el('button', {
+      class: 'btn', text: 'Test it',
+      onclick: async () => {
+        try {
+          const out = await api.post('/bot/nowpay/test', {});
+          modal({
+            title: t('NOWPayments answered'),
+            subtitle: t('A real invoice was made and thrown away. Nothing was charged; it simply expires.'),
+            body: el('div', {}, [
+              el('div', { class: 'field' }, [el('label', { text: t('Payment link') }), el('div', { class: 'link-box', text: out.url || '—' })]),
+              el('div', { class: 'field' }, [el('label', { text: t('Amount') }), el('div', { text: `${out.usd} USD` })])
+            ]),
+            width: 640
+          });
+        } catch (err) { toast(err.message, 'err'); }
+      }
+    })
+  ]));
+  body.append(el('div', { class: 'hint', style: 'margin-top:8px', text: 'Save first, then test.' }));
+  return card;
+}
+
+/**
  * Setting up the signed webhook, which is the gateway's to switch on.
  *
  * The first version of this made a key here and handed it over, which is
@@ -9551,6 +9667,7 @@ async function renderBot(view) {
 
     /* the online gateway */
     payBox.append(gatewayCard(draft, bind, toggleOf, drawPay));
+    payBox.append(nowpayCard(draft, toggleOf));
 
     payBox.append(el('div', { class: 'row' }, [
       el('button', { class: 'btn primary', text: 'Save payment settings', onclick: () => save() })

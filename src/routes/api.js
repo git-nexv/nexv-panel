@@ -25,6 +25,7 @@ const membership = require('../membership');
 const firewall = require('../firewall');
 const backup = require('../backup');
 const paygate = require('../paygate');
+const nowpay = require('../nowpay');
 const payapi = require('../payapi');
 const rootpw = require('../rootpw');
 const sshlogin = require('../sshlogin');
@@ -334,6 +335,28 @@ function payView(b) {
     profile: g.profile ? summariseProfile(g.profile) : null,
     // the one line that says whether a buyer would actually be offered this
     blockedBy: paygate.blockedReason()
+  };
+  const n = Object.assign(nowpay.blank(), pay.nowpay || {});
+  /* the three secrets never come back: only whether each is there */
+  pay.nowpay = {
+    enable: !!n.enable,
+    label: n.label || '',
+    rate: Number(n.rate) || 0,
+    commission: Number(n.commission) || 0,
+    payCurrency: n.payCurrency || '',
+    sandbox: !!n.sandbox,
+    returnUrl: n.returnUrl || '',
+    ipnUrl: n.ipnUrl || '',
+    email: n.email || '',
+    hasKey: !!n.apiKey,
+    keyHint: n.apiKey ? `${String(n.apiKey).slice(0, 4)}…${String(n.apiKey).slice(-4)}` : '',
+    hasIpnSecret: !!n.ipnSecret,
+    hasPassword: !!n.password,
+    lastError: n.lastError || '',
+    lastOkAt: Number(n.lastOkAt) || 0,
+    suggestedIpnUrl: suggestedNowpayIpn(),
+    suggestedReturnUrl: suggestedCallback(),
+    blockedBy: nowpay.blockedReason()
   };
   return pay;
 }
@@ -694,6 +717,27 @@ router.put('/bot', async (req, res) => {
       }
       pay.gateway = g;
     }
+    if (body.pay.nowpay && typeof body.pay.nowpay === 'object') {
+      const want = body.pay.nowpay;
+      const n = Object.assign(nowpay.blank(), pay.nowpay || {});
+      if (want.enable !== undefined) n.enable = !!want.enable;
+      if (want.label !== undefined) n.label = String(want.label).slice(0, 40);
+      if (want.sandbox !== undefined) n.sandbox = !!want.sandbox;
+      if (want.payCurrency !== undefined) n.payCurrency = String(want.payCurrency).trim().toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 20);
+      if (want.returnUrl !== undefined) n.returnUrl = String(want.returnUrl).trim().slice(0, 2000);
+      if (want.ipnUrl !== undefined) n.ipnUrl = String(want.ipnUrl).trim().slice(0, 2000);
+      if (want.email !== undefined) n.email = String(want.email).trim().slice(0, 200);
+      if (want.rate !== undefined) { const r = num(want.rate); if (r >= 0) n.rate = r; }
+      if (want.commission !== undefined) n.commission = Math.min(100, Math.max(0, num(want.commission)));
+      /* the secrets: an empty field keeps what is stored, null forgets it */
+      for (const key of ['apiKey', 'ipnSecret', 'password']) {
+        if (typeof want[key] === 'string' && want[key].trim()) n[key] = want[key].trim().slice(0, 500);
+        if (want[key] === null) n[key] = '';
+      }
+      if (n.enable && !n.ipnUrl && n.ipnSecret) n.ipnUrl = suggestedNowpayIpn();
+      if (n.enable && !n.returnUrl) n.returnUrl = suggestedCallback();
+      pay.nowpay = n;
+    }
     b.pay = pay;
   }
   if (body.channel && typeof body.channel === 'object') {
@@ -842,6 +886,11 @@ function suggestedCallback() {
   return s.domain ? `https://${s.domain}/pay/done` : '';
 }
 
+function suggestedNowpayIpn() {
+  const s = db.settings;
+  return s.domain ? `https://${s.domain}/pay/nowpayments` : '';
+}
+
 function suggestedWebhook() {
   const s = db.settings;
   return s.domain ? `https://${s.domain}/pay/webhook` : '';
@@ -918,6 +967,57 @@ router.post('/bot/gateway/test', async (req, res) => {
     });
   } catch (err) { bad(res, err.message); }
 });
+
+/**
+ * NOWPayments, tried for real: an invoice is made for the amount asked and
+ * thrown away. Nothing is charged; an unpaid invoice simply expires.
+ */
+router.post('/bot/nowpay/test', async (req, res) => {
+  const blocked = nowpay.blockedReason();
+  if (blocked) return bad(res, blocked);
+  const amount = num((req.body || {}).amount) || Math.round(Number(nowpay.settings().rate) * 20);
+  try {
+    const link = await nowpay.createLink({ id: `test-${Date.now().toString(36)}`, price: amount, planName: 'NexV test' });
+    res.json({ ok: true, token: link.token, url: link.url, usd: link.usd });
+  } catch (err) { bad(res, err.message); }
+});
+
+/**
+ * NOWPayments' signed callback (IPN).
+ *
+ * It says which payment, under which invoice and order, has changed state.
+ * That is recorded on the order as a payment to ask about, and then the order
+ * is settled the usual way - by asking NOWPayments' own API about that
+ * payment, so the callback is never the evidence on its own.
+ */
+async function nowpayWebhook(req) {
+  const n = nowpay.settings();
+  const raw = Buffer.isBuffer(req.body) ? req.body : Buffer.from(String(req.body || ''));
+  let payload;
+  try { payload = JSON.parse(raw.toString('utf8')); } catch (_) {
+    return { status: 400, body: { ok: false, error: 'the body is not JSON' } };
+  }
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    return { status: 400, body: { ok: false, error: 'the body is not a JSON object' } };
+  }
+  const signed = nowpay.checkSignature(payload, req.headers['x-nowpayments-sig'], n.ipnSecret);
+  if (!signed.ok) return { status: 401, body: { ok: false, error: signed.reason } };
+
+  const ref = String(payload.order_id || '');
+  const order = (telegram.bot().orders || []).find((o) => o.method === 'nowpay' && nowpay.orderRef(o) === ref);
+  if (!order) return { status: 200, body: { ok: true, ignored: 'unknown order' } };
+  if (payload.invoice_id && order.payToken && String(payload.invoice_id) !== String(order.payToken)) {
+    return { status: 200, body: { ok: true, ignored: 'another invoice' } };
+  }
+  const id = String(payload.payment_id || '').replace(/[^0-9A-Za-z_-]/g, '').slice(0, 40);
+  if (id) {
+    order.npPayments = [...new Set([...(order.npPayments || []), id])].slice(-5);
+    db.saveNow();
+  }
+  const out = await telegram.settleGateway(order, 'webhook');
+  logEvent('bot', `NOWPayments callback for ${order.planName || 'an order'} (${payload.payment_status || '?'}): ${out.ok ? 'delivered' : (out.reason || 'not paid yet')}`);
+  return { status: 200, body: { ok: true } };
+}
 
 /** Forget the imported description, and with it the gateway. */
 router.post('/bot/gateway/forget', (req, res) => {
@@ -4466,3 +4566,4 @@ module.exports.createClient = createClient;
 
 module.exports.bootPayload = bootPayload;
 module.exports.payWebhook = payWebhook;
+module.exports.nowpayWebhook = nowpayWebhook;

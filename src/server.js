@@ -43,6 +43,16 @@ app.post('/pay/webhook', express.raw({ type: '*/*', limit: '256kb' }), async (re
   }
 });
 
+/* NOWPayments' signed callback, beside the other gateway's and for the same reasons */
+app.post('/pay/nowpayments', express.raw({ type: '*/*', limit: '256kb' }), async (req, res) => {
+  try {
+    const out = await require('./routes/api').nowpayWebhook(req);
+    res.status(out.status).json(out.body);
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
 /**
  * Where a buyer lands when the return address is this server's website.
  *

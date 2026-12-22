@@ -14,6 +14,15 @@ const crypto = require('crypto');
 const db = require('./db');
 const membership = require('./membership');
 const paygate = require('./paygate');
+const nowpay = require('./nowpay');
+
+/*
+ * The two online ways to be paid, by the name an order carries in `method`.
+ * Both answer the same calls - createLink, verify, commission, chargeOf,
+ * payUrlOf - so everything past the choice treats them alike.
+ */
+const ONLINE = { gateway: paygate, nowpay };
+function onlineOf(way) { return ONLINE[way] || null; }
 const links = require('./links');
 
 /* A mirror can be set when api.telegram.org itself is filtered on the server. */
@@ -317,7 +326,9 @@ function defaults() {
       crypto: { enable: false, wallets: [] },
       /* the online gateway, built from whatever API description the admin
          imported rather than from any one provider's names */
-      gateway: require('./paygate').blank()
+      gateway: require('./paygate').blank(),
+      /* NOWPayments, for USDT and the other coins it carries */
+      nowpay: require('./nowpay').blank()
     },
     channel: {
       enable: false,
@@ -3418,6 +3429,7 @@ function payWays() {
   /* the gateway first: it is the one that finishes by itself, and a buyer
      offered it alongside a card number will nearly always take it */
   if (paygate.ready()) ways.push('gateway');
+  if (nowpay.ready()) ways.push('nowpay');
   if (pay.card && pay.card.enable !== false && pay.card.number) ways.push('card');
   if (pay.crypto && pay.crypto.enable !== false && (pay.crypto.wallets || []).some((w) => w.address)) ways.push('crypto');
   return ways;
@@ -3440,6 +3452,7 @@ function sellingInbounds() {
 /** What each way is called on its button. */
 function payLabel(way) {
   if (way === 'gateway') return paygate.settings().label || '🌐 پرداخت آنلاین';
+  if (way === 'nowpay') return nowpay.settings().label || '💎 پرداخت با تتر (USDT)';
   return { card: '💳 کارت به کارت', crypto: '🪙 ارز دیجیتال' }[way] || way;
 }
 
@@ -3547,7 +3560,7 @@ async function showPayment(ctx, order, method) {
     ''
   ];
 
-  if (method === 'gateway') return showGateway(ctx, order, lines);
+  if (onlineOf(method)) return showGateway(ctx, order, lines);
 
   if (method === 'card') {
     const card = pay.card || {};
@@ -3590,15 +3603,16 @@ async function showPayment(ctx, order, method) {
  * makes the panel ask the gateway; the gateway's answer is what decides.
  */
 async function showGateway(ctx, order, lines) {
+  const gate = onlineOf(order.method) || paygate;
   let link;
   try {
-    link = await paygate.createLink(order);
+    link = await gate.createLink(order);
   } catch (err) {
     order.status = 'awaiting';
     order.error = err.message;
     db.saveNow();
     await warnAdminAboutGateway(err.message);
-    const other = payWays().filter((w) => w !== 'gateway');
+    const other = payWays().filter((w) => w !== order.method);
     return reply(ctx, [
       '❌ درگاه پرداخت در دسترس نیست.',
       other.length ? 'می‌توانید از روش دیگری پرداخت کنید:' : 'کمی بعد دوباره تلاش کنید.'
@@ -3619,24 +3633,29 @@ async function showGateway(ctx, order, lines) {
 
   /* straight to the gateway's payment page, unless the shop has asked to go
      through the gateway's own Telegram bot instead */
-  const url = paygate.payUrlOf(link);
+  const url = gate.payUrlOf(link);
   /* with a commission on, the buyer is told what they will really be asked
      for here - the price and the gateway's share, and the total - rather than
      finding a bigger number on the payment page */
-  const cut = paygate.commission();
+  const cut = gate.commission();
   if (cut) {
     const cur = String(bot().currency || '').trim();
     lines.push(
       '',
       `کارمزد درگاه: ${cut}٪`,
-      `<b>مبلغ قابل پرداخت: ${money(paygate.chargeOf(order.price))} ${escapeHtml(cur)}</b>`.trim(),
+      `<b>مبلغ قابل پرداخت: ${money(gate.chargeOf(order.price))} ${escapeHtml(cur)}</b>`.trim(),
       ''
     );
   }
+  if (link.usd) {
+    lines.push(`معادل دلاری: <b>${escapeHtml(String(link.usd))} USD</b>`, '');
+  }
   lines.push(
-    `${escapeHtml(paygate.settings().label || '🌐 پرداخت آنلاین')}`,
+    `${escapeHtml(payLabel(order.method))}`,
     '',
-    'روی دکمه زیر بزنید و پرداخت را انجام دهید. روش پرداخت را در همان صفحه انتخاب می‌کنید.',
+    link.usd
+      ? 'روی دکمه زیر بزنید؛ در صفحه‌ی باز شده آدرس کیف پول و مبلغ دقیق تتر نشان داده می‌شود. دقیقاً همان مبلغ را روی همان شبکه بفرستید.'
+      : 'روی دکمه زیر بزنید و پرداخت را انجام دهید. روش پرداخت را در همان صفحه انتخاب می‌کنید.',
     '',
     'پس از پرداخت، دکمه «پرداخت کردم» را بزنید تا بررسی شود — اگر هم نزدید، چند لحظه بعد خودکار بررسی می‌شود.'
   );
@@ -3684,14 +3703,15 @@ function orderByToken(token) {
  * safe to run twice: an order already delivered is left exactly as it is.
  */
 async function settleGateway(order, how) {
-  if (!order || order.method !== 'gateway') return { ok: false, reason: 'not a gateway order' };
+  const gate = order && onlineOf(order.method);
+  if (!gate) return { ok: false, reason: 'not a gateway order' };
   if (order.status === 'delivered' || order.status === 'approved') {
     return { ok: true, already: true };
   }
 
   let result;
   try {
-    result = await paygate.verify(order);
+    result = await gate.verify(order);
   } catch (err) {
     return { ok: false, reason: err.message };
   }
@@ -4078,9 +4098,9 @@ const SWEEP_WINDOW = 24 * 3600 * 1000;
 let sweepTimer = null;
 
 async function sweepGateway() {
-  if (!runtime.running || !paygate.ready()) return;
+  if (!runtime.running) return;
   const now = Date.now();
-  const open = (bot().orders || []).filter((o) => o.method === 'gateway'
+  const open = (bot().orders || []).filter((o) => onlineOf(o.method) && onlineOf(o.method).ready()
     && o.payToken
     && o.status !== 'delivered' && o.status !== 'approved'
     && o.status !== 'cancelled' && o.status !== 'rejected'
@@ -4106,7 +4126,7 @@ function openOrder(userId) {
     && o.status === 'awaiting'
     // an online order is settled by the gateway's answer; a photo sent while
     // one is open is a photo, not a receipt to forward to the admin
-    && o.method !== 'gateway'
+    && !onlineOf(o.method)
     && Date.now() - o.at < 24 * 3600 * 1000);
 }
 
@@ -5217,17 +5237,19 @@ function miniQuote(gb) {
 function miniWays() {
   return payWays().map((way) => ({
     id: way,
-    label: way === 'gateway' ? (paygate.settings().label || '🌐 پرداخت آنلاین') : way === 'card' ? '💳 کارت به کارت' : '🪙 ارز دیجیتال'
+    label: payLabel(way)
   }));
 }
 
 /** What an order says about itself. */
 function miniOrderView(order) {
-  const cut = order.method === 'gateway' ? paygate.commission() : 0;
+  const gate = onlineOf(order.method);
+  const cut = gate ? gate.commission() : 0;
   return {
     id: order.id, status: order.status, kind: order.kind || 'plan', name: order.planName,
     price: Number(order.price) || 0, method: order.method || '',
-    payable: order.method === 'gateway' && cut ? paygate.chargeOf(order.price) : Number(order.price) || 0,
+    payable: gate && cut ? gate.chargeOf(order.price) : Number(order.price) || 0,
+    usd: order.method === 'nowpay' && order.payAmount ? Number(order.payAmount) : 0,
     commission: cut,
     ways: miniWays()
   };
@@ -5324,9 +5346,10 @@ async function miniPay(user, orderId, method) {
       crypto: { note: String(crypto.note || ''), wallets: (crypto.wallets || []).filter((w) => w.address).map((w) => ({ asset: String(w.asset || 'USDT'), network: String(w.network || ''), address: String(w.address) })) }
     };
   }
+  const gate = onlineOf(method) || paygate;
   let link;
   try {
-    link = await paygate.createLink(order);
+    link = await gate.createLink(order);
   } catch (err) {
     order.error = err.message;
     db.saveNow();
@@ -5339,7 +5362,7 @@ async function miniPay(user, orderId, method) {
   order.payAt = Date.now();
   db.saveNow();
   watchOrder(order.id);
-  return { ok: true, order: miniOrderView(order), gateway: { url: paygate.payUrlOf(link) } };
+  return { ok: true, order: miniOrderView(order), gateway: { url: gate.payUrlOf(link), usd: link.usd || 0, label: payLabel(method) } };
 }
 
 /** What was bought, for the page: the config with its link and QR, or the panel. */
@@ -5399,7 +5422,7 @@ async function miniStatus(user, orderId) {
   const order = miniOrderOf(user, orderId);
   if (!order) return MINI_ERR('این سفارش پیدا نشد.');
   const done = () => order.status === 'delivered' || order.status === 'done';
-  if (order.method === 'gateway' && !done() && order.payToken && Date.now() - (order.miniCheckedAt || 0) > 2500) {
+  if (onlineOf(order.method) && !done() && order.payToken && Date.now() - (order.miniCheckedAt || 0) > 2500) {
     order.miniCheckedAt = Date.now();
     try { await settleGateway(order, 'mini'); } catch (_) { /* asked again on the next look */ }
   }
