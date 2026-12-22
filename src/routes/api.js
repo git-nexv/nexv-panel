@@ -26,6 +26,7 @@ const firewall = require('../firewall');
 const backup = require('../backup');
 const paygate = require('../paygate');
 const nowpay = require('../nowpay');
+const chainpay = require('../chainpay');
 const payapi = require('../payapi');
 const rootpw = require('../rootpw');
 const sshlogin = require('../sshlogin');
@@ -358,6 +359,25 @@ function payView(b) {
     suggestedReturnUrl: suggestedCallback(),
     blockedBy: nowpay.blockedReason()
   };
+  const c = Object.assign(chainpay.blank(), pay.chain || {});
+  /* the scanner's own bookkeeping stays on the server; the admin sees what
+     it last said and the transfers it could not put a name to */
+  pay.chain = {
+    enable: !!c.enable,
+    label: c.label || '',
+    address: c.address || '',
+    rate: Number(c.rate) || 0,
+    commission: Number(c.commission) || 0,
+    rpcs: [].concat(c.rpcs || []),
+    confirmations: Number(c.confirmations) || 0,
+    windowMinutes: Number(c.windowMinutes) || 60,
+    note: c.note || '',
+    lastError: c.lastError || '',
+    lastOkAt: Number(c.lastOkAt) || 0,
+    unmatched: [].concat(c.unmatched || []).slice(-10).reverse(),
+    defaultRpcs: chainpay.DEFAULT_RPCS,
+    blockedBy: chainpay.blockedReason()
+  };
   return pay;
 }
 
@@ -473,6 +493,9 @@ router.get('/bot/admin-check', async (req, res) => {
 router.put('/bot', async (req, res) => {
   const b = telegram.bot();
   const body = req.body || {};
+  /* a wallet address that is not one is refused before anything is changed */
+  const chainWant = body.pay && body.pay.chain && body.pay.chain.address;
+  if (chainWant && !chainpay.validAddress(String(chainWant).trim())) return bad(res, 'آدرس کیف پول BSC باید با 0x شروع شود و ۴۲ کاراکتر باشد.');
   const wasVia = String(b.viaOutbound || '');
   // an empty token field means "leave the one you have"
   if (typeof body.token === 'string' && body.token.trim()) b.token = body.token.trim();
@@ -738,6 +761,28 @@ router.put('/bot', async (req, res) => {
       if (n.enable && !n.returnUrl) n.returnUrl = suggestedCallback();
       pay.nowpay = n;
     }
+    if (body.pay.chain && typeof body.pay.chain === 'object') {
+      const want = body.pay.chain;
+      const c = Object.assign(chainpay.blank(), pay.chain || {});
+      if (want.enable !== undefined) c.enable = !!want.enable;
+      if (want.label !== undefined) c.label = String(want.label).slice(0, 40);
+      if (want.address !== undefined) {
+        const a = String(want.address).trim();
+        /* another wallet starts its own reading from now */
+        if (a.toLowerCase() !== String(c.address || '').toLowerCase()) c.cursor = 0;
+        c.address = a;
+      }
+      if (want.rate !== undefined) { const r = num(want.rate); if (r >= 0) c.rate = r; }
+      if (want.commission !== undefined) c.commission = Math.min(100, Math.max(0, num(want.commission)));
+      if (want.confirmations !== undefined) c.confirmations = Math.min(50, Math.max(0, Math.floor(num(want.confirmations))));
+      if (want.windowMinutes !== undefined) c.windowMinutes = Math.min(1440, Math.max(10, Math.floor(num(want.windowMinutes)) || 60));
+      if (want.note !== undefined) c.note = String(want.note).slice(0, 300);
+      if (want.rpcs !== undefined) {
+        const list = [].concat(want.rpcs || []).map((u) => String(u || '').trim()).filter((u) => /^https?:\/\/\S+$/i.test(u)).slice(0, 8);
+        c.rpcs = list.length ? list : chainpay.DEFAULT_RPCS.slice();
+      }
+      pay.chain = c;
+    }
     b.pay = pay;
   }
   if (body.channel && typeof body.channel === 'object') {
@@ -979,6 +1024,15 @@ router.post('/bot/nowpay/test', async (req, res) => {
   try {
     const link = await nowpay.createLink({ id: `test-${Date.now().toString(36)}`, price: amount, planName: 'NexV test' });
     res.json({ ok: true, token: link.token, url: link.url, usd: link.usd });
+  } catch (err) { bad(res, err.message); }
+});
+
+/** BEP20: can the nodes be reached, and can they read this wallet's USDT transfers? */
+router.post('/bot/chain/test', async (req, res) => {
+  const body = req.body || {};
+  const rpcs = [].concat(body.rpcs || []).map((u) => String(u || '').trim()).filter((u) => /^https?:\/\/\S+$/i.test(u)).slice(0, 8);
+  try {
+    res.json(await chainpay.test(body.address, rpcs));
   } catch (err) { bad(res, err.message); }
 });
 

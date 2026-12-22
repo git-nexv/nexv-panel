@@ -1209,6 +1209,111 @@ function nowpayCard(draft, toggleOf) {
 }
 
 /**
+ * USDT BEP20 straight to the shop's own wallet. No gateway: the panel reads
+ * the chain and matches each order by the unique amount it was given.
+ */
+function chainCard(draft, toggleOf) {
+  draft.pay.chain = draft.pay.chain || { enable: false, rpcs: [], confirmations: 3, windowMinutes: 60 };
+  const c = draft.pay.chain;
+  const bind = (field, control) => { control.addEventListener('input', () => { c[field] = control.value.trim(); }); return control; };
+
+  const body = el('div');
+  const card = el('div', { class: 'card' }, [
+    el('div', { class: 'between', style: 'margin-bottom:12px' }, [
+      el('strong', { text: '💎 USDT BEP20 to your own wallet' }),
+      toggleOf(c, 'Offer this method')
+    ]),
+    body
+  ]);
+  body.append(el('div', { class: 'hint', style: 'margin-bottom:12px', text: 'No gateway, no sign-up, no fee. Each order is given its own exact amount (for example 3.2417 USDT); the panel reads your wallet’s incoming USDT on BNB Smart Chain and delivers the config by itself when that amount arrives. Only the address is needed — never a private key or seed phrase.' }));
+
+  if (c.blockedBy && c.enable) {
+    body.append(el('div', { class: 'notice danger', style: 'margin:12px 0' }, [`${t('Buyers are not being offered this yet')}: ${c.blockedBy}`]));
+  } else if (c.enable && c.address) {
+    body.append(el('div', { class: 'notice ok', style: 'margin:12px 0' }, ['Ready — buyers see this alongside your other payment methods.']));
+  }
+  if (c.lastError) body.append(el('div', { class: 'notice warn', style: 'margin:12px 0' }, [`${t('The last call failed')}: ${c.lastError}`]));
+
+  const grid = el('div', { class: 'form-grid' });
+  formField(grid, 'Wallet address (BEP20 / BSC)', bind('address', el('input', { value: c.address || '', dir: 'ltr', autocomplete: 'off', placeholder: '0x…' })), {
+    full: true, hint: 'Your USDT receiving address on BNB Smart Chain, starting with 0x. Use a wallet of your own (Trust Wallet, MetaMask, SafePal…); an exchange deposit address works too, but a personal wallet is safer.'
+  });
+  const rate = numField(c.rate || '', { placeholder: '100000' });
+  rate.addEventListener('input', () => { c.rate = toNumber(rate.value); sayRate(); });
+  const rateExample = el('div', { class: 'hint' });
+  const sayRate = () => {
+    const r = Number(c.rate) || 0;
+    const k = Math.min(100, Math.max(0, Number(c.commission) || 0));
+    rateExample.textContent = r
+      ? `${t('A plan of')} 100,000 ≈ ${(Math.round((100000 * (1 + k / 100) / r) * 100) / 100).toLocaleString('en-US')} USDT`
+      : t('Set it, or this method is not offered.');
+  };
+  grid.append(el('div', { class: 'field' }, [
+    el('label', { text: 'One dollar is (in your currency)' }), rate,
+    el('div', { class: 'hint', text: 'Your prices are divided by this to get the amount in USDT. Update it when the dollar moves.' }),
+    rateExample
+  ]));
+  const cut = numField(c.commission ?? 0, { placeholder: '0' });
+  cut.addEventListener('input', () => { c.commission = Math.min(100, Math.max(0, toNumber(cut.value))); sayRate(); });
+  grid.append(el('div', { class: 'field' }, [
+    el('label', { text: 'Commission (%)' }), cut,
+    el('div', { class: 'hint', text: 'Added on top of the price for this method only. Usually 0.' })
+  ]));
+  sayRate();
+  const win = numField(c.windowMinutes || 60, { placeholder: '60' });
+  win.addEventListener('input', () => { c.windowMinutes = toNumber(win.value); });
+  grid.append(el('div', { class: 'field' }, [el('label', { text: 'Amount reserved for (minutes)' }), win,
+    el('div', { class: 'hint', text: 'How long the buyer has to pay the amount they were given.' })]));
+  const conf = numField(c.confirmations ?? 3, { placeholder: '3' });
+  conf.addEventListener('input', () => { c.confirmations = toNumber(conf.value); });
+  grid.append(el('div', { class: 'field' }, [el('label', { text: 'Confirmations' }), conf,
+    el('div', { class: 'hint', text: 'Blocks to wait after the transfer. BSC makes a block every second or so; 3 is plenty.' })]));
+  grid.append(el('div', { class: 'field' }, [el('label', { text: 'Button label' }),
+    bind('label', el('input', { value: c.label || '', placeholder: '💎 تتر BEP20 (تایید خودکار)' }))]));
+  formField(grid, 'Note for the buyer (optional)', bind('note', el('input', { value: c.note || '' })), {});
+  const rpcs = el('textarea', { rows: 3, dir: 'ltr', placeholder: (c.defaultRpcs || []).join('\n') });
+  rpcs.value = (c.rpcs || []).join('\n');
+  rpcs.addEventListener('input', () => { c.rpcs = rpcs.value.split(/\s+/).map((x) => x.trim()).filter(Boolean); });
+  formField(grid, 'BSC nodes (RPC)', rpcs, {
+    full: true, hint: 'One address per line, tried in order. The free public ones are filled in; an address from your own account (Ankr, QuickNode, NodeReal, Alchemy…) is steadier.'
+  });
+  body.append(grid);
+
+  if ((c.unmatched || []).length) {
+    body.append(el('div', { class: 'field', style: 'margin-top:12px' }, [
+      el('label', { text: 'Recent transfers that matched no order' }),
+      el('div', { class: 'hint', text: 'A buyer who sent a different amount shows up here. Check it and approve their order by hand.' }),
+      el('div', { class: 'mono', dir: 'ltr', style: 'font-size:12px;line-height:1.8;white-space:pre-wrap' }, [
+        c.unmatched.map((u) => `${u.amount} USDT · ${u.at ? new Date(u.at).toLocaleString() : ''} · ${String(u.hash).slice(0, 18)}…`).join('\n')
+      ])
+    ]));
+  }
+
+  body.append(el('div', { class: 'row', style: 'margin-top:14px;flex-wrap:wrap' }, [
+    el('button', {
+      class: 'btn', text: 'Test it',
+      onclick: async (e) => {
+        const btn = e.currentTarget;
+        btn.disabled = true;
+        try {
+          const out = await api.post('/bot/chain/test', { address: c.address, rpcs: c.rpcs });
+          modal({
+            title: t('BSC nodes'),
+            subtitle: out.address ? t('Each node was asked for the latest block and for this wallet’s USDT transfers.') : t('The wallet address is not valid; only the nodes were tried.'),
+            body: el('div', {}, out.results.map((r) => el('div', { class: `notice ${r.ok ? 'ok' : 'danger'}`, style: 'margin:6px 0', dir: 'ltr' }, [
+              `${r.ok ? '✓' : '✗'} ${r.url} — ${r.ok ? `block ${r.block}${r.logs === null ? '' : ' · logs ok'} · ${r.ms} ms` : r.error}`
+            ]))),
+            width: 640
+          });
+        } catch (err) { toast(err.message, 'err'); }
+        btn.disabled = false;
+      }
+    })
+  ]));
+  return card;
+}
+
+/**
  * Setting up the signed webhook, which is the gateway's to switch on.
  *
  * The first version of this made a key here and handed it over, which is
@@ -9668,6 +9773,7 @@ async function renderBot(view) {
     /* the online gateway */
     payBox.append(gatewayCard(draft, bind, toggleOf, drawPay));
     payBox.append(nowpayCard(draft, toggleOf));
+    payBox.append(chainCard(draft, toggleOf));
 
     payBox.append(el('div', { class: 'row' }, [
       el('button', { class: 'btn primary', text: 'Save payment settings', onclick: () => save() })

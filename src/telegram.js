@@ -15,13 +15,14 @@ const db = require('./db');
 const membership = require('./membership');
 const paygate = require('./paygate');
 const nowpay = require('./nowpay');
+const chainpay = require('./chainpay');
 
 /*
  * The two online ways to be paid, by the name an order carries in `method`.
  * Both answer the same calls - createLink, verify, commission, chargeOf,
  * payUrlOf - so everything past the choice treats them alike.
  */
-const ONLINE = { gateway: paygate, nowpay };
+const ONLINE = { gateway: paygate, nowpay, bsc: chainpay };
 function onlineOf(way) { return ONLINE[way] || null; }
 const links = require('./links');
 
@@ -328,7 +329,9 @@ function defaults() {
          imported rather than from any one provider's names */
       gateway: require('./paygate').blank(),
       /* NOWPayments, for USDT and the other coins it carries */
-      nowpay: require('./nowpay').blank()
+      nowpay: require('./nowpay').blank(),
+      /* USDT BEP20 straight to the shop's own wallet, read off the chain */
+      chain: require('./chainpay').blank()
     },
     channel: {
       enable: false,
@@ -3430,6 +3433,7 @@ function payWays() {
      offered it alongside a card number will nearly always take it */
   if (paygate.ready()) ways.push('gateway');
   if (nowpay.ready()) ways.push('nowpay');
+  if (chainpay.ready()) ways.push('bsc');
   if (pay.card && pay.card.enable !== false && pay.card.number) ways.push('card');
   if (pay.crypto && pay.crypto.enable !== false && (pay.crypto.wallets || []).some((w) => w.address)) ways.push('crypto');
   return ways;
@@ -3453,6 +3457,7 @@ function sellingInbounds() {
 function payLabel(way) {
   if (way === 'gateway') return paygate.settings().label || '🌐 پرداخت آنلاین';
   if (way === 'nowpay') return nowpay.settings().label || '💎 پرداخت با تتر (USDT)';
+  if (way === 'bsc') return chainpay.settings().label || '💎 تتر BEP20 (تایید خودکار)';
   return { card: '💳 کارت به کارت', crypto: '🪙 ارز دیجیتال' }[way] || way;
 }
 
@@ -3560,6 +3565,7 @@ async function showPayment(ctx, order, method) {
     ''
   ];
 
+  if (method === 'bsc') return showChain(ctx, order, lines);
   if (onlineOf(method)) return showGateway(ctx, order, lines);
 
   if (method === 'card') {
@@ -3665,6 +3671,57 @@ async function showGateway(ctx, order, lines) {
     [{ text: '✅ پرداخت کردم', callback_data: `b:paid:${shortOrder(order)}` }],
     [{ text: '✖️ انصراف', callback_data: `b:cancel:${order.id}` }]
   ]);
+}
+
+/**
+ * USDT BEP20 to the shop's own wallet: the address, and an amount that is
+ * this order's alone. There is no page to go to - the buyer sends from their
+ * own wallet or exchange, and the panel finds the transfer on the chain.
+ */
+async function showChain(ctx, order, lines) {
+  let link;
+  try {
+    link = await chainpay.createLink(order);
+  } catch (err) {
+    order.error = err.message;
+    db.saveNow();
+    await warnAdminAboutGateway(err.message);
+    const other = payWays().filter((w) => w !== order.method);
+    return reply(ctx, ['❌ پرداخت با تتر الان در دسترس نیست.', other.length ? 'می‌توانید از روش دیگری پرداخت کنید:' : 'کمی بعد دوباره تلاش کنید.'].join('\n'),
+      other.map((way) => ([{ text: payLabel(way), callback_data: `b:pay:${order.id}:${way}` }]))
+        .concat([[{ text: '⬅️ بازگشت', callback_data: 'b:screen:start' }]]));
+  }
+  order.payToken = link.token;
+  order.payRef = link.ref;
+  order.payUrl = '';
+  order.payAt = Date.now();
+  db.saveNow();
+  watchOrder(order.id);
+  return reply(ctx, chainText(order, link, lines).join('\n'), [
+    [{ text: '✅ پرداخت کردم', callback_data: `b:paid:${shortOrder(order)}` }],
+    [{ text: '✖️ انصراف', callback_data: `b:cancel:${order.id}` }]
+  ]);
+}
+
+function chainText(order, link, lines) {
+  const minutes = Math.max(1, Math.round((link.until - Date.now()) / 60000));
+  const note = String(chainpay.settings().note || '').trim();
+  return (lines || []).concat([
+    `💎 <b>پرداخت با تتر — شبکه BEP20 (BNB Smart Chain)</b>`,
+    '',
+    'مبلغ دقیق:',
+    `<code>${escapeHtml(link.amount)}</code> USDT`,
+    '',
+    'آدرس کیف پول:',
+    `<code>${escapeHtml(link.address)}</code>`,
+    '',
+    '⚠️ <b>دقیقاً همین مبلغ</b> (با همه‌ی رقم‌های اعشار) را بفرستید؛ این عدد مخصوص سفارش شماست و پرداخت با آن شناخته می‌شود.',
+    '⚠️ فقط روی شبکه‌ی <b>BEP20 / BSC</b> بفرستید. اگر از صرافی برداشت می‌کنید، کارمزد را جدا حساب کنید تا همین مبلغ به کیف پول برسد.',
+    `⏱ این مبلغ تا ${minutes} دقیقه برای شما رزرو است.`,
+    note ? `\n${escapeHtml(note)}` : '',
+    '',
+    'پس از واریز، چند ثانیه بعد کانفیگ خودکار فرستاده می‌شود. اگر نرسید، <b>هش تراکنش</b> (TxID) را همین‌جا بفرستید.'
+  ]).filter((l, i, a) => l !== '' || a[i - 1] !== '');
 }
 
 /*
@@ -3998,6 +4055,22 @@ async function confirmGateway(ctx, token) {
   if (out.paid) {
     return reply(ctx, 'پرداخت شما ثبت شد ✅ اما تحویل خودکار انجام نشد؛ پشتیبانی همین حالا در جریان است.', backRow());
   }
+  if (order.method === 'bsc') {
+    const expired = out.reason === 'expired';
+    return reply(ctx, [
+      expired ? '⏱ زمان رزرو این مبلغ تمام شده و پرداختی با آن پیدا نشد.' : 'هنوز واریزی با مبلغ این سفارش روی شبکه پیدا نشد.',
+      '',
+      `مبلغ: <code>${escapeHtml(String(order.payAmount || ''))}</code> USDT`,
+      `آدرس: <code>${escapeHtml(String(order.chainAddress || ''))}</code>`,
+      '',
+      expired
+        ? 'اگر پرداخت کرده‌اید، <b>هش تراکنش</b> (TxID) را همین‌جا بفرستید.'
+        : 'انتقال روی BSC چند ثانیه طول می‌کشد؛ کمی صبر کنید و دوباره بزنید، یا <b>هش تراکنش</b> را همین‌جا بفرستید.'
+    ].join('\n'), [
+      [{ text: '✅ دوباره بررسی کن', callback_data: `b:paid:${shortOrder(order)}` }],
+      [{ text: '✖️ انصراف', callback_data: `b:cancel:${order.id}` }]
+    ]);
+  }
   return reply(ctx, [
     'هنوز پرداختی برای این سفارش ثبت نشده است.',
     '',
@@ -4113,7 +4186,65 @@ async function sweepGateway() {
   }
 }
 
+/*
+ * USDT BEP20 orders are read off the chain, which costs the shop nothing to
+ * ask, so while one is waiting the chain is read every fifteen seconds rather
+ * than every three minutes: a buyer who pays from an exchange and never comes
+ * back to press a button still has their config in well under a minute.
+ */
+const CHAIN_TICK_MS = 15 * 1000;
+let chainTimer = null;
+let chainBusy = false;
+
+async function chainTick() {
+  if (!runtime.running || chainBusy || !chainpay.ready()) return;
+  const now = Date.now();
+  const open = (bot().orders || []).filter((o) => o.method === 'bsc' && o.chainAmount4 && o.status === 'awaiting'
+    && now - (o.chainSince || 0) < chainpay.windowMs() + 10 * 60 * 1000);
+  if (!open.length) return;
+  chainBusy = true;
+  try {
+    for (const order of open.slice(0, 20)) {
+      try { await settleGateway(order, 'chain'); } catch (_) { /* the next tick */ }
+    }
+  } finally { chainBusy = false; }
+}
+
+/** The buyer's open BEP20 order, if any: what a typed transaction hash is for. */
+function chainOrderOf(userId) {
+  return (bot().orders || []).filter((o) => String(o.userId) === String(userId)
+    && o.method === 'bsc' && o.chainAmount4 && o.status === 'awaiting'
+    && Date.now() - (o.chainSince || o.at || 0) < 24 * 3600 * 1000)
+    .sort((a, b) => (b.chainSince || 0) - (a.chainSince || 0))[0] || null;
+}
+
+async function claimChain(ctx, order, hash) {
+  await send(ctx.chatId, '🔎 در حال بررسی تراکنش روی شبکه‌ی BSC…');
+  const out = await chainpay.claim(order, hash);
+  if (!out.ok) {
+    if (out.short) {
+      await tellAdmin([
+        '<b>واریز تتر کمتر از مبلغ سفارش</b>',
+        `سفارش: ${escapeHtml(order.planName)} — ${escapeHtml(String(order.payAmount))} USDT`,
+        `واریز شده: ${escapeHtml(String(out.amount))} USDT`,
+        `هش: <code>${escapeHtml(hash)}</code>`,
+        ...buyerLines(order)
+      ].join('\n'), [[{ text: '✅ تحویل دستی', callback_data: `b:ok:${order.id}` }]]).catch(() => {});
+    }
+    return send(ctx.chatId, `❌ ${escapeHtml(out.reason || 'این تراکنش پذیرفته نشد.')}`);
+  }
+  const settled = await settleGateway(order, 'txhash');
+  if (settled.ok) return true;
+  return send(ctx.chatId, settled.paid
+    ? 'پرداخت شما ثبت شد ✅ اما تحویل خودکار انجام نشد؛ پشتیبانی همین حالا در جریان است.'
+    : `❌ ${escapeHtml(settled.reason || 'بررسی انجام نشد؛ کمی بعد دوباره بفرستید.')}`);
+}
+
 function watchGateway() {
+  if (!chainTimer) {
+    chainTimer = setInterval(() => { chainTick().catch(() => {}); }, CHAIN_TICK_MS);
+    if (typeof chainTimer.unref === 'function') chainTimer.unref();
+  }
   if (sweepTimer) return sweepTimer;
   sweepTimer = setInterval(() => { sweepGateway().catch(() => {}); }, SWEEP_MS);
   if (typeof sweepTimer.unref === 'function') sweepTimer.unref();
@@ -5249,7 +5380,10 @@ function miniOrderView(order) {
     id: order.id, status: order.status, kind: order.kind || 'plan', name: order.planName,
     price: Number(order.price) || 0, method: order.method || '',
     payable: gate && cut ? gate.chargeOf(order.price) : Number(order.price) || 0,
-    usd: order.method === 'nowpay' && order.payAmount ? Number(order.payAmount) : 0,
+    usd: (order.method === 'nowpay' || order.method === 'bsc') && order.payAmount ? Number(order.payAmount) : 0,
+    chain: order.method === 'bsc' && order.chainAmount4 && order.chainAddress
+      ? { amount: String(order.payAmount), address: order.chainAddress, network: 'BEP20 (BNB Smart Chain)', until: (order.chainSince || 0) + chainpay.windowMs(), tx: order.chainTx ? order.chainTx.hash : '' }
+      : null,
     commission: cut,
     ways: miniWays()
   };
@@ -5362,7 +5496,8 @@ async function miniPay(user, orderId, method) {
   order.payAt = Date.now();
   db.saveNow();
   watchOrder(order.id);
-  return { ok: true, order: miniOrderView(order), gateway: { url: gate.payUrlOf(link), usd: link.usd || 0, label: payLabel(method) } };
+  const view2 = miniOrderView(order);
+  return { ok: true, order: view2, gateway: { url: gate.payUrlOf(link), usd: link.usd || 0, label: payLabel(method) }, chain: view2.chain };
 }
 
 /** What was bought, for the page: the config with its link and QR, or the panel. */
@@ -5393,6 +5528,17 @@ const RECEIPT_TYPES = { 'image/jpeg': 1, 'image/png': 1, 'image/webp': 1 };
 async function miniReceipt(user, orderId, body) {
   const order = miniOrderOf(user, orderId);
   if (!order) return MINI_ERR('این سفارش پیدا نشد.');
+  if (order.status === 'awaiting' && order.method === 'bsc') {
+    /* the one receipt a BEP20 order takes: a transaction hash, checked on the chain */
+    const hash = String((body && body.text) || '').trim();
+    if (!/^0x[0-9a-fA-F]{64}$/.test(hash)) return MINI_ERR('هش تراکنش (TxID) را بفرستید؛ با 0x شروع می‌شود.');
+    const claimed = await chainpay.claim(order, hash);
+    if (!claimed.ok) return MINI_ERR(claimed.reason || 'این تراکنش پذیرفته نشد.');
+    const settled = await settleGateway(order, 'txhash');
+    if (!settled.ok && !settled.already) return MINI_ERR(settled.paid ? 'پرداخت ثبت شد ولی تحویل خودکار انجام نشد؛ پشتیبانی در جریان است.' : (settled.reason || 'بررسی انجام نشد.'));
+    const done = order.status === 'delivered' ? await miniDelivered(order) : {};
+    return Object.assign({ ok: true, order: miniOrderView(order) }, done);
+  }
   if (order.status !== 'awaiting' || !['card', 'crypto'].includes(order.method)) return MINI_ERR('برای این سفارش رسیدی لازم نیست.');
   let receipt;
   const photo = String((body && body.photo) || '');
@@ -5607,6 +5753,12 @@ async function handle(update) {
     if (ctx.isAdmin && answering && answering.kind === 'supportReply' && !text.startsWith('/')) {
       forget(ctx.userId);
       if (await fromSupport(ctx, message, answering.data.target)) return null;
+    }
+
+    /* a transaction hash for an order paid in USDT BEP20 */
+    if (/^0x[0-9a-fA-F]{64}$/.test(text.trim())) {
+      const chainOrder = chainOrderOf(ctx.userId);
+      if (chainOrder) { await claimChain(ctx, chainOrder, text.trim()); return null; }
     }
 
     const waiting = openOrder(ctx.userId);
@@ -6477,7 +6629,7 @@ module.exports = {
   send, tellAdmin, escapeHtml, payWays, configCard, fitCard, visibleLength, sendConfig, call, channel, gateOn, joinLink, adminChat, buyerLines,
   sendBackup, backupStatus, backupSettings, backupTimes, watchBackups, minutesOf, nextBackupAt, backupTick,
   backupOnChange, stateFingerprint, backupBeat,
-  payLabel, customLabel, picksTerm, deliverOrder, topUp, settleGateway, sweepGateway, watchGateway, orderByToken,
+  payLabel, customLabel, picksTerm, deliverOrder, topUp, settleGateway, sweepGateway, watchGateway, chainTick, orderByToken,
   /* the entry point for one update: what the polling loop feeds, and what a
      webhook would feed if this ever grows one */
   refresh, deliverySettings, readCode,

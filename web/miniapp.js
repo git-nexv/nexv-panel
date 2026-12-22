@@ -195,7 +195,7 @@
     var f = flow;
     return call('pay', { orderId: f.order.id, method: method }, f.btn).then(function (o) {
       f.order = o.order; f.pay = o;
-      if (o.gateway) { f.screen = 'gateway'; startPoll(); } else f.screen = method;
+      if (o.chain) { f.screen = 'chain'; startPoll(); } else if (o.gateway) { f.screen = 'gateway'; startPoll(); } else f.screen = method;
       draw(); window.scrollTo(0, 0);
     }).catch(fail);
   }
@@ -420,7 +420,7 @@
         h('div', { class: 'mini-name', text: (o && o.name) || titleOf(f) }),
         o ? h('div', { class: 'mini-price' }, [h('b', { dir: 'ltr', text: money(o.price) }), h('span', { class: 'faint', text: data.currency })]) : null
       ]),
-      o && (o.method === 'gateway' || o.method === 'nowpay') && o.commission ? h('div', { class: 'faint', style: 'margin-top:8px', text: tx('کارمزد درگاه ', 'Gateway fee ') + o.commission + '٪ · ' + tx('مبلغ قابل پرداخت ', 'To pay ') + money(o.payable) + ' ' + data.currency }) : null
+      o && (o.method === 'gateway' || o.method === 'nowpay' || o.method === 'bsc') && o.commission ? h('div', { class: 'faint', style: 'margin-top:8px', text: tx('کارمزد درگاه ', 'Gateway fee ') + o.commission + '٪ · ' + tx('مبلغ قابل پرداخت ', 'To pay ') + money(o.payable) + ' ' + data.currency }) : null
     ]);
   }
   function copyRow(label, value) {
@@ -550,6 +550,43 @@
       ])];
   }
 
+  /* USDT BEP20 to the shop's own wallet: the exact amount, the address, and a hash box for when it is not found by itself */
+  function screenChain(f) {
+    var c = f.pay.chain || f.order.chain || {};
+    var left = Math.max(1, Math.round(((c.until || 0) - Date.now()) / 60000));
+    var hash = h('input', { type: 'text', dir: 'ltr', placeholder: '0x…', autocomplete: 'off' });
+    var send = h('button', { class: 'btn', text: tx('بررسی هش تراکنش', 'Check the transaction hash') });
+    send.addEventListener('click', function () {
+      var v = hash.value.trim();
+      if (!/^0x[0-9a-fA-F]{64}$/.test(v)) return toast(tx('هش تراکنش با 0x شروع می‌شود و ۶۶ کاراکتر است.', 'A transaction hash starts with 0x and is 66 characters long.'), true);
+      call('receipt', { orderId: f.order.id, text: v }, send).then(function (o) {
+        f.order = o.order;
+        if (o.config || o.panel) showDone(o); else toast(tx('ثبت شد؛ در حال تحویل…', 'Recorded; delivering…'));
+      }).catch(fail);
+    });
+    return [backTo(tx('انصراف', 'Cancel'), leaveAndCancel), sumLine(f),
+      h('section', { class: 'card mini-stack' }, [
+        h('div', { class: 'mini-name', text: f.pay.gateway && f.pay.gateway.label || '💎 USDT BEP20' }),
+        copyRow(tx('مبلغ دقیق (USDT)', 'Exact amount (USDT)'), c.amount),
+        copyRow(tx('آدرس کیف پول · BEP20 (BSC)', 'Wallet address · BEP20 (BSC)'), c.address),
+        h('div', { class: 'hint', text: tx('دقیقاً همین مبلغ را با همهٔ رقم‌های اعشار و فقط روی شبکهٔ BEP20 (BSC) بفرستید؛ پرداخت شما با همین عدد شناخته می‌شود. اگر از صرافی برداشت می‌کنید، کارمزد را جدا حساب کنید.', 'Send exactly this amount, every decimal, on BEP20 (BSC) only - it is how your payment is recognised. Withdrawing from an exchange? Add its fee on top.') }),
+        h('div', { class: 'faint', text: tx('رزرو تا ' + left + ' دقیقه · در حال بررسی خودکار…', 'Reserved for ' + left + ' min · checking by itself…') }),
+        h('button', { class: 'btn primary', text: tx('پرداخت کردم', 'I have paid'), onclick: function (e) {
+          var b2 = e.currentTarget; busy(b2, true);
+          api('status', { orderId: f.order.id }).then(function (o) {
+            busy(b2, false); if (flow !== f) return;
+            f.order = o.order;
+            if (o.order.status === 'delivered' || o.order.status === 'done') showDone(o);
+            else toast(tx('هنوز واریزی دیده نشده؛ چند ثانیه بعد دوباره بزنید یا هش تراکنش را وارد کنید.', 'Nothing seen yet - try again in a few seconds, or enter the transaction hash.'));
+          }).catch(function (er) { busy(b2, false); fail(er); });
+        } })
+      ]),
+      h('section', { class: 'card mini-stack' }, [
+        h('div', { class: 'hint', text: tx('خودکار پیدا نشد؟ هش تراکنش (TxID) را اینجا بدهید:', 'Not found by itself? Paste the transaction hash (TxID):') }),
+        hash, send
+      ])];
+  }
+
   function screenWait(f) {
     return [h('section', { class: 'card mini-note' }, [
       h('div', { class: 'mini-big', text: '✅' }),
@@ -620,6 +657,7 @@
       case 'card': return screenReceipt(f, 'card');
       case 'crypto': return screenReceipt(f, 'crypto');
       case 'gateway': return screenGateway(f);
+      case 'chain': return screenChain(f);
       case 'wait': return screenWait(f);
       case 'done': return screenDone(f);
       case 'trial': return screenTrial(f);
