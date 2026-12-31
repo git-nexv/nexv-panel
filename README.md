@@ -258,20 +258,25 @@ only ever see and act on their own configs. The look is the panel's own: every
 skin, light or dark (or "follow Telegram"), and the glass level, chosen on that
 tab with a live preview.
 
-## Emergency SSH recovery
+## Moving subscriptions
 
-With console access, create `/etc/nexv/data/pause-ssh-rotation` on the panel
-host (use the configured NEXV_DATA_DIR if different). Starting with 5.41.1,
-this pauses future scheduled SSH changes for the host and managed nodes.
-It does not cancel work already in progress, reset passwords or restore access.
-Before removing the file, check rotation schedules. Overdue changes may run
-at the next minute tick.
+A normal restore keeps the destination subscription domain, port and path
+when its domain is configured. Exact references to the source domain in
+inbound addresses, TLS SNI, Host and external proxy destinations follow it.
+Use `nexv restore backup.json --all` to take the backup address instead.
 
-When Telegram notifications are enabled, scheduled password changes on the
-panel host require Telegram to acknowledge a private message with the planned
-credentials first. This receipt does not confirm the operator read the message.
-Keep the old login until the new one works. External firewalls can still block
-a new port. Leave port rotation off if your provider restricts inbound ports.
+For a backup already restored, open Settings → General. Set Panel domain to
+the new hostname and Previous domain to the old hostname. Check the TLS
+certificate, subscription port and path before saving. Existing subscription
+IDs stay the same. Keep a redirect for clients storing the old URL.
+
+## SSH access
+
+The panel and node agent 1.2.0 no longer manage SSH passwords, users or
+ports. Existing logins and host settings are left untouched. Previously stored
+credentials remain in the local database for recovery but are not displayed
+or sent to Telegram. Earlier scheduled settings are ignored. Update older
+agents to remove their SSH action. Panel account passwords are independent.
 
 ## Servers (nodes)
 
@@ -293,12 +298,7 @@ the server is left alone) and a small agent (`nexv-node`) that answers only the
 panel, over TLS pinned to its certificate, with a key from the code. The panel
 shows each node's processor, memory, disk, traffic and Xray, can restart Xray,
 clean up, update Xray or reboot it, and turns it into an outbound in one tap -
-optionally with a routing rule that sends an inbound out through it. Each server also has the dashboard's **Server password** card: the last
-password and SSH port are shown (and kept when the server cannot be reached),
-the password is set or made at random, changes itself every few hours - with
-the SSH port too when switched on - and is sent to the Telegram bot. The login
-name is not changed. A new port is opened in the firewall first and put back if
-SSH does not come up on it. A panel update brings the servers' agent along by
+optionally with a routing rule that sends an inbound out through it. A panel update brings the servers' agent along by
 itself (servers installed with the very first agent need the install command
 run once more).
 

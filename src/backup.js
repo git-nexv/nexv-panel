@@ -92,7 +92,7 @@ const RESTORE_NAMES = {
   panelKeyFile: 'panel.key'
 };
 
-function restoreCerts(incoming) {
+function restoreCerts(incoming, local = {}) {
   const files = (incoming && incoming.files && typeof incoming.files === 'object') ? incoming.files : null;
   if (!files) return [];
   const settings = (incoming && incoming.settings) || {};
@@ -100,6 +100,8 @@ function restoreCerts(incoming) {
   const written = [];
 
   for (const key of CERT_KEYS) {
+    if (key.startsWith('panel') && local[key] !== undefined) continue;
+    if (!key.startsWith('panel') && local.domain && local.certFile && local.keyFile) continue;
     const named = String(settings[key] || '').trim();
     if (!named) continue;
     const body = files[named];

@@ -19,6 +19,7 @@ const sitekind = require('../sitekind');
 const parselink = require('../parselink');
 const resellers = require('../reseller');
 const probe = require('../probe');
+const { prepareRestore, replaceHost } = require('../restore-address');
 const botai = require('../botai');
 const system = require('../system');
 const membership = require('../membership');
@@ -28,8 +29,6 @@ const paygate = require('../paygate');
 const nowpay = require('../nowpay');
 const chainpay = require('../chainpay');
 const payapi = require('../payapi');
-const rootpw = require('../rootpw');
-const sshlogin = require('../sshlogin');
 const mtproto = require('../mtproto');
 const guard = require('../guard');
 const leftovers = require('../leftovers');
@@ -1752,114 +1751,6 @@ router.post('/files/clean', async (req, res) => {
   } catch (err) {
     return bad(res, err.message);
   }
-});
-
-/* --------------------------- the server password ------------------------- */
-
-router.get('/server/password', async (req, res) => {
-  /* the port ssh really listens on, read once from sshd so the card is right
-     on a server where it was moved by hand before the panel came along */
-  const st = sshlogin.state();
-  if (!st.sshPort && sshlogin.canManage().ok) {
-    try { st.sshPort = await sshlogin.currentPort(); db.save(); } catch (_) { /* shown as 22 */ }
-  }
-  res.json(rootpw.status());
-});
-
-/** Set it to something chosen, or to something nobody has seen. */
-router.post('/server/password', async (req, res) => {
-  const body = req.body || {};
-  try {
-    const out = body.generate ? await rootpw.rotate() : await rootpw.setPassword(body.password);
-    /* the password itself is never written to the log - the log is shown on a
-       page, copied into messages and read by anybody who gets that far */
-    logEvent('system', `the ${out.user} password was changed from the panel`);
-    return res.json(rootpw.status());
-  } catch (err) {
-    return bad(res, err.message);
-  }
-});
-
-router.put('/server/auto-rotate', async (req, res) => {
-  const body = req.body || {};
-  const on = !!body.on;
-  if (on && !rootpw.canManage().ok) return bad(res, rootpw.canManage().why);
-  const out = rootpw.setAutoRotate(on, body.everyHours);
-  logEvent('system', on
-    ? `the server password will now change itself every ${out.everyHours} hours`
-    : 'the server password will no longer change itself');
-  return res.json(rootpw.status());
-});
-
-/**
- * Have the bot send the new password to the admin, every time it changes.
- *
- * Only the one chat the bot calls its admin, and only when asked for: this is
- * the root password of the box going into a Telegram chat, which is the exact
- * thing the backup strips out before it leaves the machine.
- */
-router.put('/server/notify-bot', async (req, res) => {
-  const on = !!(req.body || {}).on;
-  try {
-    const out = await rootpw.setNotifyBot(on);
-    logEvent('system', on
-      ? 'the new server password will be sent to the bot admin each time it changes'
-      : 'the server password will no longer be sent to the bot');
-    return res.json(out);
-  } catch (err) {
-    return bad(res, err.message);
-  }
-});
-
-/* ---------------------- the server's ssh port and name -------------------- */
-
-/** Move ssh to a chosen port, or to a random free one. */
-router.post('/server/ssh-port', async (req, res) => {
-  const body = req.body || {};
-  try {
-    const out = await sshlogin.setPort(body.random ? 0 : body.port);
-    if (out.changed) {
-      logEvent('system', `ssh moved from port ${out.old} to ${out.port}`);
-      await rootpw.announce('manual');
-    }
-    return res.json(rootpw.status());
-  } catch (err) {
-    return bad(res, err.message);
-  }
-});
-
-/** Log in under another name (or a random one), or back as root. */
-router.post('/server/ssh-user', async (req, res) => {
-  const body = req.body || {};
-  try {
-    const s = rootpw.settings();
-    let password = s.password;
-    if (!password) {
-      /* the new name needs a password the panel knows, or nobody does */
-      password = rootpw.generate();
-    }
-    const out = body.root ? await sshlogin.backToRoot(password)
-      : await sshlogin.setUser(body.random ? '' : body.user, password);
-    if (out.changed) {
-      s.password = password;
-      s.setAt = Date.now();
-      db.saveNow();
-      logEvent('system', `ssh login name changed from ${out.previous || 'root'} to ${out.user}`);
-      await rootpw.announce('manual');
-    }
-    return res.json(rootpw.status());
-  } catch (err) {
-    return bad(res, err.message);
-  }
-});
-
-/** Whether the automatic change also moves the port and renames the login. */
-router.put('/server/ssh-rotate', (req, res) => {
-  const body = req.body || {};
-  const st = sshlogin.state();
-  if (body.port !== undefined) st.rotatePort = !!body.port;
-  db.saveNow();
-  return res.json(rootpw.status());
 });
 
 /* ----------------------------- Telegram proxy ---------------------------- */
@@ -3929,6 +3820,15 @@ router.put('/settings', async (req, res) => {
   const restartKeys = ['panelPort', 'panelCertFile', 'panelKeyFile', 'certFile', 'keyFile', 'httpRedirect',
     'panelListen', 'panelDomain'];
   const s = db.settings;
+  const previous = String(req.body.previousDomain || '').trim();
+  const destination = String(req.body.domain ?? s.domain ?? '').trim();
+  if (previous) {
+    const valid = value => value.length <= 253 && value.split('.').every(part =>
+      /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(part));
+    if (!valid(previous) || !valid(destination)) return bad(res, 'Enter hostnames without a scheme, port or path');
+    req.body.domain = destination;
+  }
+  const original = previous ? { ...s } : null;
   let restartNeeded = false;
 
   if (req.body.webBasePath !== undefined) {
@@ -3967,9 +3867,24 @@ router.put('/settings', async (req, res) => {
     s.subAlert = next;
   }
   if (s.subPath && !s.subPath.startsWith('/')) s.subPath = `/${s.subPath}`;
+  if (previous) {
+    const rows = db.data.inbounds;
+    const migrated = JSON.parse(JSON.stringify(rows));
+    replaceHost(migrated, previous, destination);
+    db.data.inbounds = migrated;
+    try {
+      const result = await xray.apply();
+      if (!result.ok) throw new Error(result.error || 'Xray refused the new address');
+    } catch (err) {
+      db.data.inbounds = rows;
+      db.data.settings = original;
+      db.saveNow();
+      return bad(res, err.message);
+    }
+  }
   db.saveNow();
+  if (!previous) await xray.apply();
   const webBasePath = s.webBasePath || '';
-  await xray.apply();
   /*
    * A new panel port or subscription port is no use behind a closed firewall,
    * and the restart that follows would leave the admin locked out of the thing
@@ -4262,46 +4177,13 @@ router.post('/restore', async (req, res) => {
     d.server.password = keepServerPassword;
   }
 
-  /*
-   * The certificates that travelled with the file. They are written into the
-   * panel's own directory under fixed names - the backup never says where
-   * anything goes - and the restored settings are pointed at those copies,
-   * since the old server's paths may not exist on this one.
-   */
-  const certsBack = backup.restoreCerts(incoming);
+  const takeAddress = ['1', 'true', 'yes'].includes(String(req.query.takeAddress || ''));
+  const kept = takeAddress ? [] : prepareRestore(incoming, keepSettings);
+  // Never overwrite the files backing the destination's active TLS settings.
+  const certsBack = backup.restoreCerts(incoming, takeAddress ? {} : keepSettings);
+  d.settings = { ...incoming.settings, sessionSecret: keepSecret };
   for (const { key, path: where } of certsBack) d.settings[key] = where;
   delete d.files;
-
-  /*
-   * ...except the handful of settings that are not about the service at all,
-   * but about how you reach *this* machine.
-   *
-   * Restoring those is how a migration goes wrong. A backup off the old box
-   * carries its port and its secret path, and taking them moves the panel
-   * out from under the person doing the restore: the address in their bar
-   * 404s that same second, the port only changes on the next restart, and
-   * from the outside it looks as though the restore wiped the server. It is
-   * also a lock-out if the old port is taken here or the old TLS files do
-   * not exist on this box.
-   *
-   * So the way in stays this machine's, and everything that describes the
-   * service being moved - the domain, the subscription address, the bot, the
-   * plans, the clients - comes across. `?takeAddress=1` is the admin saying
-   * they want the old box's address too, in so many words.
-   */
-  const MACHINE_OWN = ['panelPort', 'webBasePath', 'panelListen', 'panelDomain',
-    'panelCertFile', 'panelKeyFile'];
-  const takeAddress = ['1', 'true', 'yes'].includes(String(req.query.takeAddress || ''));
-  const ourAddress = {};
-  for (const key of MACHINE_OWN) ourAddress[key] = keepSettings[key];
-
-  d.settings = Object.assign({}, incoming.settings || {},
-    takeAddress ? {} : ourAddress,
-    { sessionSecret: keepSecret });
-
-  const kept = takeAddress ? [] : MACHINE_OWN.filter(
-    (key) => String((incoming.settings || {})[key] ?? '') !== String(keepSettings[key] ?? '')
-  );
 
   d.users = (Array.isArray(incoming.users) && incoming.users.length) ? incoming.users : keepUsers;
   /*
@@ -4556,65 +4438,6 @@ async function applyNodeOutbound(req, res) {
   logEvent('node', `node "${node.name}": ${made ? `outbound "${out.tag}" made` : `outbound "${out.tag}" kept`}${inb ? `, ${inb.remark || inb.tag} goes through it` : ''}`);
   res.json({ outbound: out, rule, made });
 }
-
-/*
- * A node's SSH login, at the same addresses and with the same answers as the
- * main server's /server/password and friends - one card draws both.
- */
-const nodeOr404 = (req, res) => {
-  const node = nodesLib.byId(req.params.id);
-  if (!node) bad(res, 'not found', 404);
-  return node;
-};
-
-router.get('/nodes/:id/password', leaderOnly, (req, res) => {
-  const node = nodeOr404(req, res);
-  if (node) res.json(nodesLib.sshStatus(node));
-});
-
-router.post('/nodes/:id/password', leaderOnly, async (req, res) => {
-  const node = nodeOr404(req, res);
-  if (!node) return;
-  try {
-    const out = await nodesLib.setPassword(node, req.body || {});
-    logEvent('node', `the SSH password of node "${node.name}" was changed from the panel`);
-    res.json(out);
-  } catch (err) { bad(res, err.message); }
-});
-
-router.put('/nodes/:id/auto-rotate', leaderOnly, (req, res) => {
-  const node = nodeOr404(req, res);
-  if (!node) return;
-  const body = req.body || {};
-  const out = nodesLib.setAutoRotate(node, body.on, body.everyHours);
-  logEvent('node', body.on
-    ? `the SSH password of node "${node.name}" will change itself every ${out.everyHours} hours`
-    : `the SSH password of node "${node.name}" will no longer change itself`);
-  res.json(out);
-});
-
-router.put('/nodes/:id/notify-bot', leaderOnly, async (req, res) => {
-  const node = nodeOr404(req, res);
-  if (!node) return;
-  try { res.json(await nodesLib.setNotify(node, !!(req.body || {}).on)); } catch (err) { bad(res, err.message); }
-});
-
-router.post('/nodes/:id/ssh-port', leaderOnly, async (req, res) => {
-  const node = nodeOr404(req, res);
-  if (!node) return;
-  try {
-    const out = await nodesLib.setPort(node, req.body || {});
-    logEvent('node', `ssh on node "${node.name}" moved to port ${out.sshPort}`);
-    res.json(out);
-  } catch (err) { bad(res, err.message); }
-});
-
-router.put('/nodes/:id/ssh-rotate', leaderOnly, (req, res) => {
-  const node = nodeOr404(req, res);
-  if (!node) return;
-  const body = req.body || {};
-  res.json(body.port !== undefined ? nodesLib.setRotatePort(node, body.port) : nodesLib.sshStatus(node));
-});
 
 /* forgotten here, and - when asked - everything removed from the server too */
 router.delete('/nodes/:id', leaderOnly, async (req, res) => {

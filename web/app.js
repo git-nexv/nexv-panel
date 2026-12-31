@@ -1677,9 +1677,9 @@ function sessionsCard() {
  * A card that shows only its heading until it is opened.
  *
  * The dashboard had grown a stack of long cards - the bot's figures, the
- * server password, the sessions - that are wanted now and then, not every
+ * the sessions - that are wanted now and then, not every
  * time the page opens. Folded, each is one line with whatever its heading
- * already carries (the bot's state, the password's switch); a tap on the
+ * already carries (the bot's state); a tap on the
  * heading opens it. A switch or key inside the heading still does its own
  * job instead of folding the card.
  */
@@ -2087,252 +2087,6 @@ function leftoverFilesCard(opts = {}) {
   return card;
 }
 
-/**
- * The server's own login password.
- *
- * The honest part of this card is what it says when it has nothing to show.
- * Linux keeps a one-way hash of a password, never the password, so a panel
- * cannot read back the one the server already has - it can only show one it
- * set itself. Rather than show a blank box that looks broken, it says that
- * outright and offers the thing that does work: set a new one.
- */
-function serverPasswordCard() {
-  return passwordCard('/server');
-}
-
-/**
- * The password card itself, for whichever server `base` names: '/server' for
- * this one, '/nodes/<id>' for one of the Servers. Both answer at the same
- * addresses with the same fields, so the card is the same card - the password
- * shown, set or made at random, changed by itself every N hours, the SSH port
- * moved, and the new login sent to the bot. The login name is not changed:
- * only the password and the port.
- */
-function passwordCard(base) {
-  /* across both columns, so it reads as part of the server section above it
-     rather than as a neighbour of the Xray card, and so the form has room */
-  const card = el('div', { class: 'card pass-card', style: 'grid-column:1/-1' });
-  const whoLine = el('div', { class: 'muted' });
-  const shown = el('code', { style: 'word-break:break-all' });
-  const whenLine = el('div', { class: 'hint' });
-  const reveal = el('input', { type: 'checkbox' });
-  const copyBtn = el('button', { class: 'btn ghost', text: 'Copy' });
-  const secretRow = el('div', { class: 'row', style: 'flex-wrap:wrap;gap:10px' }, [
-    shown, copyBtn,
-    el('label', { class: 'switch' }, [reveal, el('span', { class: 'track' }),
-      el('span', { class: 'muted', text: t('Show it') })])
-  ]);
-
-  const field = el('input', { type: 'password', autocomplete: 'new-password', placeholder: '…' });
-  const saveBtn = el('button', { class: 'btn primary', text: 'Set it' });
-  const randomBtn = el('button', { class: 'btn', text: 'Random one' });
-  const auto = el('input', { type: 'checkbox' });
-  const autoLabel = el('span', { class: 'muted', text: t('Change it by itself every hour') });
-
-  /* shown only while the panel has no password to show, which is the state
-     somebody who has forgotten theirs arrives in */
-  const lostLine = el('div', { class: 'notice hidden', style: 'margin-top:10px' });
-
-  /*
-   * Have the bot send the new password over, every time it changes.
-   *
-   * A password that changes itself every few hours is no use if the only
-   * place to read it is a panel nobody can reach without it, which is the
-   * lockout this card already talks about. The bot is the way back in.
-   */
-  const notify = el('input', { type: 'checkbox' });
-  const notifyNote = el('div', { class: 'hint' });
-  const notifyRow = el('div', { style: 'margin-top:12px' }, [
-    el('label', { class: 'switch' }, [notify, el('span', { class: 'track' }),
-      el('span', { class: 'muted', text: t('Send the new password to the bot admin') })]),
-    notifyNote
-  ]);
-
-  /* how often it changes itself; the switch above turns it on and off */
-  const hours = el('input', { type: 'number', min: '1', max: '720', style: 'max-width:110px' });
-  const hoursSave = el('button', { class: 'btn', text: 'Save' });
-  const hoursRow = el('div', { class: 'row', style: 'margin-top:12px;flex-wrap:wrap;gap:10px' }, [
-    hours, el('span', { class: 'muted', text: t('hours between changes') }), hoursSave
-  ]);
-
-  /* the ssh port, beside the password it goes with */
-  const portField = el('input', { type: 'number', min: '1024', max: '65535', placeholder: '22', style: 'max-width:130px' });
-  const portSave = el('button', { class: 'btn', text: 'Change port' });
-  const portRandom = el('button', { class: 'btn', text: 'Random port' });
-  const autoPort = el('input', { type: 'checkbox' });
-  const sshNote = el('div', { class: 'hint' });
-  const sshRows = el('div', { style: 'margin-top:14px' }, [
-    el('div', { class: 'section-title', text: 'SSH port' }),
-    el('div', { class: 'row', style: 'flex-wrap:wrap;gap:10px;margin-top:8px' }, [portField, portSave, portRandom]),
-    el('div', { class: 'row', style: 'flex-wrap:wrap;gap:16px;margin-top:10px' }, [
-      el('label', { class: 'switch' }, [autoPort, el('span', { class: 'track' }),
-        el('span', { class: 'muted', text: t('Change the port too on each automatic change') })])
-    ]),
-    sshNote
-  ]);
-
-  let state_ = null;
-
-  const paint = () => {
-    const s = state_;
-    if (!s) return;
-    whoLine.textContent = `${t('Server login')}: ${s.user} · ${t('SSH port')}: ${s.sshPort || 22}${s.host ? ` · ${s.host}` : ''}`;
-    for (const node of [portField, portSave, portRandom, autoPort]) node.disabled = !s.manageable;
-    if (document.activeElement !== portField) portField.value = s.sshPort || 22;
-    autoPort.checked = !!s.rotatePort;
-    sshNote.className = `hint${s.sshError ? ' danger' : ''}`;
-    sshNote.textContent = s.sshError
-      ? `${t('Last change')}: ${t(s.sshError)}`
-      : t('A new port is opened in the firewall first, and if ssh does not come up on it everything is put back. With "Send the new password to the bot admin" on, the bot gets the user, password and port every time.');
-    const can = s.manageable;
-    for (const node of [field, saveBtn, randomBtn, auto, hours, hoursSave, notify]) node.disabled = !can;
-    // not while it is being typed in, or the cursor jumps on every refresh
-    if (document.activeElement !== hours) hours.value = s.everyHours;
-    autoLabel.textContent = `${t('Change it by itself every')} ${s.everyHours} ${t('hours')}`;
-
-    if (s.known) {
-      secretRow.classList.remove('hidden');
-      shown.textContent = reveal.checked ? s.password : '•'.repeat(Math.min(24, s.password.length));
-      const when = s.setAtText || new Date(s.setAt).toLocaleString();
-      whenLine.textContent = s.autoRotate && s.nextAt
-        ? `${t('Set')} ${when} · ${t('next change')} ${s.nextAtText || new Date(s.nextAt).toLocaleString()}`
-        : `${t('Set')} ${when}`;
-    } else {
-      secretRow.classList.add('hidden');
-      whenLine.textContent = can ? '' : `${t('Cannot be changed from here')}: ${s.why}`;
-    }
-    /*
-     * The forgotten-password case, which is most of the reason anybody opens
-     * this card. Leading with what cannot be done reads as a dead end, and
-     * the admin goes away still locked out - when the way back in is one key
-     * away and does not need the old password at all.
-     */
-    lostLine.classList.toggle('hidden', s.known || !can);
-    if (!s.known && can) {
-      lostLine.textContent = t('Forgotten it? You are not locked out. Press "Random one" and the server gets a new password straight away — the old one is not needed. It will be shown here from then on. (Nothing can read the password the server has now: Linux keeps only a one-way hash of it.)');
-    }
-    // the way out of a lockout is the obvious key while there is nothing to show
-    randomBtn.className = `btn ${s.known ? '' : 'primary'}`;
-    saveBtn.className = `btn ${s.known ? 'primary' : ''}`;
-    auto.checked = !!s.autoRotate;
-    notify.checked = !!s.notifyBot;
-    /* the failure this has is always the same one and is worth naming: a bot
-       cannot open a conversation, so the admin has to have pressed Start */
-    notifyNote.textContent = s.notifyError
-      ? `${t('The bot could not send it')}: ${s.notifyError}`
-      : (s.notifyBot
-        ? t('Each new password is sent to the bot admin. That message holds your server password — delete it once you have it.')
-        : t('Off. Turn it on and every new password is sent to the bot admin, which is the way back in if the automatic change locks you out.'));
-    notifyNote.className = `hint${s.notifyError ? ' danger' : ''}`;
-  };
-
-  const load = async () => {
-    try { state_ = await api.get(`${base}/password`); paint(); } catch (_) { /* the page says enough */ }
-  };
-
-  reveal.addEventListener('change', paint);
-  copyBtn.onclick = () => { if (state_ && state_.password) copy(state_.password); };
-
-  const change = async (payload) => {
-    try {
-      state_ = await api.post(`${base}/password`, payload);
-      reveal.checked = true;
-      paint();
-      field.value = '';
-      toast(t('The server password was changed'));
-    } catch (err) { toast(err.message, 'err'); }
-  };
-
-  saveBtn.onclick = () => {
-    if (!field.value) return toast(t('Type the new password first'), 'err');
-    return change({ password: field.value });
-  };
-  randomBtn.onclick = () => change({ generate: true });
-
-  /** Both the switch and the hours box save through the same call. */
-  const saveSchedule = async (on, everyHours) => {
-    try {
-      state_ = await api.put(`${base}/auto-rotate`, { on, everyHours });
-      paint();
-      toast(state_.autoRotate
-        ? `${t('It will change itself every')} ${state_.everyHours} ${t('hours')}`
-        : t('It will no longer change itself'));
-    } catch (err) {
-      auto.checked = !on;
-      toast(err.message, 'err');
-    }
-  };
-
-  const sshCall = async (path, payload, done) => {
-    try {
-      state_ = await api.post(path, payload);
-      paint();
-      toast(done(state_));
-    } catch (err) { toast(err.message, 'err'); }
-  };
-  const sure = (msg, go) => confirmDialog(msg, go);
-  portSave.onclick = () => {
-    const p = Number(portField.value);
-    if (!p) return toast(t('Type the port first'), 'err');
-    return sure(t('Move SSH to this port? Keep this session open until you have logged in on the new port.'),
-      () => sshCall(`${base}/ssh-port`, { port: p }, (st) => `${t('SSH is now on port')} ${st.sshPort}`));
-  };
-  portRandom.onclick = () => sure(t('Move SSH to a random port? Keep this session open until you have logged in on the new port.'),
-    () => sshCall(`${base}/ssh-port`, { random: true }, (st) => `${t('SSH is now on port')} ${st.sshPort}`));
-  const saveSshRotate = async (payload, box) => {
-    try {
-      state_ = await api.put(`${base}/ssh-rotate`, payload);
-      paint();
-      toast(t('Saved'));
-    } catch (err) { box.checked = !box.checked; toast(err.message, 'err'); }
-  };
-  autoPort.addEventListener('change', () => saveSshRotate({ port: autoPort.checked }, autoPort));
-
-  notify.addEventListener('change', async () => {
-    const on = notify.checked;
-    try {
-      state_ = await api.put(`${base}/notify-bot`, { on });
-      paint();
-      if (!on) return toast(t('The password will no longer be sent to the bot'));
-      /* switching it on sends the one it has now, so the admin finds out here
-         and not when they are locked out */
-      return toast(state_.notifyError
-        ? `${t('Switched on, but the bot could not send it')}: ${state_.notifyError}`
-        : t('Switched on — check the bot, the password is there now'),
-      state_.notifyError ? 'err' : 'ok');
-    } catch (err) {
-      notify.checked = !on;
-      return toast(err.message, 'err');
-    }
-  });
-
-  auto.addEventListener('change', () => saveSchedule(auto.checked, hours.value));
-  hoursSave.onclick = () => saveSchedule(auto.checked, hours.value);
-  // Enter in the box is the same as pressing Save beside it
-  hours.addEventListener('keydown', (e) => { if (e.key === 'Enter') hoursSave.click(); });
-
-  card.append(
-    el('div', { class: 'between', style: 'margin-bottom:12px' }, [
-      el('strong', { text: 'Server password' }),
-      el('label', { class: 'switch' }, [auto, el('span', { class: 'track' }), autoLabel])
-    ]),
-    whoLine,
-    lostLine,
-    el('div', { style: 'margin-top:10px' }, [secretRow]),
-    whenLine,
-    el('div', { class: 'row', style: 'margin-top:14px;flex-wrap:wrap;gap:10px' }, [field, saveBtn, randomBtn]),
-    hoursRow,
-    sshRows,
-    notifyRow,
-    el('div', { class: 'hint', style: 'margin-top:10px' }, [
-      el('span', { text: t('This is the password you log in to the server with over SSH. If you turn on the automatic change, set up an SSH key first — otherwise the only way back in is this page.') })
-    ])
-  );
-
-  load();
-  return card;
-}
-
 async function renderDashboard(view) {
   if (isReseller()) return renderResellerDashboard(view);
   /*
@@ -2457,7 +2211,7 @@ async function renderDashboard(view) {
   ]);
 
   foldCard(split.querySelector('.bot-fold'));
-  board.append(hero, meters, ribbon, split, foldCard(serverPasswordCard()), foldCard(sessionsCard()));
+  board.append(hero, meters, ribbon, split, foldCard(sessionsCard()));
 
   const write = (node, text) => {
     const shown = t(text);
@@ -6017,7 +5771,6 @@ function nodeCard(n, data, refresh) {
   if (n.agentOld) {
     card.append(el('div', { class: 'notice', text: t('This server has the first version of the agent. Run the install command on it once more (it keeps the same code) - after that the panel updates it by itself.') }));
   }
-  card.append(nodePasswordCard(n));
 
   const act = (name, label, ask) => async () => {
     const go = async () => {
@@ -6049,27 +5802,6 @@ function nodeCard(n, data, refresh) {
   ]));
   return card;
 }
-
-/**
- * The dashboard's "Server password" card, for this server: the same card, at
- * this server's addresses. Folded like the one on the dashboard, and it stays
- * open across a redraw once opened.
- */
-function nodePasswordCard(n) {
-  const folded = foldCard(passwordCard(`/nodes/${n.id}`));
-  const head = folded.firstElementChild;
-  if (nodeSshOpen.has(n.id)) {
-    folded.classList.add('open');
-    head.setAttribute('aria-expanded', 'true');
-  }
-  const remember = () => {
-    if (folded.classList.contains('open')) nodeSshOpen.add(n.id); else nodeSshOpen.delete(n.id);
-  };
-  head.addEventListener('click', remember);
-  head.addEventListener('keydown', remember);
-  return folded;
-}
-const nodeSshOpen = new Set();
 
 function addNodeDialog(data, done) {
   const { wrap, panels } = tabbed([t('Automatic (SSH)'), t('With a code')]);
@@ -7020,6 +6752,9 @@ async function renderSettings(view) {
   /* ---- General ---- */
   const general = el('div', { class: 'form-grid' });
   add(general, 'domain', 'Panel domain', s.domain, { hint: 'Used for share links and TLS' });
+  add(general, 'previousDomain', 'Previous domain (optional)', '', {
+    hint: 'Replace exact matches in inbound addresses, TLS SNI, Host and external proxies when saving. Leave blank to keep them.'
+  });
   add(general, 'webBasePath', 'Secret web path', s.webBasePath || '',
     { hint: 'For example /myPanel. Empty means no secret path. You will be moved to the new URL after saving.' });
   add(general, 'panelPort', 'Panel port', s.panelPort, { type: 'number', hint: 'Changing this needs a panel restart (nexv restart)' });
@@ -7256,6 +6991,7 @@ async function renderSettings(view) {
     const oldPath = s.webBasePath || '';
     try {
       const result = await api.put('/settings', payload);
+      inputs.previousDomain.value = '';
       const newPath = result.webBasePath || '';
       if (newPath !== oldPath) {
         // the current page lives under the old path; send the admin to the new one

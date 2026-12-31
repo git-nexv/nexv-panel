@@ -2,75 +2,48 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const cp = require('node:child_process');
 const path = require('node:path');
+const { execFileSync } = require('node:child_process');
 const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'nexv-ssh-'));
 process.env.NEXV_DATA_DIR = dir;
-process.env.NEXV_SSHD_CONFIG = path.join(dir, 'sshd_config');
-fs.writeFileSync(process.env.NEXV_SSHD_CONFIG, 'Port 22');
+const legacy = { autoRotate: true, rotateUser: true, rotatePort: true, notifyBot: true,
+  sshPort: 27184, user: 'existing', password: 'fixture' };
+const file = path.join(dir, 'db.json');
+fs.writeFileSync(file, JSON.stringify({ server: legacy, nodes: [{id:'de', ssh: legacy}] }));
 const db = require('../src/db');
-const telegram = require('../src/telegram');
-const firewall = require('../src/firewall');
-const calls = [];
-const original = cp.execFile;
-cp.execFile = (cmd, args, opts, callback) => {
-  calls.push(path.basename(cmd));
-  queueMicrotask(() => callback(null, 'port 22', ''));
-  return { stdin: { on() {}, end() {} } };
-};
-const pw = require('../src/rootpw');
-const ssh = require('../src/sshlogin');
-cp.execFile = original;
+const nodes = require('../src/nodes');
+const router = require('../src/routes/api');
 test.after(() => { db.saveNow(); fs.rmSync(dir, {recursive:true,force:true}); });
-test.beforeEach(t => {
-  calls.length = 0;
-  db.data.server = { user:'admin', managedUser:true, hourlyDefaults:true, rotatePort:true,
-    sshPort:22, notifyBot:true, autoRotate:true, setAt:1, password:'old' };
-  t.mock.method(process, 'getuid', () => 0);
-  const exists = fs.existsSync;
-  t.mock.method(fs, 'existsSync', file => String(file).endsWith('/chpasswd') || exists(file));
-  t.mock.method(telegram, 'adminChat', () => '123');
-  t.mock.method(telegram, 'call', async () => { throw Error('offline'); });
-  t.mock.method(ssh, 'randomPort', async () => 51234);
-});
-test('failed notification or wrong receipt prevents all login changes', async () => {
-  for (const response of [null, {message_id:1,chat:{id:456,type:'private'}}]) {
-    if (response) telegram.call.mock.mockImplementation(async () => response);
-    await assert.rejects(pw.rotateIfDue(), /postponed/);
-    assert.equal(db.data.server.password, 'old');
-    assert.equal(db.data.server.setAt, 1);
+
+test('old schedules are disabled without changing recovery credentials', () => {
+  const server = db.data.server;
+  db.saveNow();
+  const saved = JSON.parse(fs.readFileSync(file));
+  for (const login of [server, saved.server, saved.nodes[0].ssh]) {
+    assert.deepEqual(login, {...legacy, autoRotate:false, rotatePort:false, rotateUser:false, notifyBot:false});
   }
-  assert.deepEqual(calls, ['sshd','sshd']);
+  assert.ok(!('ssh' in nodes.view(db.data.nodes[0])));
+  const backup = require('../src/backup').dump();
+  assert.ok(!backup.server.password && !backup.nodes[0].ssh.password);
 });
-test('deliver first, keep managed user and persist password before moving port', async t => {
-  let message;
-  telegram.call.mock.mockImplementation(async (_, body) => {
-    message = body.text;
-    assert.ok(!calls.includes('chpasswd'));
-    return {message_id:1,chat:{type:'private',id:123}};
-  });
-  t.mock.method(ssh, 'setPort', async port => {
-    assert.equal(port, 51234);
-    assert.ok(message.includes(db.data.server.password));
-    assert.ok(message.includes('51234'));
-    assert.equal(db.data.server.user,'admin');
-  });
-  assert.ok((await pw.rotateIfDue()).rotated);
-  assert.equal(ssh.setPort.mock.callCount(),1);
-  assert.deepEqual(calls,['sshd','chpasswd']);
+test('SSH install remains available but login management is absent', () => {
+  const paths = router.stack.filter(layer => layer.route).map(layer => layer.route.path);
+  assert.ok(paths.includes('/nodes/ssh'));
+  for (const base of ['/server','/nodes/:id']) {
+    for (const action of ['password','ssh-port','ssh-user','auto-rotate','ssh-rotate','notify-bot']) {
+      assert.ok(!paths.includes(base + '/' + action));
+    }
+  }
+  assert.equal(nodes.rotateDue, undefined);
+  assert.ok(!nodes.ACTIONS.includes('ssh'));
 });
-test('a rejected firewall change leaves SSH untouched', async t => {
-  t.mock.method(firewall,'allow',async () => ({ok:false,reason:'denied'}));
-  await assert.rejects(ssh.setPort(51234), /denied/);
-  assert.equal(fs.readFileSync(process.env.NEXV_SSHD_CONFIG,'utf8'),'Port 22');
-  assert.deepEqual(calls,['sshd']);
-});
-test('a recovery marker pauses automatic changes without disabling the schedule', async t => {
-  const marker = path.join(dir, 'pause-ssh-rotation');
-  fs.writeFileSync(marker, '');
-  t.after(() => fs.unlinkSync(marker));
-  assert.equal((await pw.rotateIfDue()).rotated, false);
-  assert.equal(telegram.call.mock.callCount(), 0);
-  assert.equal(db.data.server.autoRotate, true);
-  assert.deepEqual(calls, []);
+test('updated Python agent rejects legacy SSH actions', () => {
+  const conf = path.join(dir, 'agent.json');
+  fs.writeFileSync(conf, JSON.stringify({token:'fixture'}));
+  const result = execFileSync('python3', ['-c', `
+import json, runpy, sys
+agent = runpy.run_path(sys.argv[1])
+print(json.dumps(agent['act']('ssh', {})))
+`, nodes.AGENT], { env: {...process.env, NEXV_NODE_CONF:conf} });
+  assert.deepEqual(JSON.parse(result), {ok:false,error:'unknown action'});
 });

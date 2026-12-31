@@ -644,6 +644,8 @@ const FA = {
   'Test and apply': 'تست و اعمال',
   'Testing connection…': 'در حال بررسی اتصال…',
   'Match an existing inbound on this server. The panel tests the connection before saving a new outbound and the selected route.': 'مشخصات اینباند فعال روی سرور مقصد را وارد کنید. پنل پس از تست موفق، اوتباند جدید و مسیر انتخابی را ذخیره می‌کند.',
+  'Previous domain (optional)': 'دامنه قبلی (اختیاری)',
+  'Replace exact matches in inbound addresses, TLS SNI, Host and external proxies when saving. Leave blank to keep them.': 'هنگام ذخیره، آدرس، SNI مربوط به TLS، هدر Host و پروکسی‌های خارجی که دقیقاً با دامنه قبلی برابرند تغییر می‌کنند. برای حفظ آن‌ها خالی بگذارید.',
   'Use as outbound': 'استفاده به\u200cعنوان خروجی',
   'Restart Xray': 'ری\u200cاستارت Xray',
   'Update Xray': 'آپدیت Xray',
