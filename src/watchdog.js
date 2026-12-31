@@ -14,6 +14,7 @@ const fs = require('fs');
 const { execFile } = require('child_process');
 
 const db = require('./db');
+const checkListeners = require('./listenercheck')();
 const xray = require('./xray');
 const certs = require('./certs');
 
@@ -72,6 +73,7 @@ async function check() {
     }
 
     if (await isRunning()) {
+      checkListeners(db.data.inbounds, message => log('xray', message));
       if (state.failures) {
         log('xray', 'xray is running again');
         state.failures = 0;

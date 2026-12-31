@@ -2152,7 +2152,8 @@ router.get('/protocols', (req, res) => res.json({
  * relying on could not be opened.
  */
 function firewallNote(fw, port) {
-  if (!fw || fw.skipped || fw.ok) return '';
+  if (!fw) return 'Firewall sync failed. Check the firewall page.';
+  if (fw.skipped || fw.ok) return '';
   const mine = (fw.failed || []).find((f) => f.port === port) || (fw.failed || [])[0];
   if (!mine) return '';
   return `could not open port ${mine.port} in the firewall: ${mine.reason}`;
@@ -2233,6 +2234,7 @@ router.post('/firewall/sync', async (req, res) => {
   if (out.opened && out.opened.length) {
     logEvent('firewall', `opened ${out.opened.join(', ')}`);
   }
+  if (!out.ok) return bad(res, out.failed.map(f => f.port + ': ' + f.reason).join(', '));
   res.json(Object.assign({}, out, await firewall.status(db)));
 });
 

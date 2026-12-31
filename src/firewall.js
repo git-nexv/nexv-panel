@@ -72,6 +72,9 @@ let toolCache = { at: 0, value: null };
 async function tool() {
   if (process.env.NEXV_FIREWALL_TOOL) return process.env.NEXV_FIREWALL_TOOL;
   if (process.env.NEXV_FIREWALL) return process.env.NEXV_FIREWALL;
+  // A dormant UFW installation must never shadow the active backend.
+  const active = await kind();
+  if (active !== 'none') return active;
   if (toolCache.value && Date.now() - toolCache.at < KIND_TTL) return toolCache.value;
 
   let found = 'none';
@@ -121,6 +124,7 @@ async function openRules() {
 
   if (which === 'ufw') {
     const res = await run('ufw', ['status']);
+    if (!res.ok) throw new Error(res.stderr || res.error || 'cannot list UFW rules');
     for (const line of res.stdout.split('\n')) {
       // "8443/tcp  ALLOW  Anywhere", "51820/udp  ALLOW  Anywhere", "8443  ALLOW  Anywhere"
       const m = /^\s*(\d{1,5})(?:\/(tcp|udp))?\s+ALLOW/i.exec(line);
@@ -136,14 +140,10 @@ async function openRules() {
       const m = /^\s*ufw\s+allow\s+(?:.*\s)?(\d{1,5})(?:\/(tcp|udp))?\s*$/i.exec(line);
       if (m) add(Number(m[1]), m[2] ? m[2].toLowerCase() : '');
     }
-  } else if (which === 'none' && (await tool()) === 'firewalld') {
-    const res = await run('firewall-cmd', ['--permanent', '--list-ports']);
-    for (const entry of res.stdout.trim().split(/\s+/)) {
-      const m = /^(\d{1,5})\/(tcp|udp)$/.exec(entry);
-      if (m) add(Number(m[1]), m[2]);
-    }
-  } else if (which === 'firewalld') {
-    const res = await run('firewall-cmd', ['--list-ports']);
+  } else if (which === 'firewalld' || (which === 'none' && (await tool()) === 'firewalld')) {
+    const args = which === 'none' ? ['--permanent', '--list-ports'] : ['--list-ports'];
+    const res = await run('firewall-cmd', args);
+    if (!res.ok) throw new Error(res.stderr || res.error || 'cannot list firewalld ports');
     for (const entry of res.stdout.trim().split(/\s+/)) {
       const m = /^(\d{1,5})\/(tcp|udp)$/.exec(entry);
       if (m) add(Number(m[1]), m[2]);
@@ -165,6 +165,17 @@ function covers(rules, port, proto) {
   return set.has(proto || 'tcp');
 }
 
+async function applyRuntime(which, enforced, port, kinds, action) {
+  // A reload discards unrelated runtime-only rules. Apply just this change.
+  if (which === 'firewalld' && enforced) {
+    for (const p of kinds) {
+      const live = await run('firewall-cmd', [`--${action}-port=${port}/${p}`]);
+      if (!live.ok) return { ok: false, reason: 'firewalld runtime: ' + (live.stderr || live.error).trim().slice(0, 180) };
+    }
+  }
+  return { ok: true, firewall: which, port, enforced };
+}
+
 /**
  * Open one port. Returns what happened rather than throwing: a firewall that
  * is not running is not a failure, and the caller usually wants to carry on.
@@ -183,8 +194,7 @@ async function allow(value, proto) {
       : await run('firewall-cmd', ['--permanent', `--add-port=${port}/${p}`]);
     if (!res.ok) return { ok: false, reason: (res.stderr || res.error || 'the firewall refused').trim().slice(0, 200) };
   }
-  if (which === 'firewalld') await run('firewall-cmd', ['--reload']);
-  return { ok: true, firewall: which, port, enforced };
+  return applyRuntime(which, enforced, port, kinds, 'add');
 }
 
 /** Close one port, by the same rules. */
@@ -211,8 +221,7 @@ async function deny(value, proto) {
       return { ok: false, reason: (res.stderr || res.error || 'the firewall refused').trim().slice(0, 200) };
     }
   }
-  if (which === 'firewalld') await run('firewall-cmd', ['--reload']);
-  return { ok: true, firewall: which, port, enforced };
+  return applyRuntime(which, enforced, port, kinds, 'remove');
 }
 
 /**
@@ -269,7 +278,11 @@ async function sync(db) {
    * ports already known open are skipped - except where udp is wanted, since
    * the listing only tells us about tcp.
    */
-  const already = await openRules();
+  let already;
+  try { already = await openRules(); }
+  catch (err) {
+    return { ok: false, firewall: which, opened: [], failed: [...wanted.keys()].map(port => ({ port, reason: err.message })) };
+  }
   const opened = [];
   const failed = [];
   for (const [port, proto] of wanted) {
