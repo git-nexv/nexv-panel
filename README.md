@@ -287,6 +287,21 @@ SSH does not come up on it. A panel update brings the servers' agent along by
 itself (servers installed with the very first agent need the install command
 run once more).
 
+In **Servers → Use as outbound** (or **Send an inbound through it**),
+**Apply** reuses the linked outbound or creates the built-in Shadowsocks exit.
+**Configure a custom outbound** uses an existing listener on the selected host.
+Match its protocol, stream, security, port and credentials. Select an inbound
+for automatic routing, or leave it blank. **Test and apply** requires a
+successful probe through the exit before saving. Applying restarts panel Xray
+and may briefly interrupt clients. The new outbound becomes the linked exit.
+Earlier outbounds remain available for other routes.
+
+The SSH installer checks TCP and UDP port availability for new installations.
+If agent.json is damaged and neither node service is active and no pairing
+code exists, it moves incomplete node settings into a private recovery
+directory under /etc/nexv-node. Existing paired nodes require manual recovery.
+Reinstalling with valid settings keeps the original keys.
+
 On the node, `nexv-node code` prints the code again and `nexv-node uninstall`
 removes everything it installed.
 

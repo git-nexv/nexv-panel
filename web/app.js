@@ -6167,7 +6167,12 @@ function nodeOutboundDialog(n, data, refresh) {
     full: true,
     hint: 'Everyone who connects to the chosen inbound goes out to the internet from this server. Rules that sent that inbound elsewhere are switched off, not deleted.'
   });
-  modal({
+  form.prepend(el('div', { class: 'field full' }, [
+    el('div', { class: 'hint', text: n.hasOutbound ? n.outboundTag : 'Shadowsocks · TCP' }),
+    el('button', { type: 'button', class: 'btn', text: 'Configure a custom outbound',
+      onclick: () => { dismiss.close(); outboundForm(null, { node: n, options, inboundId: pick.value }); } })
+  ]));
+  const dismiss = modal({
     title: `${t('Use as outbound')}: ${n.name}`,
     body: form,
     width: 520,
@@ -6220,10 +6225,14 @@ function removeNodeDialog(n, refresh) {
   });
 }
 
-function outboundForm(existing) {
-  const v = existing || {};
+function outboundForm(existing, context = null) {
+  const node = context?.node;
+  const v = existing || (node ? { address: node.host, protocol: 'vless', security: 'tls' } : {});
   const form = el('div', { class: 'form-grid' });
-  const protocols = (state.protocols && state.protocols.outbound) || ['freedom'];
+  const protocols = node ? ['vless', 'vmess', 'trojan', 'shadowsocks', 'socks', 'http']
+    : (state.protocols && state.protocols.outbound) || ['freedom'];
+  const inbound = node && selectOf(context.options, context.inboundId);
+  if (node) formField(form, 'Send this inbound through it', inbound, { full: true });
 
   const input = (label, value, opts = {}) => {
     const control = opts.options
@@ -6233,14 +6242,16 @@ function outboundForm(existing) {
   };
 
   const tag = input('Tag', v.tag || 'proxy', { hint: 'Referenced by routing rules' });
+  if (node) tag.closest('.field').remove();
   const protocol = input('Protocol', v.protocol || 'freedom', {
     options: protocols.map((p) => ({ value: p, label: PROTOCOL_LABELS[p] || p }))
   });
   const address = input('Server address', v.address || '');
+  if (node) address.readOnly = true;
   const port = input('Server port', v.port || 443, { type: 'number' });
   const uuid = input('UUID', v.uuid || '', { full: true });
   const username = input('Username', v.username || '');
-  const password = input('Password', v.password || '');
+  const password = input('Password', v.password || '', { type: 'password' });
   /* every cipher Xray speaks, and whatever a pasted link named on top - a
      list that lacks it would quietly put the first one in its place */
   const ciphers = ['aes-128-gcm', 'aes-256-gcm', 'chacha20-ietf-poly1305', 'xchacha20-ietf-poly1305',
@@ -6253,7 +6264,7 @@ function outboundForm(existing) {
     full: true, placeholder: 'none', hint: 'Leave empty for none; a pasted link fills it in'
   });
   const flow = input('Flow', v.flow || '', { options: [{ value: '', label: 'No flow' }, { value: 'xtls-rprx-vision', label: 'xtls-rprx-vision' }] });
-  const network = input('Transport', v.network || 'tcp', {
+  const network = input(node ? 'Stream' : 'Transport', v.network || 'tcp', {
     options: [
       { value: 'tcp', label: 'TCP' }, { value: 'ws', label: 'WebSocket' },
       { value: 'grpc', label: 'gRPC' }, { value: 'httpupgrade', label: 'HTTPUpgrade' },
@@ -6427,54 +6438,35 @@ function outboundForm(existing) {
   ]));
 
   modal({
-    title: existing ? 'Edit outbound' : 'New outbound',
-    subtitle: 'Outbounds are selected by routing rules, by tag.',
+    title: node ? `${t('Use as outbound')}: ${node.name}` : existing ? 'Edit outbound' : 'New outbound',
+    subtitle: node ? 'Match an existing inbound on this server. The panel tests the connection before saving a new outbound and the selected route.' : 'Outbounds are selected by routing rules, by tag.',
     body: form,
     width: 680,
     actions: [{
-      label: existing ? 'Save changes' : 'Create outbound',
+      label: node ? 'Test and apply' : existing ? 'Save changes' : 'Create outbound',
       kind: 'primary',
       onClick: async (close) => {
-        const payload = {
-          tag: tag.value.trim(),
-          protocol: protocol.value,
-          address: address.value.trim(),
-          port: Number(port.value),
-          uuid: uuid.value.trim(),
-          username: username.value.trim(),
-          password: password.value,
-          method: method.value,
-          flow: flow.value,
-          network: network.value,
-          security: security.value,
-          wsPath: wsPath.value,
-          wsHost: wsHost.value,
-          grpcServiceName: grpcService.value,
-          xhttpMode: xhttpMode.value,
-          sni: sni.value,
-          fingerprint: fingerprint.value,
-          allowInsecure: allowInsecure.checked,
-          alpn: alpn.value,
-          verifyPeerCertByName: verifyName.value.trim(),
-          pinnedPeerCertSha256: pinnedCert.value,
-          vlessEncryption: vlessEncryption.value.trim() === 'none' ? '' : vlessEncryption.value.trim(),
-          realityPublicKey: realityPublicKey.value.trim(),
-          realityShortId: realityShortId.value.trim(),
-          realitySpiderX: realitySpiderX.value.trim() || '/',
-          domainStrategy: domainStrategy.value,
-          blackholeResponse: blackholeResponse.value,
-          wgPrivateKey: wgPrivateKey.value.trim(),
-          wgPeerPublicKey: wgPeerPublicKey.value.trim(),
-          wgAddress: wgAddress.value,
-          wgMtu: Number(wgMtu.value)
-        };
+        const payload = { ...draft(), tag: tag.value.trim() };
         try {
+          if (node) {
+            result.className = 'hint';
+            result.textContent = t('Testing connection…');
+            const saved = await api.post(`/nodes/${node.id}/outbound`, { custom: payload, inboundId: inbound.value });
+            close();
+            toast(saved.rule ? saved.rule.name : saved.outbound.tag);
+            render();
+            return;
+          }
           if (existing && existing.id) await api.put(`/outbounds/${existing.id}`, payload);
           else await api.post('/outbounds', payload);
           close();
           toast('Outbound saved');
           render();
         } catch (err) {
+          if (node) {
+            result.className = 'hint bad-text';
+            result.textContent = err.message;
+          }
           toast(err.message, 'err');
         }
       }

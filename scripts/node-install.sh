@@ -123,33 +123,77 @@ fi
 ok "Xray $("$XRAY_BIN" version | head -1 | awk '{print $2}')"
 
 # ------------------------------------------------------------------ agent --
+stage=$(mktemp -d "$APP/.install.XXXXXXXX")
+trap 'rm -rf -- "$stage"' EXIT
 if [[ -n ${NEXV_NODE_AGENT_B64:-} ]]; then
   # the panel brought it along (an install over SSH): nothing to download
-  echo "$NEXV_NODE_AGENT_B64" | base64 -d > "$APP/agent.py"
+  echo "$NEXV_NODE_AGENT_B64" | base64 -d > "$stage/agent.py"
 else
-  curl -fsSL --connect-timeout 15 --max-time 60 -o "$APP/agent.py" "$RAW/scripts/node-agent.py" \
+  curl -fsSL --connect-timeout 15 --max-time 60 -o "$stage/agent.py" "$RAW/scripts/node-agent.py" \
     || die "could not download the agent from GitHub"
 fi
-python3 -m py_compile "$APP/agent.py" 2>/dev/null || die "the agent did not download correctly"
-rm -rf "$APP/__pycache__"
+python3 -m py_compile "$stage/agent.py" 2>/dev/null || die "the agent did not download correctly"
+mv -f "$stage/agent.py" "$APP/agent.py"
 
 # ------------------------------------------------------------------- keys --
-free_port() {
-  local p
-  for _ in $(seq 1 50); do
-    p=$(( (RANDOM << 15 | RANDOM) % 40000 + 20000 ))
-    if ! (ss -Hltn 2>/dev/null; ss -Hlun 2>/dev/null) | awk '{print $4}' | grep -qE "[:.]$p\$"; then echo "$p"; return; fi
+# A broken first installation can leave a truncated agent.json. Never
+# replace saved credentials on a live or previously paired node.
+node_recovery() {
+  [[ -f $CONF && $RESET -eq 0 ]] || return 0
+  local result file
+  result=$(python3 - "$CONF" <<'PY'
+import json, sys
+with open(sys.argv[1]) as f:
+    try:
+        c = json.load(f)
+    except (ValueError, UnicodeError):
+        c = {}
+valid = (isinstance(c, dict)
+         and all(type(c.get(k)) is int and 0 < c[k] < 65536 for k in ('port', 'ssPort'))
+         and c['port'] != c['ssPort']
+         and all(isinstance(c.get(k), str) and c[k] for k in ('token', 'ssPassword')))
+print('valid' if valid else 'invalid')
+PY
+  ) || die "Could not read the node configuration"
+  [[ $result == invalid ]] || return 0
+  if [[ -s $DIR/code ]] || systemctl is-active --quiet nexv-node || systemctl is-active --quiet nexv-node-xray; then
+    die "Invalid agent.json on an existing node. Restore its backup before reinstalling."
+  fi
+  local backup
+  backup=$(mktemp -d "$DIR/recovery.XXXXXXXX")
+  for file in agent.json key.pem cert.pem xray.json; do
+    if [[ -f $DIR/$file ]]; then mv -- "$DIR/$file" "$backup/"; fi
   done
-  echo 43000
+  say "Saved incomplete node files in $backup"
 }
 
+free_port() {
+  python3 - "${1:-0}" <<'PY'
+import secrets, socket, sys
+for _ in range(100):
+    port = 20000 + secrets.randbelow(40000)
+    if port == int(sys.argv[1]):
+        continue
+    try:
+        with socket.socket() as tcp, socket.socket(type=socket.SOCK_DGRAM) as udp:
+            tcp.bind(('0.0.0.0', port))
+            udp.bind(('0.0.0.0', port))
+    except OSError:
+        continue
+    print(port)
+    break
+else:
+    sys.exit(1)
+PY
+}
+
+node_recovery
 if [[ -f $CONF && $RESET -eq 0 ]]; then
   say "Keeping the keys from the last install"
   read -r PORT TOKEN SS_PORT SS_PASS < <(python3 -c "import json;c=json.load(open('$CONF'));print(c['port'],c['token'],c['ssPort'],c['ssPassword'])")
 else
-  PORT=$(free_port)
-  SS_PORT=$(free_port)
-  [[ $SS_PORT == "$PORT" ]] && SS_PORT=$((PORT + 1))
+  PORT=$(free_port) || die "No free agent port"
+  SS_PORT=$(free_port "$PORT") || die "No free Xray port"
   TOKEN=$(openssl rand -hex 32)
   SS_PASS=$(openssl rand -base64 16)
   rm -f "$DIR/cert.pem" "$DIR/key.pem"
@@ -240,12 +284,14 @@ ok "Services running"
 
 # --------------------------------------------------------------- firewall --
 if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: active"; then
-  ufw allow "$PORT"/tcp >/dev/null 2>&1 || true
-  ufw allow "$SS_PORT" >/dev/null 2>&1 || true
+  ufw allow "$PORT"/tcp >/dev/null 2>&1 || die "UFW refused agent port $PORT/tcp"
+  ufw allow "$SS_PORT" >/dev/null 2>&1 || die "UFW refused Xray port $SS_PORT"
   ok "Opened $PORT and $SS_PORT in ufw"
 elif command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
-  firewall-cmd -q --permanent --add-port="$PORT"/tcp --add-port="$SS_PORT"/tcp --add-port="$SS_PORT"/udp || true
-  firewall-cmd -q --reload || true
+  rules=("--add-port=$PORT/tcp" "--add-port=$SS_PORT/tcp" "--add-port=$SS_PORT/udp")
+  for rule in "${rules[@]}"; do
+    firewall-cmd -q --permanent "$rule" && firewall-cmd -q "$rule" || die "firewalld refused $rule"
+  done
   ok "Opened $PORT and $SS_PORT in firewalld"
 fi
 

@@ -4468,23 +4468,55 @@ router.post('/nodes/:id/action', leaderOnly, async (req, res) => {
  * that inbound's traffic out through it. Done again it adds only what is
  * missing, so it is also how a second inbound is pointed at the same node.
  */
-router.post('/nodes/:id/outbound', leaderOnly, async (req, res) => {
+const pendingNodeOutbounds = new Set();
+router.post('/nodes/:id/outbound', leaderOnly, async (req, res, next) => {
+  const id = req.params.id;
+  if (pendingNodeOutbounds.has(id)) return bad(res, 'An outbound for this server is already being applied', 409);
+  pendingNodeOutbounds.add(id);
+  try { await applyNodeOutbound(req, res); }
+  catch (err) { next(err); }
+  finally { pendingNodeOutbounds.delete(id); }
+});
+
+function nextNodeTag(node) {
+  const base = `node-${node.name}`.replace(/[^A-Za-z0-9_.-]+/g, '-').replace(/-+/g, '-').replace(/^-+|-+$/g, '').slice(0, 26) || 'node';
+  let tag = /^node-?$/.test(base) ? `node-${node.host.replace(/[^A-Za-z0-9]+/g, '-')}`.slice(0, 26) : base;
+  const stem = tag;
+  let n = 2;
+  while (knownTags().includes(tag)) tag = `${stem}-${n++}`;
+  return tag;
+}
+
+async function applyNodeOutbound(req, res) {
   const d = db.data;
   const node = nodesLib.byId(req.params.id);
   if (!node) return bad(res, 'not found', 404);
   const inb = req.body && req.body.inboundId ? d.inbounds.find((i) => i.id === req.body.inboundId) : null;
   if (req.body && req.body.inboundId && !inb) return bad(res, 'inbound not found', 404);
 
-  const before = { outbounds: d.outbounds.slice(), routing: d.routing.slice(), tag: node.outboundTag };
-  let out = node.outboundTag ? d.outbounds.find((o) => o.tag === node.outboundTag) : null;
+  const custom = req.body?.custom;
+  let draft;
+  if (custom !== undefined) {
+    if (!custom || !['vless', 'vmess', 'trojan', 'shadowsocks', 'socks', 'http'].includes(custom.protocol)
+        || !['tcp', 'ws', 'grpc', 'httpupgrade', 'xhttp', 'kcp'].includes(custom.network)
+        || !['none', 'tls', 'reality'].includes(custom.security)
+        || !Number.isInteger(custom.port)) return bad(res, 'Invalid outbound settings');
+    const host = node.host;
+    draft = normalizeOutbound({ ...custom, tag: nextNodeTag(node), address: host, enable: true }, null);
+    const invalid = validateOutbound(draft, null);
+    if (invalid) return bad(res, invalid);
+    const result = await probe.testOutbound(xray.outboundConfig(draft), { address: host, port: draft.port });
+    if (!result.ok) return bad(res, result.error || 'Outbound test failed');
+    if (nodesLib.byId(node.id) !== node || node.host !== host || (inb && !d.inbounds.includes(inb))) {
+      return bad(res, 'Server or inbound changed during test. Refresh and retry.', 409);
+    }
+  }
+  const before = { outbounds: d.outbounds.slice(), routing: d.routing.map(r => ({ ...r })), tag: node.outboundTag };
+  let out = !draft && node.outboundTag ? d.outbounds.find((o) => o.tag === node.outboundTag) : null;
   let made = false;
   if (!out) {
-    const base = `node-${node.name}`.replace(/[^A-Za-z0-9_.-]+/g, '-').replace(/-+/g, '-').replace(/^-+|-+$/g, '').slice(0, 26) || 'node';
-    let tag = /^node-?$/.test(base) ? `node-${node.host.replace(/[^A-Za-z0-9]+/g, '-')}`.slice(0, 26) : base;
-    const stem = tag;
-    let n = 2;
-    while (knownTags().includes(tag)) tag = `${stem}-${n++}`;
-    out = normalizeOutbound(nodesLib.outboundDraft(node, tag), null);
+    const tag = nextNodeTag(node);
+    out = draft ? { ...draft, tag } : normalizeOutbound(nodesLib.outboundDraft(node, tag), null);
     const problem = validateOutbound(out, null);
     if (problem) return bad(res, problem);
     out.id = db.id();
@@ -4495,22 +4527,24 @@ router.post('/nodes/:id/outbound', leaderOnly, async (req, res) => {
   }
   let rule = null;
   if (inb) {
-    rule = d.routing.find((r) => r.inboundTag === inb.tag && r.outboundTag === out.tag) || null;
+    const matches = d.routing.filter(r => r.inboundTag === inb.tag &&
+      !['domain', 'ip', 'port', 'protocol', 'network', 'source', 'sourcePort', 'user'].some(key => r[key]));
+    rule = matches.find(r => r.outboundTag === out.tag);
+    for (const previous of matches) previous.enable = previous === rule;
     if (!rule) {
-      /* any rule that already sent this inbound somewhere else is switched
-         off, not deleted: the inbound now goes through this node, and the
-         old rule is still there to turn back on */
-      for (const r of d.routing) {
-        if (r.inboundTag === inb.tag && r.enable !== false && !r.domain && !r.ip && !r.port && !r.protocol) r.enable = false;
-      }
       rule = normalizeRule({ name: `${inb.remark || inb.tag} → ${node.name}`, outboundTag: out.tag, inboundTag: inb.tag, enable: true }, null);
       rule.id = db.id();
       rule.createdAt = Date.now();
       d.routing.push(rule);
     }
   }
-  db.saveNow();
-  const applied = await xray.apply();
+  let applied;
+  try {
+    db.saveNow();
+    applied = await xray.apply();
+  } catch (err) {
+    applied = { ok: false, error: err.message };
+  }
   if (!applied.ok) {
     d.outbounds = before.outbounds;
     d.routing = before.routing;
@@ -4521,7 +4555,7 @@ router.post('/nodes/:id/outbound', leaderOnly, async (req, res) => {
   }
   logEvent('node', `node "${node.name}": ${made ? `outbound "${out.tag}" made` : `outbound "${out.tag}" kept`}${inb ? `, ${inb.remark || inb.tag} goes through it` : ''}`);
   res.json({ outbound: out, rule, made });
-});
+}
 
 /*
  * A node's SSH login, at the same addresses and with the same answers as the

@@ -501,8 +501,38 @@ function outboundStream(out) {
   return s;
 }
 
-/** Render one stored outbound into the shape xray expects. */
+// Probe the installed binary once, including after an in-place Xray update.
+// A config test never starts listeners or contacts the sample address.
+let outboundFormat;
+function needsFlatSettings() {
+  let stat;
+  try { stat = fs.statSync(XRAY_BIN); } catch { return false; }
+  const key = `${stat.ino}:${stat.mtimeMs}:${stat.size}`;
+  if (outboundFormat?.key === key) return outboundFormat.flat;
+  const sample = { protocol: 'socks', settings: { servers: [{ address: '192.0.2.1', port: 1080 }] } };
+  let flat = false;
+  try {
+    execFileSync(XRAY_BIN, ['run', '-test', '-config', 'stdin:'], {
+      input: JSON.stringify({ outbounds: [sample] }), timeout: 3000, stdio: 'pipe'
+    });
+  } catch (err) {
+    flat = /migrated to flat/i.test(`${err.stdout} ${err.stderr}`);
+  }
+  outboundFormat = { key, flat };
+  return flat;
+}
+
 function outboundConfig(out) {
+  const rendered = renderOutbound(out);
+  const peer = rendered?.settings?.vnext?.[0] || rendered?.settings?.servers?.[0];
+  if (peer && needsFlatSettings()) {
+    const { users, ...server } = peer;
+    rendered.settings = { ...server, ...users?.[0] };
+  }
+  return rendered;
+}
+
+function renderOutbound(out) {
   const stream = () => {
     const s = outboundStream(out);
     // an outbound with plain tcp and no security needs no streamSettings at all
