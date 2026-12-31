@@ -35,6 +35,8 @@ const crypto = require('crypto');
 const fs = require('fs');
 const { execFile } = require('child_process');
 const db = require('./db');
+const pauseFile = require('path').join(db.DATA_DIR, 'pause-ssh-rotation');
+function rotationPaused() { return fs.existsSync(pauseFile); }
 
 /* No l/I/1 or O/0: this gets read off a phone screen and typed into a
    terminal, and a password nobody can transcribe is a lockout. */
@@ -61,13 +63,10 @@ function settings() {
   if (typeof s.user !== 'string' || !s.user) s.user = 'root';
   if (typeof s.autoRotate !== 'boolean') s.autoRotate = false;
   if (!(Number(s.everyHours) > 0)) s.everyHours = DEFAULT_EVERY_HOURS;
-  /* once: the automatic change now defaults to every hour, moving the port
-     and the login name with the password and telling the bot each time */
+  // Never opt a restored installation into port changes or password delivery.
   if (!s.hourlyDefaults) {
     s.hourlyDefaults = true;
-    s.everyHours = DEFAULT_EVERY_HOURS;
-    s.rotatePort = true;
-    s.notifyBot = true;
+    if (typeof s.rotatePort !== 'boolean') s.rotatePort = false;
   }
   /* once: the login name no longer changes - only the password and the
      port. A name made by an earlier build goes back to root on the next
@@ -177,19 +176,32 @@ async function rotate(reason) {
   const next = generate(DEFAULT_LENGTH);
   const ssh = require('./sshlogin');
   const st = ssh.state();
-  st.sshError = '';
-  /* the login name is never changed now - only the password, and the port
-     on the automatic change when that is switched on. An extra user left by
-     an earlier build goes, and root gets the new password */
-  if (s.managedUser && s.user && s.user !== 'root') await ssh.backToRoot(next);
-  else await apply(s.user || 'root', next);
-  if (reason === 'auto' && st.rotatePort) {
-    try { await ssh.setPort(0); } catch (err) { st.sshError = `${st.sshError ? `${st.sshError}; ` : ''}port: ${err.message}`; }
+  const automatic = reason === 'auto';
+  if (automatic && rotationPaused()) throw new Error('SSH rotation paused');
+  const previous = { user: s.user, at: s.setAt, port: s.sshPort, rotatePort: s.rotatePort };
+  const planned = automatic && st.rotatePort ? await ssh.randomPort() : 0;
+  let told;
+  if (automatic && s.notifyBot) {
+    const current = await ssh.currentPort();
+    told = await announce('pending', { password: next, port: planned || current, current });
+    if (!told.sent) throw new Error('Scheduled SSH change postponed: Telegram delivery failed');
+    if (rotationPaused() || !s.notifyBot || !s.autoRotate || s.setAt !== previous.at || s.user !== previous.user ||
+        s.sshPort !== previous.port || s.rotatePort !== previous.rotatePort || settings() !== s) {
+      throw new Error('Scheduled SSH change cancelled: settings changed during delivery');
+    }
   }
+  st.sshError = '';
+  // A scheduled job must not remove the current login or its home directory.
+  if (!automatic && s.managedUser && s.user && s.user !== 'root') await ssh.backToRoot(next);
+  else await apply(s.user || 'root', next);
   s.password = next;
   s.setAt = Date.now();
   db.saveNow();
-  const told = await announce(reason || 'manual');
+  if (planned) {
+    try { await ssh.setPort(planned); }
+    catch (err) { st.sshError = `port: ${err.message}`; db.saveNow(); }
+  }
+  if (!told || st.sshError) told = await announce(reason || 'manual');
   return { user: s.user, at: s.setAt, sentToBot: !!told.sent };
 }
 
@@ -211,25 +223,26 @@ async function rotate(reason) {
  * announced is still changed, and the caller must not be made to think
  * otherwise - the failure goes in the settings and onto the page instead.
  */
-async function announce(reason) {
+async function announce(reason, pending) {
   const s = settings();
-  if (!s.notifyBot || !s.password) return { sent: false };
+  if (!s.notifyBot || !(pending || s.password)) return { sent: false };
   let telegram;
   try { telegram = require('./telegram'); } catch (_) { return { sent: false }; }
 
-  const port = Number(s.sshPort) || 22;
+  const port = pending?.port || Number(s.sshPort) || 22;
   const host = (db.data.settings && (db.data.settings.serverIP || db.data.settings.domain)) || 'SERVER-IP';
   const lines = [
     '🔐 <b>اطلاعات ورود سرور (SSH)</b>',
     '',
     `کاربر: <code>${telegram.escapeHtml(s.user || 'root')}</code>`,
-    `رمز: <code>${telegram.escapeHtml(s.password)}</code>`,
+    `رمز: <code>${telegram.escapeHtml(pending?.password || s.password)}</code>`,
     `پورت: <code>${port}</code>`,
     `دستور ورود: <code>${telegram.escapeHtml(`ssh -p ${port} ${s.user || 'root'}@${host}`)}</code>`,
     ...(s.user && s.user !== 'root' ? ['(برای دسترسی root بعد از ورود بزنید: <code>sudo -i</code> و همین رمز)'] : []),
     ...(s.sshError ? [`⚠️ ${telegram.escapeHtml(s.sshError)}`] : []),
-    `زمان: ${telegram.escapeHtml(tehranStamp(s.setAt))} (به وقت ایران)`,
+    `زمان: ${telegram.escapeHtml(tehranStamp(pending ? Date.now() : s.setAt))} (به وقت ایران)`,
     '',
+    pending ? `تغییر برنامه‌ریزی شده است. تا تأیید ورود، اطلاعات قبلی را نگه دارید. اگر پورت جدید کار نکرد، رمز جدید را روی پورت قبلی ${pending.current} امتحان کنید.` :
     reason === 'auto' ? 'این تغییر خودکار بود.' : 'این تغییر از داخل پنل انجام شد.',
     '',
     '⚠️ این پیام رمز سرور شما را دارد. بعد از ذخیره‌کردنش پاکش کنید.'
@@ -239,7 +252,7 @@ async function announce(reason) {
      Start: a bot cannot open a conversation, so there is nowhere to send to
      until they have said hello once */
   const chat = telegram.adminChat();
-  if (!chat) {
+  if (!/^[1-9][0-9]*$/.test(String(chat || ''))) {
     s.notifyError = 'the bot does not know the admin chat yet - press Start in the bot once';
     db.save();
     return { sent: false, error: s.notifyError };
@@ -250,12 +263,15 @@ async function announce(reason) {
        which would have this reporting a password as delivered when Telegram
        had refused it - and this is the message somebody locked out of their
        server is relying on */
-    await telegram.call('sendMessage', {
+    const receipt = await telegram.call('sendMessage', {
       chat_id: chat,
       text: lines.join('\n'),
       parse_mode: 'HTML',
       disable_web_page_preview: true
     });
+    if (!receipt?.message_id || String(receipt.chat?.id) !== String(chat) || receipt.chat?.type !== 'private') {
+      throw new Error('Telegram did not confirm private delivery');
+    }
     s.notifyError = '';
     db.save();
     return { sent: true };
@@ -290,13 +306,16 @@ function hoursOf(value) {
  * restarts, so on a box that reboots often it would never come round at all.
  * A stored timestamp and a frequent look at it does not care about restarts.
  */
+let rotationPending = false;
 async function rotateIfDue() {
+  if (rotationPending || rotationPaused()) return { rotated: false };
   const s = settings();
   if (!s.autoRotate) return { rotated: false };
   if (!canManage().ok) return { rotated: false };
   const due = nextDue();
   if (!due || Date.now() < due) return { rotated: false };
-  await rotate('auto');
+  rotationPending = true;
+  try { await rotate('auto'); } finally { rotationPending = false; }
   const d = db.data;
   d.logs = d.logs || [];
   d.logs.unshift({ at: Date.now(), type: 'system',
@@ -369,7 +388,7 @@ function setAutoRotate(on, everyHours) {
 }
 
 module.exports = {
-  settings, generate, canManage, setPassword, rotate, rotateIfDue,
+  rotationPaused, settings, generate, canManage, setPassword, rotate, rotateIfDue,
   setAutoRotate, setNotifyBot, announce, status, nextDue, tehranStamp, hoursOf,
   MIN_LENGTH, DEFAULT_EVERY_HOURS, MIN_EVERY_HOURS, MAX_EVERY_HOURS
 };

@@ -188,7 +188,8 @@ async function setPort(wanted) {
 
   const firewall = require('./firewall');
   /* open first: a port that sshd listens on behind a closed firewall is a lockout */
-  await firewall.allow(port, 'tcp');
+  const opened = await firewall.allow(port, 'tcp');
+  if (!opened.ok) throw new Error(opened.reason || 'Firewall refused the SSH port');
 
   const saved = { main: readOr(SSHD_CONFIG), drop: readOr(PORT_FILE), sock: readOr(SOCKET_FILE) };
   const undo = async (why) => {

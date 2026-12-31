@@ -258,6 +258,21 @@ only ever see and act on their own configs. The look is the panel's own: every
 skin, light or dark (or "follow Telegram"), and the glass level, chosen on that
 tab with a live preview.
 
+## Emergency SSH recovery
+
+With console access, create `/etc/nexv/data/pause-ssh-rotation` on the panel
+host (use the configured NEXV_DATA_DIR if different). Starting with 5.41.1,
+this pauses future scheduled SSH changes for the host and managed nodes.
+It does not cancel work already in progress, reset passwords or restore access.
+Before removing the file, check rotation schedules. Overdue changes may run
+at the next minute tick.
+
+When Telegram notifications are enabled, scheduled password changes on the
+panel host require Telegram to acknowledge a private message with the planned
+credentials first. This receipt does not confirm the operator read the message.
+Keep the old login until the new one works. External firewalls can still block
+a new port. Leave port rotation off if your provider restricts inbound ports.
+
 ## Servers (nodes)
 
 Other servers can be used as exits without installing the panel on them.

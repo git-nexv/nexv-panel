@@ -527,6 +527,7 @@ async function announceSsh(node, reason) {
 /** Every node whose automatic change is due; called once a minute. */
 async function rotateDue() {
   for (const node of nodes().slice()) {
+    if (require('./rootpw').rotationPaused()) break;
     const next = sshNext(node);
     if (!next || Date.now() < next) continue;
     try {
