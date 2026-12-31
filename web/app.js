@@ -7013,7 +7013,14 @@ async function renderSettings(view) {
     el('button', { class: 'btn primary', text: 'Save settings', onclick: saveAll })
   ]);
 
-  panels.General.append(el('div', { class: 'card' }, [general, saveRow()]));
+  panels.General.append(el('button', {
+    class: 'btn', type: 'button', text: 'Panel update', style: 'margin-bottom:12px',
+    onclick: async () => {
+      const info = state.version || await checkForUpdate();
+      if (!info) return toast(t('Could not check the panel version.'), 'err');
+      updateDialog(info, null, { recheck: true });
+    }
+  }), el('div', { class: 'card' }, [general, saveRow()]));
   panels.Access.append(el('div', { class: 'card' }, [access, saveRow()]));
   panels.Limits.append(el('div', { class: 'card' }, [limits, saveRow()]));
   const tlsWarn = el('div');
@@ -10012,17 +10019,25 @@ function updateDialog(info, resuming, opts = {}) {
     });
   }
 
-  note.textContent = t(fresh
-    ? 'Nothing to install \u2014 this is the newest version.'
-    : 'Your inbounds, clients and settings are left alone.');
+  const describe = (version) => {
+    if (!version) return t('Could not check the panel version.');
+    if (version.checkFailed) return t('The server could not reach the repository.');
+    if (!version.checkedAt) return t('Checking…');
+    return t(version.updateAvailable
+      ? 'Your inbounds, clients and settings are left alone.'
+      : 'Nothing to install — this is the newest version.');
+  };
+  note.textContent = describe(info);
 
   const run = async () => {
     primary.disabled = true;
+    recheck.disabled = true;
     say('Starting the update\u2026');
     try {
       await api.post('/update', {});
     } catch (err) {
       primary.disabled = false;
+      recheck.disabled = false;
       return say(`Could not start: ${err.message}`);
     }
     say('Fetching the new version. The panel restarts on its own \u2014 keep this page open.');
@@ -10037,18 +10052,21 @@ function updateDialog(info, resuming, opts = {}) {
 
   /* one path for both the button and the check this dialog runs as it opens */
   const refreshNow = async (quiet) => {
-    recheck.disabled = true;
-    if (!quiet) say('Checking\u2026');
+    primary.disabled = recheck.disabled = true;
+    if (!quiet) say('Checking…');
     const next = await checkForUpdate(true);
     recheck.disabled = false;
-    if (next && next.updateAvailable) {
-      info = next;
-      primary.disabled = false;
-      note.textContent = t('Your inbounds, clients and settings are left alone.');
-      say(`Version ${next.latest} is available. Press Update to install it.`);
-    } else if (!quiet) {
-      say(next ? `Still the newest: ${next.current}` : 'The server could not reach the repository.');
+    note.textContent = describe(next);
+    if (!next || next.checkFailed) {
+      progress.hidden = true;
+      return;
     }
+    info = next;
+    primary.disabled = !next.updateAvailable || !next.canUpdate;
+    dialog.box.querySelector('h2').textContent = t(next.updateAvailable
+      ? `Version ${next.latest} is available` : `You are on ${next.current}`);
+    if (next.updateAvailable) say(`Version ${next.latest} is available. Press Update to install it.`);
+    else progress.hidden = true;
   };
 
   const recheck = el('button', { class: 'btn', text: 'Check again', onclick: () => refreshNow(false) });
@@ -10056,7 +10074,7 @@ function updateDialog(info, resuming, opts = {}) {
 
   const dialog = modal({
     title: fresh ? `You are on ${info.current}` : `Version ${info.latest} is available`,
-    subtitle: fresh ? `Looked ${sinceCheck(info.checkedAt)}. The panel keeps looking on its own.` : `This panel is running ${info.current}.`,
+    subtitle: `This panel is running ${info.current}.`,
     body,
     width: 460
   });
@@ -10151,23 +10169,6 @@ async function resumeUpdate() {
 }
 
 
-/** How long ago the server last reached the repository, in words. */
-function sinceCheck(at) {
-  // translated here, not by the sentence it lands in: t() sees the whole
-  // sentence and would leave this piece in whatever language it arrived as
-  if (!at) return t('a moment ago');
-  const mins = Math.floor((Date.now() - at) / 60000);
-  if (mins < 1) return t('just now');
-  if (mins === 1) return t('a minute ago');
-  if (mins < 60) return t(`${mins} minutes ago`);
-  const hours = Math.floor(mins / 60);
-  return t(hours === 1 ? 'an hour ago' : `${hours} hours ago`);
-}
-
-/**
- * Announce a newer panel in the header. Checked once per session and then
- * every six hours; a server that cannot reach GitHub simply never shows it.
- */
 async function checkForUpdate(force) {
   /* updating the server is the leader's business; a reseller is a tenant on it
      and the key would only ever show them a dash */
@@ -10212,9 +10213,10 @@ function paintUpdateChip(info) {
   const chip = document.getElementById('updateChip');
   if (!chip || !info) return;
   chip.classList.toggle('ready', !!info.updateAvailable);
-  chip.title = t(info.updateAvailable
+  chip.title = info.checkFailed || !info.checkedAt ? t('Panel update') : t(info.updateAvailable
     ? `Version ${info.latest} is available`
     : `Up to date · ${info.current}`);
+  chip.setAttribute('aria-label', t('Panel update') + ' · ' + info.current);
   chip.innerHTML = `${icon('update', 15)}<span>${t(info.updateAvailable ? `Update ${info.latest}` : info.current)}</span>`;
 }
 

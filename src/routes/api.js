@@ -1946,7 +1946,7 @@ router.get('/version', async (req, res) => {
   try {
     res.json({ ...await version.check(req.query.force === '1'), canUpdate: ready.ok, updateBlockedBy: ready.reason });
   } catch (_) {
-    res.json({ current: version.current, latest: version.current, updateAvailable: false, canUpdate: ready.ok });
+    res.json({ current: version.current, latest: version.current, updateAvailable: false, checkFailed: true, canUpdate: ready.ok });
   }
 });
 

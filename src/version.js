@@ -1,27 +1,6 @@
 'use strict';
-/**
- * Is there a newer panel released?
- *
- * The answer is read from the repository's package.json on the tracked branch.
- * A server behind a filter may not reach GitHub at all, so every failure is
- * silent and simply means "no update known" - never an error in the UI.
- *
- * Two things matter here beyond fetching a number.
- *
- * The answer has to be *fresh*, or the header key never lights up on its own.
- * It used to be cached for six hours and refreshed only when something asked
- * with force=1 - which nothing did except a person clicking the key. A release
- * could therefore sit unannounced for most of a day, and the only way to see
- * it was to click the very thing that was supposed to tell you. The cache is
- * now kept warm by a timer instead, so the number is at most ten minutes old
- * whether or not anybody is looking.
- *
- * And the answer has to be *instant*. Reaching GitHub from a filtered server
- * can take the full timeout, and /version is on the path of every page load.
- * So a read never waits on the network: it returns what is cached and lets the
- * refresh happen behind it. Only the first call of the process, which has
- * nothing cached, waits at all.
- */
+// Serve cached version information immediately. Manual checks bypass HTTP
+// caches and report failures separately from the last successful lookup.
 const { execFile } = require('child_process');
 
 const REPO = process.env.NEXV_REPO_RAW
@@ -39,6 +18,7 @@ const INTERVAL_MS = Math.max(1000, Number(process.env.NEXV_VERSION_INTERVAL_MS) 
 const current = require('../package.json').version;
 let cache = { at: 0, latest: null };
 let inFlight = null;
+let checkFailed = false;
 
 /** Compare two dotted versions; returns true when `b` is newer than `a`. */
 function isNewer(a, b) {
@@ -51,14 +31,15 @@ function isNewer(a, b) {
   return false;
 }
 
-function fetchLatest() {
+function fetchLatest(force) {
   return new Promise((resolve) => {
     execFile('curl', [
-      '-fsSL', '--max-time', '6', `${REPO}/${BRANCH}/package.json`
+      '-fsSL', '--max-time', '6', `${REPO}/${BRANCH}/package.json${force ? '?check=' + Date.now() : ''}`
     ], { encoding: 'utf8', timeout: 9000 }, (err, stdout) => {
       if (err) return resolve(null);
       try {
-        resolve(JSON.parse(stdout).version || null);
+        const version = JSON.parse(stdout).version;
+        resolve(typeof version === 'string' && /^\d+\.\d+\.\d+$/.test(version) ? version : null);
       } catch (_) { resolve(null); }
     });
   });
@@ -68,10 +49,11 @@ function fetchLatest() {
  * One fetch at a time. Several tabs asking at once - or the timer landing on
  * top of a click - must not turn into several curls.
  */
-function refresh() {
+function refresh(force = false) {
   if (inFlight) return inFlight;
   triedAt = Date.now();
-  inFlight = fetchLatest().then((latest) => {
+  inFlight = fetchLatest(force).then((latest) => {
+    checkFailed = !latest;
     // a failed reach keeps the last known answer rather than forgetting it
     if (latest) cache = { at: Date.now(), latest };
     inFlight = null;
@@ -103,7 +85,7 @@ async function check(force = false) {
    * on the network. It does not any more.
    */
   if (force) {
-    await refresh();
+    await refresh(true);
   } else if (Date.now() - Math.max(cache.at, triedAt) > INTERVAL_MS) {
     // hand back what we have and freshen it behind the answer
     refresh();
@@ -121,6 +103,7 @@ function report(latest) {
     current,
     latest: latest || current,
     updateAvailable: !!latest && isNewer(current, latest),
+    checkFailed,
     checkedAt: cache.at
   };
 }
