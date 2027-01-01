@@ -3497,7 +3497,7 @@ const PROTOCOL_LABELS = {
 };
 
 const SS_METHODS = [
-  '2022-blake3-aes-128-gcm', '2022-blake3-aes-256-gcm', '2022-blake3-chacha20-poly1305',
+  '2022-blake3-aes-128-gcm', '2022-blake3-aes-256-gcm',
   'aes-128-gcm', 'aes-256-gcm', 'chacha20-ietf-poly1305'
 ];
 
@@ -4810,7 +4810,7 @@ async function renderClients(view) {
     const quota = (c.totalGB || 0) * 1024 ** 3;
     const percent = quota ? (used / quota) * 100 : 0;
     const left = daysLeft(c.expiryTime);
-    const shareable = withLinks.includes(c.protocol) && !!c.link;
+    const shareable = (withLinks.includes(c.protocol) && !!c.link) || c.inbounds?.some(i => i.managedPeer || i.link);
     const statusChip = el('span');
 
     /* where it lives: the first inbound by name, and how many more there are */
@@ -4870,7 +4870,7 @@ async function renderClients(view) {
         /* the subscription, not the raw config: it survives the config being
            changed, carries the quota and expiry back to the app, and is the one
            link worth giving anybody */
-        iconKey('copy', 'Copy the subscription link', () => copy(c.subLink || c.link)),
+        mine.every(i => i.protocol === 'wireguard') ? null : iconKey('copy', 'Copy the subscription link', () => copy(c.subLink || c.link)),
         /* addresses yes, sites no: which apps somebody opened is the leader's
            to see, not the reseller's */
         isReseller() ? null : iconKey('activity', 'Where its traffic goes', () => showClientActivity(c), 'wide-only'),
@@ -5393,15 +5393,16 @@ async function showClientLink(client) {
    * subscription stays the first entry, because it is the one that carries all
    * of them at once.
    */
-  const mine = (client.inbounds || []).filter((i) => i.link);
+  const mine = (client.inbounds || []).filter((i) => i.link || i.managedPeer);
   const wanted = mine.length ? mine : [null];
+  const peerOnly = wanted.every(i => i?.managedPeer);
   const [sub, subQr, ...codes] = await Promise.all([
-    api.get(`/clients/${client.id}/sub-url`),
-    api.get(`/clients/${client.id}/qrcode?sub=1`),
+    peerOnly ? null : api.get(`/clients/${client.id}/sub-url`),
+    peerOnly ? null : api.get(`/clients/${client.id}/qrcode?sub=1`),
     ...wanted.map((inb) => api.get(`/clients/${client.id}/qrcode${inb ? `?inboundId=${encodeURIComponent(inb.id)}` : ''}`))
   ]);
 
-  const views = {
+  const views = peerOnly ? {} : {
     sub: {
       dataUrl: subQr.dataUrl,
       text: sub.url,
@@ -5409,31 +5410,36 @@ async function showClientLink(client) {
       note: 'Updates by itself when you change the config, and carries the quota and expiry back to the app.'
     }
   };
-  const tabs = [{ value: 'sub', label: 'Subscription' }];
+  const tabs = peerOnly ? [] : [{ value: 'sub', label: 'Subscription' }];
   wanted.forEach((inb, i) => {
     const key = `config:${i}`;
     views[key] = {
+      wireguard: !!inb?.managedPeer,
       dataUrl: codes[i].dataUrl,
       text: codes[i].content,
       copy: 'Copy config link',
       note: 'One config, exactly as it is now. An app given this will not follow later changes.'
     };
-    tabs.push({ value: key, label: wanted.length > 1 ? (inb.remark || `Config ${i + 1}`) : 'Config link' });
+    tabs.push({ value: key, label: inb?.managedPeer ? (inb.remark || 'WireGuard') : wanted.length > 1 ? (inb.remark || `Config ${i + 1}`) : 'Config link' });
   });
 
   const image = el('img', { alt: 'QR code' });
   const text = el('div', { class: 'link-box' });
   const note = el('div', { class: 'hint', style: 'text-align:center' });
   const copyBtn = el('button', { class: 'btn primary' });
-  let current = 'sub';
+  let current = tabs[0].value;
+  const download = el('a', { class: 'btn', download: 'nexv.conf', text: 'WireGuard .conf' });
 
   const show = (which) => {
     current = which;
     const view = views[which];
     image.src = view.dataUrl;
     text.textContent = view.text;
-    note.textContent = t(view.note);
-    copyBtn.innerHTML = `${icon('copy')}<span>${t(view.copy)}</span>`;
+    download.style.display = view.wireguard ? '' : 'none';
+    if (view.wireguard) download.href = 'data:text/plain;charset=utf-8,' + encodeURIComponent(view.text);
+    else download.removeAttribute('href');
+    note.textContent = view.wireguard ? 'WireGuard · QR / .conf · IPv4' : t(view.note);
+    copyBtn.innerHTML = `${icon('copy')}<span>${t(view.wireguard ? 'Copy' : view.copy)}</span>`;
   };
 
   const body = el('div', { class: 'qr-box' }, [
@@ -5441,7 +5447,7 @@ async function showClientLink(client) {
     image,
     note,
     text,
-    el('div', { class: 'row' }, [copyBtn])
+    el('div', { class: 'row' }, [copyBtn, download])
   ]);
   copyBtn.addEventListener('click', () => copy(views[current].text));
   show(current);
@@ -5671,7 +5677,7 @@ function clientForm(existing) {
     drawSeats();
   }
   const flowSel = selectOf([{ value: '', label: 'No flow' }, { value: 'xtls-rprx-vision', label: 'xtls-rprx-vision' }], v.flow || '');
-  const wgPublicKey = el('input', { value: v.wgPublicKey || '' });
+  const wgPublicKey = el('input', { value: v.wgPublicKey || '', placeholder: 'Leave blank for automatic WireGuard QR and .conf' });
   const wgAllowedIPs = el('input', { value: (v.wgAllowedIPs || []).join(','), placeholder: '10.0.0.2/32' });
   const comment = el('input', { value: v.comment || '' });
 

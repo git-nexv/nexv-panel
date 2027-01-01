@@ -7,6 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const { execFile, execFileSync } = require('child_process');
 const db = require('./db');
+const ssKeys = require('./ss-keys');
 const certs = require('./certs');
 const online = require('./online');
 const membership = require('./membership');
@@ -383,7 +384,7 @@ function inboundSettings(inb, clients) {
         network: inb.ssNetwork || 'tcp,udp',
         ivCheck: !!inb.ssIvCheck,
         clients: active.map((c) => {
-          const entry = { password: c.password || c.uuid, email: clientTag(c) };
+          const entry = { password: ssKeys.passwordFor(c, method), email: clientTag(c) };
           if (!is2022) entry.method = method;
           return entry;
         })

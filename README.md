@@ -206,9 +206,13 @@ Share links are generated for VLESS, VMess, Trojan, Shadowsocks and SOCKS5.
 
 Fields that need a generated value - REALITY key pairs and short IDs,
 Shadowsocks keys sized to the cipher, WireGuard keys, client UUIDs and
-passwords - have a Generate button beside them. Nothing is filled in silently:
-an empty field stays empty, and saving without one is an error that names the
-field.
+passwords - have a Generate button beside them.
+
+For WireGuard, leave the client's peer key and addresses empty and save.
+Open the QR dialog to scan or download the IPv4 profile in WireGuard.
+Keep the file private. The panel stores the generated client key in its database.
+Externally managed peers keep their own private keys. WireGuard profiles are
+separate from subscription URLs. Multi-user Shadowsocks 2022 requires AES.
 
 TLS exposes SNI, cipher suites, min and max version, uTLS fingerprint, ALPN,
 curve preferences, reject-unknown-SNI, OCSP stapling, usage, one-time loading,

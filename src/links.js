@@ -1,6 +1,7 @@
 'use strict';
 /** Share-link generation (vless / vmess / trojan / ss / socks) and subscription rendering. */
 const db = require('./db');
+const ssKeys = require('./ss-keys');
 const membership = require('./membership');
 
 function hostFor(inb) {
@@ -256,9 +257,10 @@ function buildLink(inb, client, where, nameOverride) {
 
   if (inb.protocol === 'shadowsocks') {
     const method = inb.method || '2022-blake3-aes-128-gcm';
-    const pass = inb.password ? `${inb.password}:${client.password || client.uuid}` : (client.password || client.uuid);
+    const key = ssKeys.passwordFor(client, method);
+    const pass = method.startsWith('2022-') && inb.password ? `${inb.password}:${key}` : key;
     const userinfo = Buffer.from(`${method}:${pass}`).toString('base64url');
-    return `ss://${userinfo}@${host}:${port}#${encodeURIComponent(remark)}`;
+    return `ss://${userinfo}@${host.includes(':') && !host.startsWith('[') ? '[' + host + ']' : host}:${port}#${encodeURIComponent(remark)}`;
   }
 
   return '';

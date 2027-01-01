@@ -4,6 +4,8 @@ const fs = require('fs');
 const express = require('express');
 const QRCode = require('qrcode');
 
+const peers = require('../peer-config');
+const ssKeys = require('../ss-keys');
 const db = require('../db');
 const auth = require('../auth');
 const xray = require('../xray');
@@ -2291,6 +2293,9 @@ function realityProblem(reality) {
 }
 
 function inboundMissing(inb) {
+  if (inb.protocol === 'shadowsocks' && inb.method === '2022-blake3-chacha20-poly1305') {
+    return 'Multi-user Shadowsocks 2022 requires AES-128-GCM or AES-256-GCM';
+  }
   if (inb.protocol === 'shadowsocks' && !inb.password) {
     return 'a Shadowsocks password is required - use Generate to make one';
   }
@@ -3052,15 +3057,20 @@ function normalizeClient(body, existing, inbound) {
   const lead = inbound && (ids.includes(inbound.id) || !ids.length) ? [inbound.id] : [];
   membership.setInbounds(c, [...lead, ...ids]);
 
+  const assigned = membership.inboundsOf(c, db.data.inbounds);
+  if (assigned.some(i => i.protocol === 'wireguard')) {
+    peers.provision(c, db.data.clients);
+  }
   // xtls-rprx-vision only makes sense on raw TCP with TLS or REALITY
   if (c.flow && !(inbound.protocol === 'vless' && (inbound.network || 'tcp') === 'tcp')) c.flow = '';
   // an ss-2022 user key must be base64 of the cipher's exact key size
-  if (inbound.protocol === 'shadowsocks' && isSS2022(inbound.method) && !body.password) {
+  if (inbound.protocol === 'shadowsocks' && isSS2022(inbound.method) && !body.password && !existing?.password) {
     if (!existing || !existing.ssMethod || existing.ssMethod !== inbound.method) {
       c.password = ssKey(inbound.method);
       c.ssMethod = inbound.method;
     }
   }
+  ssKeys.provision(c, assigned);
   return c;
 }
 
@@ -3096,7 +3106,8 @@ router.get('/clients', (req, res) => {
     const live = online.forTag(xray.clientTag(c));
     const seats = xray.ipSeats(c);
     const rate = xray.rateFor(c.id);
-    return Object.assign({}, c, {
+    const { wgSecret, ...summary } = c;
+    return Object.assign({}, summary, {
       inboundIds: membership.inboundIdsOf(c),
       inboundRemark: inb ? inb.remark : 'not attached',
       /* one entry per inbound the client is on, each with its own link: the
@@ -3107,6 +3118,7 @@ router.get('/clients', (req, res) => {
         protocol: i.protocol,
         port: i.port,
         enable: i.enable !== false,
+        managedPeer: i.protocol === 'wireguard' && !!c.wgSecret,
         link: links.buildLink(i, c)
       })),
       protocol: inb ? inb.protocol : '',
@@ -3212,6 +3224,7 @@ router.post('/clients', async (req, res) => {
 
   try {
     const made = await createClient(inb, body);
+    delete made.wgSecret;
     if (req.reseller) made.balance = req.reseller.balance;
     res.json(made);
   } catch (err) {
@@ -3269,15 +3282,27 @@ router.put('/clients/:id', async (req, res) => {
   }
   const inb = d.inbounds.find((i) => i.id === wantedInbounds(req.body || {}, before)[0]);
   if (!inb) return bad(res, 'inbound not found', 404);
-  const updated = normalizeClient(req.body || {}, before, inb);
+  let updated;
+  try { updated = normalizeClient(req.body || {}, before, inb); }
+  catch (err) { return bad(res, err.message); }
   updated.id = before.id;
   const clash = nameTaken(updated, inb, updated.id);
   if (clash) return bad(res, clash);
   d.clients[idx] = updated;
   db.saveNow();
-  await xray.apply();
+  const applied = await xray.apply();
+  if (!applied.ok) {
+    if (req.reseller && req.body.cost !== undefined) {
+      const delta = Number(req.body.cost) - (Number(before.cost) || 0);
+      if (delta) resellers.adjust(req.reseller, delta, 'quota change rolled back');
+    }
+    d.clients[idx] = before;
+    db.saveNow();
+    await xray.apply();
+    return bad(res, applied.error);
+  }
   logEvent('client', `updated client ${updated.email}`);
-  res.json(Object.assign({}, updated, { link: links.buildLink(inb, updated) }));
+  res.json(Object.assign({}, updated, { wgSecret: undefined, link: links.buildLink(inb, updated) }));
 });
 
 router.delete('/clients/:id', async (req, res) => {
@@ -3508,6 +3533,13 @@ router.get('/clients/:id/qrcode', async (req, res) => {
   const mine = membership.inboundsOf(client, d.inbounds);
   const inb = mine.find((i) => i.id === req.query.inboundId) || mine[0];
   if (!inb) return bad(res, 'inbound not found', 404);
+  if (!owns(req, client)) return bad(res, 'client not found', 404);
+  if (inb.protocol === 'wireguard' && req.query.sub !== '1') {
+    const content = peers.profile(inb, client, links.addressesFor(inb)[0]);
+    if (!content) return bad(res, 'WireGuard needs a managed peer key and address');
+    res.set('Cache-Control', 'no-store');
+    return res.json({ content, dataUrl: await QRCode.toDataURL(content, { margin: 1, width: 380 }) });
+  }
   const target = req.query.sub === '1' ? subUrl(client.subId) : links.buildLink(inb, client);
   const dataUrl = await QRCode.toDataURL(target, { margin: 1, width: 380, errorCorrectionLevel: 'M' });
   res.json({ dataUrl, content: target });

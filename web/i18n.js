@@ -524,6 +524,7 @@ const FA = {
     'تعداد آی‌پی‌هایی که در بازه پنج دقیقه‌ای هم‌زمان دیده می‌شوند. بیشتر که شود، کلاینت تا رفتن اضافه‌ها قطع می‌شود.',
   'Flow (VLESS over TCP only)': 'Flow (فقط VLESS روی TCP)',
   'No flow': 'بدون Flow',
+  'Leave blank for automatic WireGuard QR and .conf': 'برای ساخت خودکار QR و فایل کانفیگ وایرگارد خالی بگذارید',
   'WireGuard peer public key': 'کلید عمومی همتای WireGuard',
   'WireGuard allowed IPs': 'آی‌پی‌های مجاز WireGuard',
   'WireGuard private key': 'کلید خصوصی WireGuard',
