@@ -300,13 +300,21 @@ test('paired node engines coexist without activating a route or exposing private
     await handler({ body, query: {} }, { status() { return this; }, json(v) { result = v; } });
     return result;
   }
-  for (const engine of ['rathole', 'backhaul', 'frp', 'kcp', 'gost', 'wireguard', 'ssh']) {
+  for (const engine of ['rathole', 'backhaul', 'backhaul-mux', 'frp', 'kcp', 'gost', 'wireguard', 'ssh']) {
     const result = await create(engine);
     assert.ok(result.id, result.error);
     const tunnel = rh.byId(result.id);
     assert.equal(tunnel.engine || 'rathole', engine);
     assert.equal(tunnel.routed, false);
     const payload = rh.installScript(tunnel).match(/echo '([^']+)' \| base64 -d \| "\$DIR\/apply.sh" config/)[1];
+    if (engine === 'backhaul-mux' || engine === 'backhaul') {
+      const engines = require('../src/exit-engines');
+      const transport = engine === 'backhaul-mux' ? 'tcpmux' : 'tcp';
+      for (const config of [engines.config(tunnel, false), Buffer.from(payload, 'base64').toString()]) {
+        assert.ok(config.includes(`transport = "${transport}"`));
+      }
+      assert.deepEqual(engines.asset(engine, 'x86_64'), engines.asset('backhaul', 'x86_64'));
+    }
     const digest = crypto.createHash('sha256').update(Buffer.from(payload, 'base64')).digest('hex');
     assert.ok(rh.applyScript(tunnel).includes(digest), engine);
     assert.doesNotMatch(JSON.stringify(result), /PRIVATE KEY|privateKey/);
@@ -316,5 +324,5 @@ test('paired node engines coexist without activating a route or exposing private
     assert.ok((await create(engine)).error);
   }
   assert.ok((await create('unknown')).error);
-  assert.equal(db.data.reverseTunnels.length, 7);
+  assert.equal(db.data.reverseTunnels.length, 8);
 });

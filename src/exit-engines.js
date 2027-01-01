@@ -4,7 +4,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const exec = require('node:util').promisify(require('node:child_process').execFile);
 
-const engines = ['rathole', 'backhaul', 'frp', 'kcp', 'gost', 'wireguard', 'ssh'];
+const engines = ['rathole', 'backhaul', 'backhaul-mux', 'frp', 'kcp', 'gost', 'wireguard', 'ssh'];
 const forward = engine => engine === 'gost' || engine === 'wireguard';
 const releases = {
   backhaul: ['Musixal/Backhaul', '0.7.2',
@@ -19,7 +19,7 @@ const releases = {
 };
 
 function asset(engine, arch, remote) {
-  const kind = engine === 'kcp' ? 'frp' : engine;
+  const kind = engine === 'backhaul-mux' ? 'backhaul' : engine === 'kcp' ? 'frp' : engine;
   if (!Object.hasOwn(releases, kind)) return null;
   if (!['x86_64', 'aarch64'].includes(arch)) throw new Error('This engine requires Linux amd64 or arm64');
   const [repo, version, amd, arm] = releases[kind];
@@ -51,10 +51,12 @@ async function binary(engine, arch, cache) {
 function config(t, remote, dir) {
   const { engine, tunnelPort: port, loopPort: local, exitPort: target, panelHost: host, token } = t;
   const loop = '127.0.0.1';
-  if (engine === 'backhaul') return remote
+  if (engine === 'backhaul' || engine === 'backhaul-mux') {
+    const transport = engine === 'backhaul-mux' ? 'tcpmux' : 'tcp';
+    return remote
     ? `[client]
 remote_addr = "${host}:${port}"
-transport = "tcp"
+transport = "${transport}"
 token = "${token}"
 connection_pool = 4
 retry_interval = 3
@@ -62,11 +64,12 @@ nodelay = true
 `
     : `[server]
 bind_addr = "0.0.0.0:${port}"
-transport = "tcp"
+transport = "${transport}"
 token = "${token}"
 nodelay = true
 ports = ["${loop}:${local}=${loop}:${target}"]
 `;
+  }
   if (engine === 'frp' || engine === 'kcp') {
     const auth = `auth.method = "token"\nauth.token = "${token}"\n`;
     return remote ? auth + `serverAddr = "${host}"

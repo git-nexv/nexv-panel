@@ -6512,7 +6512,7 @@ function nodeMeter(label, used, total, text) {
 }
 
 const EXIT_ENGINES = {
-  rathole: 'Rathole', backhaul: 'Backhaul', frp: 'FRP', kcp: 'KCP (FRP)',
+  rathole: 'Rathole', backhaul: 'Backhaul', 'backhaul-mux': 'Backhaul TCP Mux', frp: 'FRP', kcp: 'KCP (FRP)',
   gost: 'GOST', wireguard: 'WireGuard', ssh: 'SSH Reverse'
 };
 

@@ -452,7 +452,7 @@ the panel next starts them.
 Open Tunnel on the paired node. Direct tunnels and the original Rathole
 relay for a panel abroad are managed here too. Old Tunnel bookmarks open Servers.
 
-For a panel in Iran, choose Rathole, Backhaul, FRP, KCP (FRP), GOST,
+For a panel in Iran, choose Rathole, Backhaul, Backhaul TCP Mux, FRP, KCP (FRP), GOST,
 WireGuard or SSH Reverse under Node tunnels. Select active Xray inbounds,
 save and install on the node. Keep the installation command private.
 Test each method independently before routing. Only one node exit can own
