@@ -4265,6 +4265,7 @@ router.post('/restore', async (req, res) => {
  * outbound - with a routing rule for an inbound, if asked - in one step.
  */
 const nodesLib = require('../nodes');
+const nodeRoute = require('../node-route');
 const nodeJobs = new Map();   // id -> { at, state, error, node }
 
 router.get('/nodes', leaderOnly, async (req, res) => {
@@ -4272,7 +4273,8 @@ router.get('/nodes', leaderOnly, async (req, res) => {
   await Promise.all(list.map((n) => nodesLib.refresh(n, { timeout: 6000 })));
   res.json({
     nodes: list.map(nodesLib.view),
-    inbounds: (db.data.inbounds || []).map((i) => ({ id: i.id, tag: i.tag, label: `${i.remark || i.tag} · ${i.protocol}:${i.port}` })),
+    inbounds: (db.data.inbounds || []).filter(nodeRoute.canRoute)
+      .map((i) => ({ id: i.id, tag: i.tag, label: `${i.remark || i.tag} · ${i.protocol}:${i.port}` })),
     installCommand: 'bash <(curl -fsSL https://raw.githubusercontent.com/git-nexv/nexv-panel/main/scripts/node-install.sh)'
   });
 });
@@ -4365,7 +4367,7 @@ router.post('/nodes/:id/outbound', leaderOnly, async (req, res, next) => {
   finally {
     if (cleanup.remote) {
       const result = await cleanup.remote().catch(() => null);
-      if (!result?.data?.ok) logEvent('node', 'WireGuard cleanup failed');
+      if (!result?.data?.ok) logEvent('node', 'Node listener cleanup failed');
     }
     pendingNodeOutbounds.delete(id);
   }
@@ -4387,6 +4389,9 @@ async function applyNodeOutbound(req, res, cleanup) {
   const inb = req.body && req.body.inboundId ? d.inbounds.find((i) => i.id === req.body.inboundId) : null;
   if (req.body && req.body.inboundId && !inb) return bad(res, 'inbound not found', 404);
 
+  if (inb && !nodeRoute.canRoute(inb)) {
+    return bad(res, 'Choose an enabled Xray inbound with remaining time and traffic.');
+  }
   const custom = req.body?.custom;
   let draft;
   const protocol = req.body?.autoProtocol;
@@ -4395,8 +4400,8 @@ async function applyNodeOutbound(req, res, cleanup) {
     return bad(res, 'Invalid outbound settings');
   }
   let reuse;
+  const host = node.host;
   if (protocol) {
-    const host = node.host;
     let settings;
     if (protocol === 'wireguard') {
       const wg = require('../node-wireguard');
@@ -4461,71 +4466,58 @@ async function applyNodeOutbound(req, res, cleanup) {
     } else {
       settings = nodesLib.outboundDraft(node, nextNodeTag(node));
     }
-    reuse = d.outbounds.find(o => o.enable && o.protocol === protocol && o.address === host &&
-      o.port === settings.port && (managed
-        ? o.network === settings.network && o.security === settings.security && o.wsPath === settings.wsPath &&
-          o.nodeCertificate === settings.nodeCertificate && (protocol === 'trojan'
-            ? o.password === settings.password : o.uuid === settings.uuid)
-        : protocol === 'wireguard'
-        ? o.wgPrivateKey === settings.wgPrivateKey && o.wgPeerPublicKey === settings.wgPeerPublicKey
-        : o.password === settings.password && o.method === settings.method));
-    // A second process with the same live WireGuard identity would move its endpoint.
-    if (!reuse || protocol !== 'wireguard' || cleanup.remote) {
-      draft = normalizeOutbound({ ...settings, tag: nextNodeTag(node) }, null);
-      if (settings.nodeCertificate) draft.nodeCertificate = settings.nodeCertificate;
-      const problem = validateOutbound(draft, null);
-      if (problem) return bad(res, problem);
-      const result = await probe.testOutbound(xray.outboundConfig(draft),
-        protocol === 'wireguard' ? null : { address: host, port: draft.port });
-      if (!result.ok) return bad(res, protocol === 'wireguard'
-        ? 'WireGuard test failed. Check UDP access to port ' + draft.port : result.error || 'Outbound test failed');
-    }
-    if (nodesLib.byId(node.id) !== node || node.host !== host || (inb && !d.inbounds.includes(inb)) ||
-        (reuse && !d.outbounds.includes(reuse))) return bad(res, 'Server or inbound changed during test. Refresh and retry.', 409);
-  }
-  if (custom !== undefined) {
+    draft = normalizeOutbound({ ...settings, tag: nextNodeTag(node) }, null);
+    if (settings.nodeCertificate) draft.nodeCertificate = settings.nodeCertificate;
+    reuse = d.outbounds.find(o => nodeRoute.sameExit(o, draft));
+  } else if (custom !== undefined) {
     if (!custom || !['vless', 'vmess', 'trojan', 'shadowsocks', 'socks', 'http'].includes(custom.protocol)
         || !['tcp', 'ws', 'grpc', 'httpupgrade', 'xhttp', 'kcp'].includes(custom.network)
         || !['none', 'tls', 'reality'].includes(custom.security)
         || !Number.isInteger(custom.port)) return bad(res, 'Invalid outbound settings');
-    const host = node.host;
     draft = normalizeOutbound({ ...custom, tag: nextNodeTag(node), address: host, enable: true }, null);
-    const invalid = validateOutbound(draft, null);
-    if (invalid) return bad(res, invalid);
-    const result = await probe.testOutbound(xray.outboundConfig(draft), { address: host, port: draft.port });
-    if (!result.ok) return bad(res, result.error || 'Outbound test failed');
-    if (nodesLib.byId(node.id) !== node || node.host !== host || (inb && !d.inbounds.includes(inb))) {
-      return bad(res, 'Server or inbound changed during test. Refresh and retry.', 409);
+  } else {
+    reuse = d.outbounds.find(o => o.tag === node.outboundTag);
+    if (reuse && (reuse.enable === false || reuse.address !== host)) {
+      return bad(res, 'The linked outbound is disabled or belongs to a different server. Select a protocol.');
     }
+    if (!reuse) draft = normalizeOutbound(nodesLib.outboundDraft(node, nextNodeTag(node)), null);
   }
+
+  const candidate = reuse || draft;
+  const problem = validateOutbound(candidate, reuse?.id);
+  if (problem) return bad(res, problem);
+  const isWireGuard = candidate.protocol === 'wireguard';
+  // A second process with the same live WireGuard identity would move its endpoint.
+  const activePeer = isWireGuard && d.outbounds.find(o => o.enable !== false &&
+    o.protocol === 'wireguard' && o.wgPrivateKey === candidate.wgPrivateKey);
+  if (activePeer && activePeer !== reuse) {
+    return bad(res, 'A different enabled WireGuard outbound uses the same key. Check the existing peer.');
+  }
+  let check = null;
+  if (!activePeer) {
+    check = await probe.testOutbound(xray.outboundConfig(candidate),
+      isWireGuard ? null : { address: host, port: candidate.port }, inb);
+    if (!check.ok) return bad(res, isWireGuard && !check.stage
+      ? 'WireGuard test failed. Check UDP access to port ' + candidate.port : check.error || 'Outbound test failed');
+  }
+  if (nodesLib.byId(node.id) !== node || node.host !== host || (inb && !d.inbounds.includes(inb)) ||
+      (reuse && !d.outbounds.includes(reuse))) return bad(res, 'Server or inbound changed during test. Refresh and retry.', 409);
+
   const before = { outbounds: d.outbounds.slice(), routing: d.routing.map(r => ({ ...r })), tag: node.outboundTag };
-  let out = reuse || (!draft && node.outboundTag ? d.outbounds.find((o) => o.tag === node.outboundTag) : null);
-  if (reuse) node.outboundTag = reuse.tag;
+  const out = candidate;
   let made = false;
-  if (!out) {
-    const tag = nextNodeTag(node);
-    out = draft ? { ...draft, tag } : normalizeOutbound(nodesLib.outboundDraft(node, tag), null);
-    const problem = validateOutbound(out, null);
-    if (problem) return bad(res, problem);
+  if (!reuse) {
+    out.tag = nextNodeTag(node);
     out.id = db.id();
     out.createdAt = Date.now();
     d.outbounds.push(out);
-    node.outboundTag = tag;
     made = true;
   }
-  let rule = null;
-  if (inb) {
-    const matches = d.routing.filter(r => r.inboundTag === inb.tag &&
-      !['domain', 'ip', 'port', 'protocol', 'network', 'source', 'sourcePort', 'user'].some(key => r[key]));
-    rule = matches.find(r => r.outboundTag === out.tag);
-    for (const previous of matches) previous.enable = previous === rule;
-    if (!rule) {
-      rule = normalizeRule({ name: `${inb.remark || inb.tag} → ${node.name}`, outboundTag: out.tag, inboundTag: inb.tag, enable: true }, null);
-      rule.id = db.id();
-      rule.createdAt = Date.now();
-      d.routing.push(rule);
-    }
-  }
+  node.outboundTag = out.tag;
+  const rule = inb ? nodeRoute.routeInbound(d.routing, inb.tag, out.tag, () => ({
+    ...normalizeRule({ name: `${inb.remark || inb.tag} → ${node.name}`, outboundTag: out.tag, inboundTag: inb.tag, enable: true }, null),
+    id: db.id(), createdAt: Date.now()
+  })) : null;
   let applied;
   try {
     db.saveNow();
@@ -4543,7 +4535,8 @@ async function applyNodeOutbound(req, res, cleanup) {
   }
   logEvent('node', `node "${node.name}": ${made ? `outbound "${out.tag}" made` : `outbound "${out.tag}" kept`}${inb ? `, ${inb.remark || inb.tag} goes through it` : ''}`);
   cleanup.remote = null;
-  res.json({ outbound: protocol ? { tag: out.tag } : out, rule, made });
+  res.json({ outbound: { tag: out.tag, protocol: out.protocol }, rule, made,
+    check: check ? { ms: check.ms, inboundTested: !!check.inboundTested } : null });
 }
 
 /* forgotten here, and - when asked - everything removed from the server too */

@@ -487,6 +487,9 @@ function outboundStream(out) {
       s.tlsSettings.certificates = [{ usage: 'verify', certificate: out.nodeCertificate.trim().split('\n') }];
     } else if (out.allowInsecure) s.tlsSettings.allowInsecure = true;
     if (out.alpn && out.alpn.length) s.tlsSettings.alpn = out.alpn;
+    // Xray's HTTP proxy listener expects an HTTP/1.1 CONNECT. Negotiating
+    // h2 by default can close the tunnel before the first request.
+    else if (out.protocol === 'http' && net === 'tcp') s.tlsSettings.alpn = ['http/1.1'];
     if (out.pinnedPeerCertSha256 && out.pinnedPeerCertSha256.length) {
       // Xray reads this as one string of hex hashes, comma separated
       s.tlsSettings.pinnedPeerCertSha256 = [].concat(out.pinnedPeerCertSha256).join(',');
@@ -1965,7 +1968,7 @@ module.exports = {
   XRAY_BIN, XRAY_CONFIG, XRAY_SERVICE, API_PORT, BOT_PROXY_PORT, botVia, handOverConfig,
   buildConfig, writeConfig, testConfig, apply, serviceStatus, repairCerts, messageOf, isOverIpLimit,
   ipSeats, ipBlockRules, ipBlockPrint,
-  outboundConfig, outboundStream,
+  outboundConfig, outboundStream, inboundSettings, streamSettings,
   INBOUND_PROTOCOLS, OUTBOUND_PROTOCOLS, CLIENT_PROTOCOLS, LINK_PROTOCOLS,
   restart, start, stop, ensureRunning, collectTraffic, enforceLimits, ensureAccessLog, accessLogUsable, ACCESS_LOG, rateFor,
   clientTag, isExpired, isOverQuota, inboundDead, startClockOnImport, generateReality, generateECH, parseECH, run, serviceUser

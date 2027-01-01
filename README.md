@@ -303,13 +303,28 @@ itself (servers installed with the very first agent need the install command
 run once more).
 
 In **Servers → Use as outbound** (or **Send an inbound through it**),
-**Apply** reuses the linked outbound or creates the built-in Shadowsocks exit.
-**Configure a custom outbound** uses an existing listener on the selected host.
-Match its protocol, stream, security, port and credentials. Select an inbound
-for automatic routing, or leave it blank. **Test and apply** requires a
-successful probe through the exit before saving. Applying restarts panel Xray
-and may briefly interrupt clients. The new outbound becomes the linked exit.
-Earlier outbounds remain available for other routes.
+select a protocol and optionally an enabled inbound. **Configure a custom
+outbound** uses an existing listener on the selected host. Match the remote
+protocol, stream, security, port and credentials. A TCP HTTP proxy over TLS
+defaults to HTTP/1.1 unless you set ALPN explicitly.
+
+**Test and apply** checks connectivity through the actual outbound before
+saving, including when reusing an existing configuration. A second WireGuard
+process could take over a live peer, so an enabled peer is reused without a
+second handshake. The latency on the server card measures the management
+agent. It does not measure customer traffic.
+
+For ordinary VLESS, VMess and Trojan inbounds on TCP, WebSocket, HTTPUpgrade
+or XHTTP with TLS or no transport security, the panel also uses an isolated
+copy of the inbound and a temporary identity. External proxies, PROXY protocol,
+HTTP headers on TCP and other unsupported inbound modes get the exit test only.
+A local check cannot verify public DNS, shared-port dispatch, provider firewalls
+or the customer's device. Test the actual subscription from a client as well.
+
+Applying changes restarts panel Xray and can briefly interrupt connections.
+The chosen outbound becomes the linked exit. Existing outbounds remain
+available for other routes. An inbound-specific route takes priority over
+a conflicting shared route. More specific filtering rules are preserved.
 
 The SSH installer checks TCP and UDP port availability for new installations.
 If agent.json is damaged and neither node service is active and no pairing
@@ -458,11 +473,7 @@ command and restarts the service. Your data file is untouched.
   routed to the blackhole outbound by a rule the panel always writes.
 - Keep backups: `nexv backup` writes a single JSON file you can restore later.
 
-## License
-
-MIT
-
-### Automatic node outbounds
+## Automatic node outbounds
 
 In Servers, choose Use as outbound, select the inbound to route, choose WireGuard and press Test and apply.
 Leaving the inbound empty creates only the outbound. Shadowsocks is also automatic. With agent 1.4.0, VLESS, VMess and Trojan support TCP, WebSocket and XHTTP. TLS is the default and required for Trojan. VLESS without TLS provides no encryption. The agent generates credentials, a path, a TCP port and a dedicated TLS certificate valid for 825 days. The panel trusts that certificate for the generated outbound. Keep the node clock accurate. Plan certificate replacement before expiry.
@@ -479,3 +490,25 @@ Removing a route leaves the peer available for reuse. Uninstalling the node remo
 Protect panel backups because they contain the tunnel keys.
 
 If uploading the agent fails, run `sudo bash scripts/repair-node-agent.sh` from a trusted checkout on the existing remote node. It downloads a pinned agent, verifies its checksum, and restarts only nexv-node. It restores the previous file if the restart or service check fails. Existing agent-managed tunnels can briefly disconnect during restart.
+
+## Testing node connections
+
+On an isolated Linux test host with Node.js, Python 3, OpenSSL, curl and
+Xray, run the following from the repository root after installing dependencies.
+
+```bash
+NEXV_TEST_FLOW=1 NEXV_XRAY_BIN=/absolute/path/to/xray node --test test/*.test.js
+```
+
+Set `TEST_NODE_BIN` to a different absolute Xray path for mixed-version tests.
+The suite starts temporary loopback listeners, including the panel's Xray API
+port 62789, and uses a private data directory. It exercises the Servers handler,
+the TLS node agent and the generated Xray configuration with a VLESS/XHTTP/TLS
+client. The test node forwards requests to a local fixture that returns a
+unique response. The suite covers all 17 managed combinations and eight custom
+configurations across six protocols. It does not test the provider network or
+change system services or firewall rules.
+
+## License
+
+MIT

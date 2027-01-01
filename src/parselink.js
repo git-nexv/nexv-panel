@@ -100,6 +100,7 @@ function parseVmess(url) {
     remark: String(conf.ps || '')
   };
   if (conf.path) out.wsPath = String(conf.path);
+  if (out.network === 'xhttp' && conf.mode) out.xhttpMode = String(conf.mode);
   if (conf.host) out.wsHost = String(conf.host);
   if (conf.sni) out.sni = String(conf.sni);
   if (conf.fp) out.fingerprint = String(conf.fp);

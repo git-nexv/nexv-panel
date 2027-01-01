@@ -193,3 +193,85 @@ test('a saved WireGuard test cannot take over the live peer', async () => {
   assert.equal(probe.testOutbound.mock.callCount(), 0);
   assert.equal(xray.outboundConfig(out).settings.peers[0].keepAlive, 25);
 });
+
+test('tested exit wins over an older copy with a different transport', async () => {
+  const request = { autoProtocol: 'shadowsocks', inboundId: 'in' };
+  const existing = (await submit(request)).body.outbound;
+  db.data.outbounds[0].network = 'ws';
+  const saved = await submit(request);
+  assert.equal(saved.statusCode, 200);
+  assert.equal(saved.body.made, true);
+  assert.notEqual(saved.body.outbound.tag, existing.tag);
+  const selected = db.data.outbounds.find(o => o.tag === saved.body.rule.outboundTag);
+  const [config, , inbound] = probe.testOutbound.mock.calls.at(-1).arguments;
+  assert.equal(inbound, db.data.inbounds[0]);
+  assert.deepEqual(xray.outboundConfig(selected), config);
+  assert.equal(selected.network, 'tcp');
+});
+
+test('a linked exit is checked again and failed verification leaves the previous route intact', async () => {
+  await submit({ custom });
+  const previous = structuredClone(db.data.routing);
+  probe.testOutbound.mock.mockImplementationOnce(async () => ({ ok: false, error: 'unreachable' }));
+  const saved = await submit({ inboundId: 'in' });
+  assert.equal(saved.statusCode, 400);
+  assert.equal(saved.body.error, 'unreachable');
+  assert.equal(probe.testOutbound.mock.callCount(), 2);
+  assert.equal(xray.apply.mock.callCount(), 1);
+  assert.deepEqual(db.data.routing, previous);
+});
+
+test('disabled or mismatched links and disabled inbounds are never routed', async () => {
+  const node = db.data.nodes[0];
+  await submit({ custom });
+  assert.equal(nodes.view(node).hasOutbound, true);
+  db.data.outbounds[0].enable = false;
+  assert.equal(nodes.view(node).hasOutbound, false);
+  assert.equal((await submit({ inboundId: 'in' })).statusCode, 400);
+  db.data.outbounds[0].enable = true;
+  db.data.outbounds[0].address = '192.0.2.2';
+  assert.equal(nodes.view(node).hasOutbound, false);
+  assert.equal((await submit({ inboundId: 'in' })).statusCode, 400);
+  db.data.inbounds[0].enable = false;
+  assert.equal((await submit({ custom, inboundId: 'in' })).statusCode, 400);
+  assert.equal(xray.apply.mock.callCount(), 1);
+});
+
+test('the chosen exit precedes a shared rule and preserves other inbounds and user rules', async () => {
+  const shared = { inboundTag: 'other,entry', network: 'tcp,udp', outboundTag: 'direct', enable: true };
+  db.data.routing.push(shared);
+  const saved = await submit({ custom, inboundId: 'in' });
+  assert.equal(saved.statusCode, 200);
+  assert.equal(db.data.routing[1].user, 'one');
+  assert.equal(db.data.routing[1].enable, true);
+  assert.equal(db.data.routing[2].outboundTag, saved.body.outbound.tag);
+  assert.equal(db.data.routing[3], shared);
+  assert.equal(shared.enable, true);
+  db.data.routing.unshift(db.data.routing.pop());
+  await submit({ inboundId: 'in' });
+  assert.equal(db.data.routing[0].outboundTag, saved.body.outbound.tag);
+  assert.equal(db.data.routing[1], shared);
+  assert.equal(db.data.routing.length, 4);
+});
+
+test('XHTTP links retain the selected mode and TLS server name in the probe', () => {
+  const { localEntry } = require('../src/node-route');
+  for (const protocol of ['vless', 'vmess', 'trojan']) {
+    const inbound = { protocol, network: 'xhttp', xhttpMode: 'packet-up', wsPath: '/news',
+      security: 'tls', certContent: 'test', keyContent: 'test', sni: 'localhost' };
+    const { incoming, outgoing } = localEntry(inbound, 12345);
+    assert.equal(outgoing.streamSettings.xhttpSettings.mode, 'packet-up');
+    assert.equal(outgoing.streamSettings.xhttpSettings.path, '/news');
+    assert.equal(outgoing.streamSettings.tlsSettings.serverName, 'localhost');
+    assert.equal(incoming.listen, '127.0.0.1');
+    assert.equal(localEntry({ ...inbound, externalProxy: [{ dest: 'example.org' }] }, 12345), null);
+  }
+});
+
+test('HTTP proxy TLS uses HTTP/1.1 by default and respects explicit ALPN', () => {
+  const params = { protocol: 'http', network: 'tcp', security: 'tls', address: 'localhost' };
+  const alpn = options => xray.outboundStream({ ...params, ...options }).tlsSettings.alpn;
+  assert.deepEqual(alpn({}), ['http/1.1']);
+  assert.deepEqual(alpn({ alpn: ['h2'] }), ['h2']);
+  assert.equal(alpn({ protocol: 'vless' }), undefined);
+});

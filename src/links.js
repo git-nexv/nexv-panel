@@ -39,6 +39,7 @@ function streamParams(inb) {
   if (net === 'ws' || net === 'httpupgrade' || net === 'xhttp') {
     p.path = inb.wsPath || '/';
     if (inb.wsHost) p.host = inb.wsHost;
+    if (net === 'xhttp' && inb.xhttpMode) p.mode = inb.xhttpMode;
   } else if (net === 'grpc') {
     p.serviceName = inb.grpcServiceName || '';
     if (inb.grpcMultiMode) p.mode = 'multi';
@@ -242,7 +243,8 @@ function buildLink(inb, client, where, nameOverride) {
       host: inb.wsHost || '',
       path: inb.wsPath || '',
       tls: (params.security === 'tls') ? 'tls' : '',
-      sni: inb.sni || '',
+      sni: params.sni || '',
+      ...(params.type === 'xhttp' && params.mode ? { mode: params.mode } : {}),
       alpn: '',
       fp: inb.fingerprint || ''
     };

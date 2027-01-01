@@ -90,7 +90,10 @@ function request(node, method, urlPath, { timeout = 12000, body = null } = {}) {
           rejectUnauthorized: false
         });
         socket.setTimeout(timeout, () => socket.destroy(new Error('the server did not answer')));
+        const onError = err => done(err);
+        socket.once('error', onError);
         socket.once('secureConnect', () => {
+          socket.off('error', onError);
           const cert = socket.getPeerCertificate();
           if (!cert || cert.fingerprint256 !== node.fingerprint) {
             socket.destroy();
@@ -98,10 +101,10 @@ function request(node, method, urlPath, { timeout = 12000, body = null } = {}) {
           }
           done(null, socket);
         });
-        socket.once('error', (err) => done(err));
       }
     }, (res) => {
       let body = '';
+      res.on('error', () => reject(new Error('The node response was interrupted.')));
       res.setEncoding('utf8');
       res.on('data', (chunk) => { body += chunk; if (body.length > 1e6) req.destroy(); });
       res.on('end', () => {
@@ -139,7 +142,8 @@ function view(node) {
     agentPort: node.agentPort,
     hostname: node.hostname || '',
     outboundTag: node.outboundTag || '',
-    hasOutbound: !!(node.outboundTag && (db.data.outbounds || []).some((o) => o.tag === node.outboundTag)),
+    hasOutbound: !!(node.outboundTag && (db.data.outbounds || []).some((o) =>
+      o.tag === node.outboundTag && o.enable !== false && o.address === node.host)),
     createdAt: node.createdAt,
     lastSeen: node.lastSeen || 0,
     online: !!node.online,

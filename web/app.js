@@ -5653,7 +5653,7 @@ async function renderOutbounds(view) {
       ]),
       el('td', {}, [el('span', { class: 'chip brand', text: out.protocol })]),
       el('td', { class: 'mono', text: out.address ? `${out.address}:${out.port}` : '—' }),
-      el('td', { class: 'muted', text: `${out.network || 'tcp'}${out.security && out.security !== 'none' ? ` · ${out.security}` : ''}` }),
+      el('td', { class: 'muted', text: out.protocol === 'wireguard' ? 'udp' : `${out.network || 'tcp'}${out.security && out.security !== 'none' ? ` · ${out.security}` : ''}` }),
       el('td', {}, [el('span', {
         class: `chip ${out.enable === false ? '' : 'ok'}`,
         html: `<i></i>${out.enable === false ? 'Disabled' : 'Enabled'}`
@@ -5743,7 +5743,7 @@ function nodeCard(n, data, refresh) {
       el('strong', { class: 'user-text', text: n.name }),
       el('span', { class: 'faint mono', dir: 'ltr', text: facts })
     ]),
-    live && n.ping != null ? el('span', { class: 'chip', dir: 'ltr', text: `${n.ping} ms` }) : null,
+    live && n.ping != null ? el('span', { class: 'chip', dir: 'ltr', title: 'Agent response time', text: `${n.ping} ms` }) : null,
     el('span', { class: `chip ${live ? 'ok' : 'danger'}`, html: `<i></i>${t(live ? 'Online' : 'Not answering')}` })
   ]));
 
@@ -5757,6 +5757,7 @@ function nodeCard(n, data, refresh) {
     ]));
     const xr = st.xray || {};
     card.append(el('div', { class: 'node-facts' }, [
+      st.agent ? el('span', {}, [t('Agent'), ' ', el('b', { dir: 'ltr', text: st.agent })]) : null,
       el('span', {}, [t('Xray'), ' ', el('b', { class: xr.active ? 'ok-text' : 'bad-text', text: xr.active ? (xr.version || t('running')) : t('stopped') })]),
       el('span', {}, [t('Traffic'), ' ', el('b', { class: 'num', dir: 'ltr', text: `↓ ${bytes((st.network || {}).rx || 0)}  ↑ ${bytes((st.network || {}).tx || 0)}` })]),
       el('span', {}, [t('Up for'), ' ', el('b', { text: duration(st.uptime || 0) })]),
@@ -5890,6 +5891,12 @@ function addNodeDialog(data, done) {
   close = dialog.close;
 }
 
+function showNodeResult(saved) {
+  const message = saved.check?.inboundTested ? 'Local inbound and exit verified'
+    : saved.check ? 'Exit verified' : 'Active WireGuard reused without a second probe';
+  toast(`${saved.rule?.name || saved.outbound.tag} · ${t(message)}`);
+}
+
 function nodeOutboundDialog(n, data, refresh) {
   const options = [{ value: '', label: t('No inbound - just make the outbound (route to it yourself)') }]
     .concat((data.inbounds || []).map((i) => ({ value: i.id, label: i.label })));
@@ -5931,6 +5938,8 @@ function nodeOutboundDialog(n, data, refresh) {
     el('button', { type: 'button', class: 'btn ghost', text: 'Configure a custom outbound',
       onclick: () => { dismiss.close(); outboundForm(null, { node: n, options, inboundId: pick.value }); } })
   ]));
+  const errorBox = el('div', { class: 'field full bad-text', role: 'alert', hidden: true });
+  form.append(errorBox);
   let busy = false;
   const dismiss = modal({
     title: `${t('Use as outbound')}: ${n.name}`,
@@ -5940,6 +5949,7 @@ function nodeOutboundDialog(n, data, refresh) {
       label: 'Test and apply', kind: 'primary',
       onClick: async (close) => {
         if (busy) return;
+        errorBox.hidden = true;
         busy = pick.disabled = network.disabled = security.disabled = protocol.disabled = true;
         const button = dismiss.box.querySelector('button.primary');
         button.disabled = true;
@@ -5950,12 +5960,14 @@ function nodeOutboundDialog(n, data, refresh) {
             ...(managed() ? { network: network.value, security: security.value } : {})
           });
           close();
-          toast(out.rule ? `${t('Done')}: ${out.rule.name}` : `${t('Outbound ready')}: ${out.outbound.tag}`);
+          showNodeResult(out);
           render();
         } catch (err) {
           busy = pick.disabled = network.disabled = security.disabled = protocol.disabled = button.disabled = false;
           button.textContent = t('Test and apply');
-          toast(err.message, 'err');
+          errorBox.textContent = t(err.message);
+          errorBox.hidden = false;
+          errorBox.scrollIntoView({ block: 'nearest' });
         }
       }
     }]
@@ -6225,7 +6237,7 @@ function outboundForm(existing, context = null) {
             result.textContent = t('Testing connection…');
             const saved = await api.post(`/nodes/${node.id}/outbound`, { custom: payload, inboundId: inbound.value });
             close();
-            toast(saved.rule ? saved.rule.name : saved.outbound.tag);
+            showNodeResult(saved);
             render();
             return;
           }
@@ -6237,7 +6249,8 @@ function outboundForm(existing, context = null) {
         } catch (err) {
           if (node) {
             result.className = 'hint bad-text';
-            result.textContent = err.message;
+            result.textContent = t(err.message);
+            result.scrollIntoView({ block: 'nearest' });
           }
           toast(err.message, 'err');
         }
