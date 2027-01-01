@@ -309,3 +309,26 @@ test('saved Shadowsocks test catches a stopped inbound and probes the selected e
   await route(req, res);
   assert.equal(probe.testOutbound.mock.calls.at(-1).arguments[2], entry);
 });
+
+test('Routing updates and toggles respect order and roll back failed changes', async () => {
+  await submit({ autoProtocol: 'shadowsocks' });
+  const outboundTag = db.data.outbounds[0].tag;
+  const fallback = { id: 'catch', network: 'tcp,udp', outboundTag: 'direct' };
+  const filter = { id: 'policy', ip: '192.0.2.0/24', outboundTag: 'blocked' };
+  db.data.routing = [filter, fallback, { id: 'move', inboundTag: 'entry', outboundTag, enable: false }];
+  async function change(path, method, body) {
+    const fn = router.stack.find(s => s.route?.path === path && s.route.methods[method]).route.stack.at(-1).handle;
+    const res = { code: 200, status(v) { this.code = v; return this; }, json() {} };
+    await fn({ params: { id: 'move' }, body }, res);
+    return res.code;
+  }
+  const toggle = () => change('/routing/:id/toggle', 'post', {});
+  xray.apply.mock.mockImplementationOnce(async () => ({ ok: false, error: 'failed' }));
+  assert.equal(await toggle(), 400);
+  assert.equal(db.data.routing[2].enable, false);
+  assert.equal(await toggle(), 200);
+  assert.deepEqual(db.data.routing.map(r => r.id), ['policy', 'move', 'catch']);
+  assert.equal(await change('/routing/:id', 'put', { inboundTag: 'missing' }), 400);
+  assert.equal(await change('/routing/reorder', 'post', { order: ['move','move','catch'] }), 400);
+  assert.equal(db.data.routing[1].inboundTag, 'entry');
+});

@@ -143,9 +143,14 @@ test('Servers: panel → TLS agent → Xray probe → routed VLESS/XHTTP/TLS cli
         await start(s, wrapper, ['run', '-c', file('existing.json')], listener.port);
       }
       const res = { statusCode: 200, status(v) { this.statusCode = v; return this; }, json(v) { this.body = v; } };
-      await handler({ params: { id: node.id }, body: { ...choice, inboundId: inbound.id } }, res, e => { throw e; });
+      const manual = choice.autoProtocol === 'shadowsocks';
+      await handler({ params: { id: node.id }, body: { ...choice, inboundId: manual ? undefined : inbound.id } }, res, e => { throw e; });
       assert.equal(res.statusCode, 200, res.body.error);
-      assert.equal(res.body.check.inboundTested, true);
+      if (manual) {
+        const save = router.stack.find(s => s.route?.path === '/routing' && s.route.methods.post).route.stack.at(-1).handle;
+        const body = { inboundTag: inbound.tag, outboundTag: res.body.outbound.tag };
+        await save({ body }, { json(rule) { assert.equal(rule.outboundTag, body.outboundTag); } });
+      } else assert.equal(res.body.check.inboundTested, true);
       const config = JSON.parse(fs.readFileSync(file('panel.json')));
       const rule = config.routing.rules.find(r => r.inboundTag?.includes(inbound.tag));
       assert.equal(rule.outboundTag, res.body.outbound.tag);

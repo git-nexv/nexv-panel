@@ -3711,47 +3711,66 @@ router.get('/routing', (req, res) => res.json({
   failover: db.settings.routingFailover !== false
 }));
 
-router.post('/routing', async (req, res) => {
-  const rule = normalizeRule(req.body || {}, null);
-  const problem = validateRule(rule);
-  if (problem) return bad(res, problem);
-  rule.id = db.id();
-  rule.createdAt = Date.now();
-  db.data.routing.push(rule);
-  db.saveNow();
-
-  const applied = await xray.apply();
+// A broad direct fallback must not hide a newly assigned inbound.
+// Preserve filtering rules and the relative order of unrelated entries.
+async function saveRoute(res, rule, index, action) {
+  const d = db.data;
+  if (rule.enable !== false) {
+    const problem = validateRule(rule);
+    if (problem) return bad(res, problem);
+    const out = d.outbounds.find(o => o.tag === rule.outboundTag);
+    if (out?.enable === false) return bad(res, 'Enable the selected outbound first.');
+    if (out && xray.outboundProblem(out)) return bad(res, xray.outboundProblem(out));
+  }
+  const previous = d.routing;
+  const next = previous.slice();
+  if (index < next.length) next.splice(index, 1);
+  const tags = r => String(r.inboundTag || '').split(/[\s,]+/).filter(Boolean);
+  const selected = tags(rule);
+  if (rule.enable !== false && selected.length && rule.outboundTag !== 'direct') {
+    for (const tag of selected) {
+      if (!d.inbounds.some(i => i.tag === tag && nodeRoute.canRoute(i))) {
+        return bad(res, 'Choose an enabled Xray inbound with remaining time and traffic.');
+      }
+    }
+    const earlier = next.slice(0, index).findIndex(r => r.enable !== false &&
+      r.outboundTag === 'direct' && !r.backupTags?.length &&
+      !['domain','ip','port','sourcePort','protocol','source','user'].some(k => r[k]) &&
+      (!tags(r).length ? !!r.network : tags(r).some(tag => selected.includes(tag))) &&
+      ['', 'tcp,udp', 'udp,tcp'].includes(String(r.network || '').replace(/\s/g, '')));
+    if (earlier >= 0) index = earlier;
+  }
+  next.splice(index, 0, rule);
+  d.routing = next;
+  let applied;
+  try {
+    db.saveNow();
+    applied = await xray.apply();
+  } catch (error) {
+    applied = { ok: false, error: error.message };
+  }
   if (!applied.ok) {
-    db.data.routing = db.data.routing.filter((r) => r.id !== rule.id);
+    d.routing = previous;
     db.saveNow();
     await xray.apply();
     return bad(res, applied.error);
   }
-  logEvent('routing', `added rule "${rule.name}" to ${rule.outboundTag}`);
+  logEvent('routing', `${action} rule "${rule.name}" to ${rule.outboundTag}`);
   res.json(rule);
+}
+
+router.post('/routing', async (req, res) => {
+  const rule = normalizeRule(req.body || {}, null);
+  rule.id = db.id();
+  rule.createdAt = Date.now();
+  return saveRoute(res, rule, db.data.routing.length, 'added');
 });
 
 router.put('/routing/:id', async (req, res) => {
-  const d = db.data;
-  const idx = d.routing.findIndex((r) => r.id === req.params.id);
+  const idx = db.data.routing.findIndex(r => r.id === req.params.id);
   if (idx < 0) return bad(res, 'rule not found', 404);
-  const before = d.routing[idx];
-  const updated = normalizeRule(req.body || {}, before);
-  updated.id = before.id;
-  const problem = validateRule(updated);
-  if (problem) return bad(res, problem);
-
-  d.routing[idx] = updated;
-  db.saveNow();
-  const applied = await xray.apply();
-  if (!applied.ok) {
-    d.routing[idx] = before;
-    db.saveNow();
-    await xray.apply();
-    return bad(res, applied.error);
-  }
-  logEvent('routing', `updated rule "${updated.name}"`);
-  res.json(updated);
+  const updated = normalizeRule(req.body || {}, db.data.routing[idx]);
+  return saveRoute(res, updated, idx, 'updated');
 });
 
 router.delete('/routing/:id', async (req, res) => {
@@ -3766,12 +3785,10 @@ router.delete('/routing/:id', async (req, res) => {
 });
 
 router.post('/routing/:id/toggle', async (req, res) => {
-  const rule = db.data.routing.find((r) => r.id === req.params.id);
-  if (!rule) return bad(res, 'rule not found', 404);
-  rule.enable = rule.enable === false;
-  db.saveNow();
-  await xray.apply();
-  res.json(rule);
+  const idx = db.data.routing.findIndex(r => r.id === req.params.id);
+  if (idx < 0) return bad(res, 'rule not found', 404);
+  const rule = db.data.routing[idx];
+  return saveRoute(res, { ...rule, enable: rule.enable === false }, idx, 'toggled');
 });
 
 /** Rules are evaluated top to bottom, so their order is part of the config. */
@@ -3781,10 +3798,17 @@ router.post('/routing/reorder', async (req, res) => {
   const d = db.data;
   const byId = new Map(d.routing.map((r) => [r.id, r]));
   const reordered = order.map((id) => byId.get(id)).filter(Boolean);
-  if (reordered.length !== d.routing.length) return bad(res, 'the list must contain every rule exactly once');
+  if (new Set(order).size !== order.length || reordered.length !== order.length || order.length !== d.routing.length) return bad(res, 'the list must contain every rule exactly once');
+  const previous = d.routing;
   d.routing = reordered;
   db.saveNow();
-  await xray.apply();
+  const applied = await xray.apply();
+  if (!applied.ok) {
+    d.routing = previous;
+    db.saveNow();
+    await xray.apply();
+    return bad(res, applied.error);
+  }
   res.json({ ok: true });
 });
 

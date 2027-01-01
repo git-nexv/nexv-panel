@@ -152,6 +152,7 @@ just to translate eight labels.)
     fetches one URL through it, so the number you get is a real round trip
     through the chain — not a ping to an address that answers either way.
 - **Routing** — ordered rules that pick an outbound per domain, IP, port or user.
+  Saving or enabling an inbound route places it before an overlapping direct fallback. Re-save an older rule to apply this ordering.
   Rules pick their inbounds from a list of the ones you have, rather than asking
   you to retype a generated tag.
 - **Bot** — a Telegram bot that sells subscriptions. A buyer picks a plan, pays
