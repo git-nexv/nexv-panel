@@ -139,6 +139,57 @@ test('lost upgrade response checks the live agent before uploading again', async
     uploads++;
     throw new Error('connection closed');
   });
-  assert.equal(await nodes.ensureWireGuardAgent(node), null);
+  assert.equal(await nodes.ensureAgent(node), null);
   assert.equal(uploads, 1);
+});
+
+test('managed VMess uses only the selected transport and reuses matching settings', async t => {
+  const credential = require('crypto').randomUUID();
+  t.mock.method(nodes, 'request', async () => ({ data: {
+    ok: true, port: 34567, credential, path: '/' + 'a'.repeat(32)
+  } }));
+  const body = { inboundId: 'in', autoProtocol: 'vmess', security: 'none', network: 'xhttp' };
+  const res = await submit(body);
+  assert.equal(res.statusCode, 200);
+  assert.equal(db.data.outbounds[0].uuid, credential);
+  assert.equal(probe.testOutbound.mock.calls[0].arguments[0].streamSettings.network, 'xhttp');
+  assert.equal((await submit(body)).body.made, false);
+  assert.equal(db.data.outbounds.length, 1);
+});
+
+test('managed listener rejects invalid combinations before contacting the node', async t => {
+  t.mock.method(nodes, 'request', async () => { throw new Error(); });
+  for (const [autoProtocol, network, security] of [['trojan', 'ws', 'none'], ['vmess', 'bad', 'tls'], ['vless','tcp','bad']]) {
+    assert.equal((await submit({ autoProtocol, network, security })).statusCode, 400);
+  }
+  assert.equal(nodes.request.mock.callCount(), 0);
+});
+
+test('managed TLS uses the generated certificate and rolls back on probe failure', async t => {
+  const certificate = require('child_process').execFileSync('openssl', ['req', '-x509', '-newkey',
+    'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-nodes', '-keyout', '/dev/null',
+    '-subj', '/CN=nexv-node.internal'], {encoding:'utf8', stdio:['ignore','pipe','ignore']});
+  const credential = require('crypto').randomUUID();
+  t.mock.method(nodes, 'request', async () => ({ data: {
+    ok: true, port: 34567, credential, path: '/' + 'b'.repeat(32), certificate, created: true
+  } }));
+  probe.testOutbound.mock.mockImplementationOnce(async () => ({ ok: false }));
+  const res = await submit({ inboundId: 'in', autoProtocol: 'trojan', security: 'tls', network: 'ws' });
+  assert.equal(res.statusCode, 400);
+  const tls = probe.testOutbound.mock.calls[0].arguments[0].streamSettings.tlsSettings;
+  assert.equal(tls.disableSystemRoot, true);
+  assert.equal(tls.certificates[0].usage, 'verify');
+  assert.equal(nodes.request.mock.calls[1].arguments[3].body.remove, credential);
+  assert.equal(db.data.routing[0].enable, true);
+});
+
+test('a saved WireGuard test cannot take over the live peer', async () => {
+  const out = { id: 'wg', enable: true, protocol: 'wireguard', wgPrivateKey: 'test' };
+  db.data.outbounds.push(out);
+  const route = router.stack.find(s => s.route?.path === '/outbounds/test').route.stack.at(-1).handle;
+  const res = { status(code) { this.code = code; return this; }, json() {} };
+  await route({ body: { id: out.id } }, res);
+  assert.equal(res.code, 400);
+  assert.equal(probe.testOutbound.mock.callCount(), 0);
+  assert.equal(xray.outboundConfig(out).settings.peers[0].keepAlive, 25);
 });

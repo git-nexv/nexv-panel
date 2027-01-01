@@ -5900,12 +5900,33 @@ function nodeOutboundDialog(n, data, refresh) {
     hint: 'Everyone who connects to the chosen inbound goes out to the internet from this server. Rules that sent that inbound elsewhere are switched off, not deleted.'
   });
   const protocols = [
+    { value: 'vless', label: 'VLESS' },
+    { value: 'vmess', label: 'VMess' },
+    { value: 'trojan', label: 'Trojan' },
     { value: 'wireguard', label: 'WireGuard' },
     { value: 'shadowsocks', label: 'Shadowsocks' }
   ];
   if (n.hasOutbound) protocols.unshift({ value: '', label: n.outboundTag });
-  const protocol = selectOf(protocols, protocols[0].value);
+  const protocol = selectOf(protocols, n.hasOutbound ? '' : 'wireguard');
   formField(form, 'Protocol', protocol, { full: true });
+  const network = selectOf([
+    { value: 'tcp', label: 'TCP' }, { value: 'ws', label: 'WebSocket' },
+    { value: 'xhttp', label: 'XHTTP' }
+  ], 'tcp');
+  const security = selectOf([{ value: 'tls', label: 'TLS' }, { value: 'none', label: t('None') }], 'tls');
+  formField(form, 'Stream', network);
+  formField(form, 'Security', security);
+  const warning = el('div', { class: 'field full hint', text: 'VLESS without TLS sends unencrypted traffic.' });
+  form.append(warning);
+  const managed = () => ['vless', 'vmess', 'trojan'].includes(protocol.value);
+  const sync = () => {
+    network.parentElement.hidden = security.parentElement.hidden = !managed();
+    security.options[1].disabled = protocol.value === 'trojan';
+    if (protocol.value === 'trojan') security.value = 'tls';
+    warning.hidden = protocol.value !== 'vless' || security.value !== 'none';
+  };
+  protocol.onchange = security.onchange = sync;
+  sync();
   form.append(el('div', { class: 'field full' }, [
     el('button', { type: 'button', class: 'btn ghost', text: 'Configure a custom outbound',
       onclick: () => { dismiss.close(); outboundForm(null, { node: n, options, inboundId: pick.value }); } })
@@ -5919,19 +5940,20 @@ function nodeOutboundDialog(n, data, refresh) {
       label: 'Test and apply', kind: 'primary',
       onClick: async (close) => {
         if (busy) return;
-        busy = pick.disabled = protocol.disabled = true;
+        busy = pick.disabled = network.disabled = security.disabled = protocol.disabled = true;
         const button = dismiss.box.querySelector('button.primary');
         button.disabled = true;
         button.textContent = t('Checking…');
         try {
           const out = await api.post(`/nodes/${n.id}/outbound`, {
-            inboundId: pick.value || undefined, autoProtocol: protocol.value || undefined
+            inboundId: pick.value || undefined, autoProtocol: protocol.value || undefined,
+            ...(managed() ? { network: network.value, security: security.value } : {})
           });
           close();
           toast(out.rule ? `${t('Done')}: ${out.rule.name}` : `${t('Outbound ready')}: ${out.outbound.tag}`);
           render();
         } catch (err) {
-          busy = pick.disabled = protocol.disabled = button.disabled = false;
+          busy = pick.disabled = network.disabled = security.disabled = protocol.disabled = button.disabled = false;
           button.textContent = t('Test and apply');
           toast(err.message, 'err');
         }

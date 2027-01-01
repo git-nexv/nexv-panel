@@ -482,7 +482,10 @@ function outboundStream(out) {
       fingerprint: out.fingerprint || 'chrome'
     };
     // newer Xray refuses allowInsecure: true (it wants pcs/vcn instead), so send it only when asked
-    if (out.allowInsecure) s.tlsSettings.allowInsecure = true;
+    if (out.nodeCertificate) {
+      s.tlsSettings.disableSystemRoot = true;
+      s.tlsSettings.certificates = [{ usage: 'verify', certificate: out.nodeCertificate.trim().split('\n') }];
+    } else if (out.allowInsecure) s.tlsSettings.allowInsecure = true;
     if (out.alpn && out.alpn.length) s.tlsSettings.alpn = out.alpn;
     if (out.pinnedPeerCertSha256 && out.pinnedPeerCertSha256.length) {
       // Xray reads this as one string of hex hashes, comma separated
@@ -637,6 +640,7 @@ function renderOutbound(out) {
           address: (out.wgAddress && out.wgAddress.length) ? out.wgAddress : ['10.0.0.2/32'],
           mtu: Number(out.wgMtu || 1420),
           peers: [{
+            keepAlive: 25,
             publicKey: out.wgPeerPublicKey || '',
             endpoint: host && port ? `${host}:${port}` : '',
             allowedIPs: ['0.0.0.0/0', '::/0'],

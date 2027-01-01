@@ -3546,6 +3546,10 @@ router.post('/outbounds/test', async (req, res) => {
   const draft = stored || normalizeOutbound(body, null);
   if (!draft.protocol) return bad(res, 'nothing to test');
 
+  if (draft.protocol === 'wireguard' && db.data.outbounds.some(o =>
+    o.enable && o.protocol === 'wireguard' && o.wgPrivateKey === draft.wgPrivateKey)) {
+    return bad(res, 'Test through the routed inbound to avoid interrupting the active WireGuard peer.');
+  }
   const rendered = xray.outboundConfig(draft);
   if (!rendered) return bad(res, `the panel cannot build a ${draft.protocol} outbound`);
 
@@ -4386,7 +4390,8 @@ async function applyNodeOutbound(req, res, cleanup) {
   const custom = req.body?.custom;
   let draft;
   const protocol = req.body?.autoProtocol;
-  if (protocol && (custom !== undefined || !['wireguard', 'shadowsocks'].includes(protocol))) {
+  const managed = ['vless', 'vmess', 'trojan'].includes(protocol);
+  if (protocol && (custom !== undefined || !managed && !['wireguard', 'shadowsocks'].includes(protocol))) {
     return bad(res, 'Invalid outbound settings');
   }
   let reuse;
@@ -4405,7 +4410,7 @@ async function applyNodeOutbound(req, res, cleanup) {
       try {
         let { data } = await send(false);
         if (!data.ok && data.error === 'unknown action') {
-          const problem = await nodesLib.ensureWireGuardAgent(node);
+          const problem = await nodesLib.ensureAgent(node);
           if (problem) return bad(res, problem);
           ({ data } = await send(false));
         }
@@ -4423,16 +4428,51 @@ async function applyNodeOutbound(req, res, cleanup) {
       } catch (_) {
         return bad(res, 'The node did not answer the WireGuard setup request');
       }
+    } else if (managed) {
+      const { network, security } = req.body;
+      if (!['tcp', 'ws', 'xhttp'].includes(network) || !['tls', 'none'].includes(security) ||
+          (protocol === 'trojan' && security !== 'tls')) return bad(res, 'Invalid outbound settings');
+      const send = remove => nodesLib.request(node, 'POST', '/action/profile', {
+        timeout: 30000, body: { protocol, network, security, remove }
+      });
+      try {
+        let { data } = await send();
+        if (data.error === 'unknown action') {
+          const problem = await nodesLib.ensureAgent(node, '1.4.0');
+          if (problem) return bad(res, problem);
+          ({ data } = await send());
+        }
+        if (!data.ok || !Number.isInteger(data.port) || data.port < 1 || data.port > 65535 ||
+            !/^[a-f0-9-]{36}$/.test(data.credential) || !/^\/[a-f0-9]{32}$/.test(data.path)) {
+          return bad(res, 'Could not start the node listener. Check agent 1.4.0, Xray and OpenSSL.');
+        }
+        if (data.created) cleanup.remote = () => send(data.credential);
+        settings = { protocol, network, security, address: host, port: data.port, enable: true,
+          wsPath: data.path, [protocol === 'trojan' ? 'password' : 'uuid']: data.credential };
+        if (security === 'tls') {
+          const cert = new crypto.X509Certificate(data.certificate);
+          if (!cert.checkHost('nexv-node.internal')) return bad(res, 'Invalid node certificate');
+          settings.nodeCertificate = cert.toString();
+          settings.sni = 'nexv-node.internal';
+        }
+      } catch (_) {
+        return bad(res, 'Could not verify the node listener or its certificate.');
+      }
     } else {
       settings = nodesLib.outboundDraft(node, nextNodeTag(node));
     }
     reuse = d.outbounds.find(o => o.enable && o.protocol === protocol && o.address === host &&
-      o.port === settings.port && (protocol === 'wireguard'
+      o.port === settings.port && (managed
+        ? o.network === settings.network && o.security === settings.security && o.wsPath === settings.wsPath &&
+          o.nodeCertificate === settings.nodeCertificate && (protocol === 'trojan'
+            ? o.password === settings.password : o.uuid === settings.uuid)
+        : protocol === 'wireguard'
         ? o.wgPrivateKey === settings.wgPrivateKey && o.wgPeerPublicKey === settings.wgPeerPublicKey
         : o.password === settings.password && o.method === settings.method));
     // A second process with the same live WireGuard identity would move its endpoint.
     if (!reuse || protocol !== 'wireguard' || cleanup.remote) {
       draft = normalizeOutbound({ ...settings, tag: nextNodeTag(node) }, null);
+      if (settings.nodeCertificate) draft.nodeCertificate = settings.nodeCertificate;
       const problem = validateOutbound(draft, null);
       if (problem) return bad(res, problem);
       const result = await probe.testOutbound(xray.outboundConfig(draft),

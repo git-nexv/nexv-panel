@@ -104,6 +104,13 @@ case "${1:-help}" in
       wg_port=$(cat "$DIR/wireguard.json.ufw")
       if [[ $wg_port =~ ^[0-9]+$ ]]; then ufw delete allow "$wg_port/udp" || true; fi
     fi
+    if command -v ufw >/dev/null 2>&1; then
+      for marker in "$DIR"/profiles/*/ufw; do
+        [[ -f $marker ]] || continue
+        tcp_port=$(cat "$marker")
+        if [[ $tcp_port =~ ^[0-9]+$ ]]; then ufw delete allow "$tcp_port/tcp" || true; fi
+      done
+    fi
     # Xray itself stays if something else on this server uses it
     if [[ -f $DIR/installed-xray ]] && ! systemctl is-active --quiet xray 2>/dev/null; then rm -f /usr/local/bin/xray; fi
     rm -rf "$DIR" /opt/nexv-node /usr/local/bin/nexv-node

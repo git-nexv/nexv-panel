@@ -401,14 +401,14 @@ async function updateAgentIfOld(node, reported, manual = false) {
   return task;
 }
 
-async function ensureWireGuardAgent(node) {
+async function ensureAgent(node, minimum = '1.3.0') {
   const ping = async () => {
     const { data } = await module.exports.request(node, 'GET', '/ping', { timeout: 3000 });
     return /^\d+\.\d+\.\d+$/.test(data.agent) ? data.agent : null;
   };
   const version = await ping();
   if (!version || older(version, '1.1.0')) return 'This node requires a manual agent upgrade.';
-  if (!older(version, '1.3.0')) return null;
+  if (!older(version, minimum)) return null;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       await updateAgentIfOld(node, version, true);
@@ -421,7 +421,7 @@ async function ensureWireGuardAgent(node) {
       // The node may have installed the file before the response was lost.
       await new Promise(resolve => setTimeout(resolve, 3500));
       const active = await ping().catch(() => null);
-      if (active && !older(active, '1.3.0')) return null;
+      if (active && !older(active, minimum)) return null;
       if (attempt || !active || byId(node.id) !== node) {
         return 'Agent upload failed. Run the agent repair script on the node.';
       }
@@ -431,7 +431,7 @@ async function ensureWireGuardAgent(node) {
   for (let i = 0; i < 8; i++) {
     await new Promise(resolve => setTimeout(resolve, 1000));
     const active = await ping().catch(() => null);
-    if (active && !older(active, '1.3.0')) return null;
+    if (active && !older(active, minimum)) return null;
   }
   return 'The updated node agent did not start. Check the nexv-node service.';
 }
@@ -478,5 +478,5 @@ function watch(tell) {
 module.exports = {
   nodes, byId, parseCode, request, view, add, refresh, action, outboundDraft, remove,
   installOverSsh, watch, ACTIONS, SCRIPT, AGENT,
-  bundledAgent, older, ensureWireGuardAgent
+  bundledAgent, older, ensureAgent
 };

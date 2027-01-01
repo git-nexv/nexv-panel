@@ -462,10 +462,14 @@ command and restarts the service. Your data file is untouched.
 
 MIT
 
-### Automatic WireGuard outbound
+### Automatic node outbounds
 
 In Servers, choose Use as outbound, select the inbound to route, choose WireGuard and press Test and apply.
-Leaving the inbound empty creates only the outbound. Shadowsocks is also automatic. Other protocols remain under Configure a custom outbound.
+Leaving the inbound empty creates only the outbound. Shadowsocks is also automatic. With agent 1.4.0, VLESS, VMess and Trojan support TCP, WebSocket and XHTTP. TLS is the default and required for Trojan. VLESS without TLS provides no encryption. The agent generates credentials, a path, a TCP port and a dedicated TLS certificate valid for 825 days. The panel trusts that certificate for the generated outbound. Keep the node clock accurate. Plan certificate replacement before expiry.
+
+Each combination keeps a separate supervised process and port, reused across inbounds. Removing a routing rule leaves the listener available. Provider firewalls must permit the selected port. Agent updates can briefly interrupt managed connections. Other protocols remain under Configure a custom outbound.
+
+WireGuard sends keepalives every 25 seconds. Test active WireGuard routes from their inbound because a second test process with the same key can take over the live endpoint.
 
 The panel provisions one Xray WireGuard peer per managed IPv4 node using agent 1.3.0 or later.
 Compatible agents update during polling. If the node does not recognize WireGuard, the panel also requests an upgrade on demand and checks the running version before retrying. Agents older than 1.1.0 require a manual upgrade. The agent runs a separate supervised Xray process and opens its UDP port if UFW is active.

@@ -26,7 +26,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 CONF_PATH = os.environ.get('NEXV_NODE_CONF', '/etc/nexv-node/agent.json')
-VERSION = '1.3.0'
+VERSION = '1.4.0'
 STARTED = time.time()
 
 
@@ -321,7 +321,123 @@ def supervise_wg():
         time.sleep(10)
 
 
+# Managed TCP listeners are independent so provisioning cannot restart a live exit.
+PROFILE_DIR = os.path.join(os.path.dirname(CONF_PATH), 'profiles')
+profile_lock = threading.Lock()
+processes = {}
+
+
+def start_profile(folder):
+    proc = processes.get(folder)
+    if proc is None or proc.poll() is not None:
+        proc = subprocess.Popen([XRAY_BIN, 'run', '-c', os.path.join(folder, 'config.json')],
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        processes[folder] = proc
+        time.sleep(0.4)
+    return proc.poll() is None
+
+
+def remove_profile(folder):
+    marker = os.path.join(folder, 'ufw')
+    if os.path.isfile(marker):
+        with open(marker) as fh:
+            port = int(fh.read())
+        if run(['ufw', 'delete', 'allow', str(port) + '/tcp'])[0]:
+            raise RuntimeError()
+        os.unlink(marker)
+    proc = processes.pop(folder, None)
+    if proc and proc.poll() is None:
+        proc.terminate()
+        proc.wait(timeout=5)
+    shutil.rmtree(folder)
+
+
+def build_profile(folder, protocol, network, security):
+    import uuid
+    with socket.socket() as sock:
+        sock.bind(('0.0.0.0', 0))
+        port = sock.getsockname()[1]
+    user = {'password' if protocol == 'trojan' else 'id': str(uuid.uuid4())}
+    settings = {'clients': [user]}
+    if protocol == 'vless':
+        settings['decryption'] = 'none'
+    stream = {'network': network, 'security': security}
+    path = '/' + uuid.uuid4().hex
+    if network != 'tcp':
+        stream[network + 'Settings'] = {'path': path}
+    details = {'port': port, 'credential': next(iter(user.values())), 'path': path}
+    if security == 'tls':
+        cert = os.path.join(folder, 'cert.pem')
+        key = os.path.join(folder, 'key.pem')
+        if run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '825',
+                '-subj', '/CN=nexv-node.internal', '-addext', 'subjectAltName=DNS:nexv-node.internal',
+                '-keyout', key, '-out', cert])[0]:
+            raise RuntimeError()
+        stream['tlsSettings'] = {'certificates': [{'certificateFile': cert, 'keyFile': key}]}
+        with open(cert) as fh:
+            details['certificate'] = fh.read()
+    inbound = {'listen': '0.0.0.0', 'port': port, 'protocol': protocol,
+               'settings': settings, 'streamSettings': stream}
+    with open(os.path.join(folder, 'config.json'), 'w') as fh:
+        json.dump({'inbounds': [inbound], 'outbounds': [{'protocol': 'freedom'}]}, fh)
+    if not start_profile(folder):
+        raise RuntimeError()
+    if shutil.which('ufw') and 'Status: active' in run(['ufw', 'status'])[1]:
+        code, output = run(['ufw', 'allow', str(port) + '/tcp'])
+        if code:
+            raise RuntimeError()
+        if 'Skipping' not in output:
+            with open(os.path.join(folder, 'ufw'), 'w') as fh:
+                fh.write(str(port))
+    with open(os.path.join(folder, 'details.json'), 'w') as fh:
+        json.dump(details, fh)
+    return details
+
+
+def profile(body):
+    protocol, network, security = (body.get(k) for k in ('protocol', 'network', 'security'))
+    if (protocol not in ('vless', 'vmess', 'trojan') or network not in ('tcp', 'ws', 'xhttp')
+            or security not in ('tls', 'none') or (protocol == 'trojan' and security != 'tls')):
+        return {'ok': False}
+    folder = os.path.join(PROFILE_DIR, '-'.join((protocol, network, security)))
+    with profile_lock:
+        if os.path.isdir(folder):
+            with open(os.path.join(folder, 'details.json')) as fh:
+                details = json.load(fh)
+            if body.get('remove'):
+                if body.get('remove') != details['credential']:
+                    return {'ok': False}
+                remove_profile(folder)
+                return {'ok': True}
+            return dict(details, ok=start_profile(folder))
+        if body.get('remove'):
+            return {'ok': True}
+        os.makedirs(folder, mode=0o700)
+        try:
+            return dict(build_profile(folder, protocol, network, security), ok=True, created=True)
+        except Exception:
+            remove_profile(folder)
+            raise
+
+
+def supervise_profiles():
+    while True:
+        with profile_lock:
+            for folder, _, files in os.walk(PROFILE_DIR):
+                if 'details.json' in files:
+                    try:
+                        start_profile(folder)
+                    except OSError:
+                        pass
+        time.sleep(5)
+
+
 def act(name, body=None):
+    if name == 'profile':
+        try:
+            return profile(body or {})
+        except Exception:
+            return {'ok': False, 'error': 'Node listener setup failed'}
     if name == 'wireguard':
         try:
             return wireguard(body or {})
@@ -342,6 +458,10 @@ def act(name, body=None):
         later(['systemctl', 'reboot'])
         return {'ok': True}
     if name == 'uninstall':
+        with profile_lock:
+            for folder, _, files in os.walk(PROFILE_DIR, topdown=False):
+                if 'details.json' in files:
+                    remove_profile(folder)
         with wg_lock:
             if os.path.exists(WG_FILE):
                 with open(WG_FILE, encoding='utf-8') as fh:
@@ -443,6 +563,7 @@ def main():
     ctx.load_cert_chain(CONF['cert'], CONF['key'])
     httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True, do_handshake_on_connect=False)
     threading.Thread(target=supervise_wg, daemon=True).start()
+    threading.Thread(target=supervise_profiles, daemon=True).start()
     httpd.serve_forever()
 
 
