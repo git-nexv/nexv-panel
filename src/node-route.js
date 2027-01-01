@@ -18,7 +18,8 @@ function canRoute(inbound) {
 
 function routeInbound(rules, tag, exit, makeRule) {
   const tags = rule => String(rule.inboundTag || '').split(/[\s,]+/).filter(Boolean);
-  const matches = rules.filter(rule => tags(rule).includes(tag) &&
+  const matches = rules.filter(rule => (tags(rule).includes(tag) ||
+    (!tags(rule).length && rule.network && rule.outboundTag === 'direct')) &&
     ['', 'tcp,udp', 'udp,tcp'].includes(String(rule.network || '').replace(/\s/g, '')) &&
     !['domain', 'ip', 'port', 'protocol', 'source', 'sourcePort', 'user']
       .some(key => String(rule[key] || '').trim()));

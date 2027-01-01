@@ -143,12 +143,13 @@ test('lost upgrade response checks the live agent before uploading again', async
   assert.equal(uploads, 1);
 });
 
-test('managed VMess uses only the selected transport and reuses matching settings', async t => {
+test('managed VLESS uses only the selected transport and reuses matching settings', async t => {
+  db.data.nodes[0].host = '127.0.0.1';
   const credential = require('crypto').randomUUID();
   t.mock.method(nodes, 'request', async () => ({ data: {
     ok: true, port: 34567, credential, path: '/' + 'a'.repeat(32)
   } }));
-  const body = { inboundId: 'in', autoProtocol: 'vmess', security: 'none', network: 'xhttp' };
+  const body = { inboundId: 'in', autoProtocol: 'vless', security: 'none', network: 'xhttp' };
   const res = await submit(body);
   assert.equal(res.statusCode, 200);
   assert.equal(db.data.outbounds[0].uuid, credential);
@@ -177,7 +178,7 @@ test('managed TLS uses the generated certificate and rolls back on probe failure
     ok: true, port: 34567, credential, path: '/' + 'b'.repeat(32), certificate, created: true
   } }));
   probe.testOutbound.mock.mockImplementationOnce(async () => ({ ok: false }));
-  const res = await submit({ inboundId: 'in', autoProtocol: 'trojan', security: 'tls', network: 'ws' });
+  const res = await submit({ inboundId: 'in', autoProtocol: 'vless', security: 'tls', network: 'ws' });
   assert.equal(res.statusCode, 400);
   const tls = probe.testOutbound.mock.calls[0].arguments[0].streamSettings.tlsSettings;
   assert.equal(tls.disableSystemRoot, true);
@@ -279,32 +280,32 @@ test('HTTP proxy TLS uses HTTP/1.1 by default and respects explicit ALPN', () =>
   assert.equal(alpn({ protocol: 'vless' }), undefined);
 });
 
-test('automatic setup leaves the route unchanged if both exits fail', async t => {
-  const credential = require('node:crypto').randomUUID();
-  const certificate = require('node:child_process').execFileSync('openssl', ['req', '-x509', '-newkey',
-    'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-nodes', '-keyout', '/dev/null',
-    '-subj', '/CN=nexv-node.internal'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
-  const calls = [];
-  t.mock.method(nodes, 'request', async (_, method, path, { body }) => {
-    calls.push([path, !!body.remove]);
-    return { data: { ok: true, port: 34567, credential, path: '/' + 'b'.repeat(32), certificate, created: true } };
-  });
-  const previous = structuredClone(db.data.routing);
-  probe.testOutbound.mock.mockImplementation(async () => ({ ok: false, stage: 'exit' }));
-  assert.equal((await submit({ autoProtocol: 'auto', inboundId: 'in' })).statusCode, 400);
-  assert.deepEqual(calls, [
-    ['/action/wireguard', false], ['/action/wireguard', true],
-    ['/action/profile', false], ['/action/profile', true]
-  ]);
-  assert.equal(xray.apply.mock.callCount(), 0);
-  assert.deepEqual(db.data.routing, previous);
-  assert.equal(db.data.outbounds.length, 0);
+test('removed protocols are rejected before provisioning', async t => {
+  t.mock.method(nodes, 'request', async () => { throw new Error(); });
+  for (const autoProtocol of ['auto','vmess','trojan','http','socks']) {
+    assert.equal((await submit({ autoProtocol, network: 'tcp', security: 'tls' })).statusCode, 400);
+  }
+  assert.equal(nodes.request.mock.callCount(), 0);
 });
 
-test('automatic setup stops on an inbound error and preserves existing listeners', async t => {
-  t.mock.method(nodes, 'request', async () => ({ data: { ok: true, port: 54321, created: false } }));
-  probe.testOutbound.mock.mockImplementation(async () => ({ ok: false, stage: 'inbound' }));
-  assert.equal((await submit({ autoProtocol: 'auto', inboundId: 'in' })).statusCode, 400);
-  assert.equal(nodes.request.mock.callCount(), 1);
-  assert.equal(xray.apply.mock.callCount(), 0);
+test('a global direct fallback cannot swallow the selected inbound', async () => {
+  const fallback = { network: 'tcp,udp', outboundTag: 'direct', enable: true };
+  db.data.routing = [fallback];
+  const saved = await submit({ autoProtocol: 'shadowsocks', inboundId: 'in' });
+  assert.equal(db.data.routing[0].outboundTag, saved.body.outbound.tag);
+  assert.equal(db.data.routing[1], fallback);
+});
+
+test('saved Shadowsocks test catches a stopped inbound and probes the selected entry when live', async t => {
+  await submit({ autoProtocol: 'shadowsocks', inboundId: 'in' });
+  const entry = db.data.inbounds[0];
+  const route = router.stack.find(s => s.route?.path === '/outbounds/test').route.stack.at(-1).handle;
+  const req = { body: { id: db.data.outbounds[0].id } };
+  const res = { json(value) { this.body = value; } };
+  t.mock.method(probe, 'listenerReady', async () => false);
+  await route(req, res);
+  assert.equal(res.body.ok, false);
+  probe.listenerReady.mock.mockImplementation(async () => true);
+  await route(req, res);
+  assert.equal(probe.testOutbound.mock.calls.at(-1).arguments[2], entry);
 });

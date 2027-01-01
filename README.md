@@ -146,7 +146,7 @@ just to translate eight labels.)
   so no per-site traffic figure exists to show.
 - **Outbounds** — where traffic leaves: direct, blocked, or another server.
   - **Chain to another server**: paste a config link the far server hands its
-    clients (vless/vmess/trojan/ss, or an outbound as JSON) and every field is
+    clients (vless/ss, or an outbound as JSON) and every field is
     read from it, including the REALITY public key and short id.
   - **Test**: the panel starts a throwaway Xray carrying only that outbound and
     fetches one URL through it, so the number you get is a real round trip
@@ -196,8 +196,7 @@ just to translate eight labels.)
 **Inbounds:** VLESS, VMess, Trojan, Shadowsocks, SOCKS5, HTTP, Dokodemo-door,
 WireGuard.
 
-**Outbounds:** Freedom, Blackhole, DNS, VLESS, VMess, Trojan, Shadowsocks,
-SOCKS5, HTTP, WireGuard.
+**New outbounds** support Shadowsocks, WireGuard and VLESS. Existing configurations and built-in direct and blocked routes remain available.
 
 **Transports:** TCP, WebSocket, gRPC, HTTPUpgrade, XHTTP, mKCP — with TLS or
 REALITY where the protocol supports it.
@@ -303,10 +302,9 @@ itself (servers installed with the very first agent need the install command
 run once more).
 
 In **Servers → Use as outbound** (or **Send an inbound through it**),
-select a protocol and optionally an enabled inbound. **Configure a custom
-outbound** uses an existing listener on the selected host. Match the remote
-protocol, stream, security, port and credentials. A TCP HTTP proxy over TLS
-defaults to HTTP/1.1 unless you set ALPN explicitly.
+select a protocol and optionally an enabled inbound. Use **Outbounds → New outbound** for manual settings. A saved outbound
+with one explicitly routed, supported inbound also checks its local TCP listener
+and tests a private copy of that inbound. The result indicates when only the exit was tested.
 
 **Test and apply** checks connectivity through the actual outbound before
 saving, including when reusing an existing configuration. A second WireGuard
@@ -476,15 +474,9 @@ command and restarts the service. Your data file is untouched.
 ## Automatic node outbounds
 
 In Servers, choose Use as outbound, select the inbound to route and press Test and apply.
-Automatic mode defaults to WireGuard for new links. If the exit connectivity
-check fails, the panel cleans up the newly created listener and tests VLESS
-over TCP with TLS on the same node. Only a successful candidate is applied.
-An inbound error or a local Xray startup error stops setup. Existing links
-stay preselected. Selecting a specific protocol disables automatic fallback.
-This check runs during setup only. It does not monitor live traffic.
-Leaving the inbound empty creates only the outbound. Shadowsocks is also automatic. With agent 1.4.0, VLESS, VMess and Trojan support TCP, WebSocket and XHTTP. TLS is the default and required for Trojan. VLESS without TLS provides no encryption. The agent generates credentials, a path, a TCP port and a dedicated TLS certificate valid for 825 days. The panel trusts that certificate for the generated outbound. Keep the node clock accurate. Plan certificate replacement before expiry.
+Shadowsocks is the default. WireGuard and VLESS are explicit choices. Leaving the inbound empty creates only the outbound. With agent 1.4.0, VLESS supports TCP, WebSocket and XHTTP. Use TLS for public destinations. The agent generates credentials, a path, a TCP port and a dedicated TLS certificate valid for 825 days. The panel trusts that certificate for the generated outbound. Keep the node clock accurate. Plan certificate replacement before expiry.
 
-Each combination keeps a separate supervised process and port, reused across inbounds. Removing a routing rule leaves the listener available. Provider firewalls must permit the selected port. Agent updates can briefly interrupt managed connections. Other protocols remain under Configure a custom outbound.
+Each combination keeps a separate supervised process and port, reused across inbounds. Removing a routing rule leaves the listener available. Provider firewalls must permit the selected port. Agent updates can briefly interrupt managed connections.
 
 WireGuard sends keepalives every 25 seconds. Test active WireGuard routes from their inbound because a second test process with the same key can take over the live endpoint.
 
@@ -511,8 +503,8 @@ The suite starts temporary loopback listeners, including the panel's Xray API
 port 62789, and uses a private data directory. It exercises the Servers handler,
 the TLS node agent and the generated Xray configuration with a VLESS/XHTTP/TLS
 client. The test node forwards requests to a local fixture that returns a
-unique response. The suite covers all 17 managed combinations and eight custom
-configurations across six protocols. It does not test the provider network or
+unique response. The suite covers eight managed combinations and two custom
+configurations across three protocols. It does not test the provider network or
 change system services or firewall rules.
 
 ## License

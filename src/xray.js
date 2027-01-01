@@ -572,7 +572,7 @@ function outboundProblem(out) {
   if ((out.security || 'none') !== 'none') return null;
   if (out.protocol === 'vless' && out.vlessEncryption && out.vlessEncryption !== 'none') return null;
   if (!publicAddress(out.address) || !requiresOutboundSecurity()) return null;
-  return `The installed Xray refuses ${out.protocol === 'vless' ? 'VLESS' : 'Trojan'} without TLS or REALITY to a public server. Use TLS, or VMess/Shadowsocks/WireGuard.`;
+  return `The installed Xray refuses ${out.protocol === 'vless' ? 'VLESS' : 'Trojan'} without TLS or REALITY to a public server. Use TLS, or Shadowsocks/WireGuard.`;
 }
 
 function outboundConfig(out) {

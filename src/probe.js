@@ -250,4 +250,12 @@ async function testOutbound(outbound, peer, inbound) {
   }
 }
 
-module.exports = { testOutbound };
+async function listenerReady(entry) {
+  if (!entry || !['vless', 'trojan', 'vmess'].includes(entry.protocol) ||
+      !['tcp', 'ws', 'xhttp', 'httpupgrade'].includes(entry.network || 'tcp')) return true;
+  const listen = entry.listen || '0.0.0.0';
+  if (!['0.0.0.0', '::', '127.0.0.1', '::1'].includes(listen)) return true;
+  return reachable(listen.includes(':') ? '::1' : '127.0.0.1', Number(entry.port), 1500);
+}
+
+module.exports = { testOutbound, listenerReady };

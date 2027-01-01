@@ -2028,7 +2028,7 @@ function portConflict(port, listen, selfId, mine) {
 
 router.get('/protocols', (req, res) => res.json({
   inbound: xray.INBOUND_PROTOCOLS,
-  outbound: xray.OUTBOUND_PROTOCOLS,
+  outbound: EXIT_PROTOCOLS,
   withClients: xray.CLIENT_PROTOCOLS,
   withLinks: xray.LINK_PROTOCOLS
 }));
@@ -3433,6 +3433,9 @@ function listOf(value, fallback) {
   return fallback ?? [];
 }
 
+const EXIT_PROTOCOLS = ['shadowsocks', 'wireguard', 'vless'];
+const EXIT_ERROR = 'Choose Shadowsocks, WireGuard or VLESS.';
+
 function normalizeOutbound(body, existing) {
   return Object.assign({}, existing || {}, {
     tag: String(body.tag ?? existing?.tag ?? '').trim(),
@@ -3495,6 +3498,8 @@ function validateOutbound(out, selfId) {
   if (db.data.outbounds.some((o) => o.id !== selfId && o.tag === out.tag)) {
     return `an outbound tagged "${out.tag}" already exists`;
   }
+  if (!EXIT_PROTOCOLS.includes(out.protocol) &&
+      !db.data.outbounds.some(o => selfId && o.id === selfId && o.protocol === out.protocol)) return EXIT_ERROR;
   if (!xray.OUTBOUND_PROTOCOLS.includes(out.protocol)) return `unsupported protocol "${out.protocol}"`;
   const needsServer = ['vless', 'vmess', 'trojan', 'shadowsocks', 'socks', 'http', 'wireguard'];
   if (needsServer.includes(out.protocol)) {
@@ -3525,6 +3530,7 @@ router.post('/outbounds/import', (req, res) => {
   let parsed;
   try { parsed = parselink.parseShareLink(text); } catch (err) { return bad(res, err.message); }
 
+  if (!EXIT_PROTOCOLS.includes(parsed.protocol)) return bad(res, EXIT_ERROR);
   /* a tag from the link's own name, made safe and made unique */
   const base = (parsed.remark || `${parsed.protocol}-${parsed.address}`)
     .replace(/[^A-Za-z0-9_.-]+/g, '-')
@@ -3548,7 +3554,7 @@ router.post('/outbounds/test', async (req, res) => {
   const body = req.body || {};
   const stored = body.id ? (db.data.outbounds || []).find((o) => o.id === body.id) : null;
   const draft = stored || normalizeOutbound(body, null);
-  if (!draft.protocol) return bad(res, 'nothing to test');
+  if (!stored && !EXIT_PROTOCOLS.includes(draft.protocol)) return bad(res, EXIT_ERROR);
 
   if (draft.protocol === 'wireguard' && db.data.outbounds.some(o =>
     o.enable && o.protocol === 'wireguard' && o.wgPrivateKey === draft.wgPrivateKey)) {
@@ -3559,7 +3565,14 @@ router.post('/outbounds/test', async (req, res) => {
   const rendered = xray.outboundConfig(draft);
   if (!rendered) return bad(res, `the panel cannot build a ${draft.protocol} outbound`);
 
-  const result = await probe.testOutbound(rendered, { address: draft.address, port: draft.port });
+  const routes = stored ? db.data.routing.filter(r => r.enable !== false && r.outboundTag === stored.tag) : [];
+  const entries = db.data.inbounds.filter(i => nodeRoute.canRoute(i) &&
+    routes.some(r => String(r.inboundTag || '').split(/[\s,]+/).includes(i.tag)));
+  const entry = entries.length === 1 ? entries[0] : null;
+  if (!(await probe.listenerReady(entry))) {
+    return res.json({ ok: false, error: 'The routed inbound is not accepting TCP connections on port ' + entry.port });
+  }
+  const result = await probe.testOutbound(rendered, { address: draft.address, port: draft.port }, entry);
   if (result.ok) logEvent('outbound', `tested ${draft.tag}: ${result.ms} ms`);
   res.json(result);
 });
@@ -4390,7 +4403,7 @@ function nextNodeTag(node) {
   return tag;
 }
 
-async function applyNodeOutbound(req, res, cleanup, fallback = false) {
+async function applyNodeOutbound(req, res, cleanup) {
   const d = db.data;
   const node = nodesLib.byId(req.params.id);
   if (!node) return bad(res, 'not found', 404);
@@ -4402,10 +4415,9 @@ async function applyNodeOutbound(req, res, cleanup, fallback = false) {
   }
   const custom = req.body?.custom;
   let draft;
-  const automatic = req.body?.autoProtocol === 'auto';
-  const protocol = automatic ? (fallback ? 'vless' : 'wireguard') : req.body?.autoProtocol;
-  const managed = ['vless', 'vmess', 'trojan'].includes(protocol);
-  if (protocol && (custom !== undefined || !managed && !['wireguard', 'shadowsocks'].includes(protocol))) {
+  const protocol = req.body?.autoProtocol;
+  const managed = protocol === 'vless';
+  if (protocol && (custom !== undefined || !EXIT_PROTOCOLS.includes(protocol))) {
     return bad(res, 'Invalid outbound settings');
   }
   let reuse;
@@ -4443,9 +4455,8 @@ async function applyNodeOutbound(req, res, cleanup, fallback = false) {
         return bad(res, 'The node did not answer the WireGuard setup request');
       }
     } else if (managed) {
-      const { network, security } = fallback ? { network: 'tcp', security: 'tls' } : req.body;
-      if (!['tcp', 'ws', 'xhttp'].includes(network) || !['tls', 'none'].includes(security) ||
-          (protocol === 'trojan' && security !== 'tls')) return bad(res, 'Invalid outbound settings');
+      const { network, security } = req.body;
+      if (!['tcp', 'ws', 'xhttp'].includes(network) || !['tls', 'none'].includes(security)) return bad(res, 'Invalid outbound settings');
       const refused = security === 'none' && xray.outboundProblem({ protocol, security, address: host });
       if (refused) return bad(res, refused);
       const send = remove => nodesLib.request(node, 'POST', '/action/profile', {
@@ -4464,7 +4475,7 @@ async function applyNodeOutbound(req, res, cleanup, fallback = false) {
         }
         if (data.created) cleanup.remote = () => send(data.credential);
         settings = { protocol, network, security, address: host, port: data.port, enable: true,
-          wsPath: data.path, [protocol === 'trojan' ? 'password' : 'uuid']: data.credential };
+          wsPath: data.path, uuid: data.credential };
         if (security === 'tls') {
           const cert = new crypto.X509Certificate(data.certificate);
           if (!cert.checkHost('nexv-node.internal')) return bad(res, 'Invalid node certificate');
@@ -4481,7 +4492,7 @@ async function applyNodeOutbound(req, res, cleanup, fallback = false) {
     if (settings.nodeCertificate) draft.nodeCertificate = settings.nodeCertificate;
     reuse = d.outbounds.find(o => nodeRoute.sameExit(o, draft));
   } else if (custom !== undefined) {
-    if (!custom || !['vless', 'vmess', 'trojan', 'shadowsocks', 'socks', 'http'].includes(custom.protocol)
+    if (!custom || !['vless', 'shadowsocks'].includes(custom.protocol)
         || !['tcp', 'ws', 'grpc', 'httpupgrade', 'xhttp', 'kcp'].includes(custom.network)
         || !['none', 'tls', 'reality'].includes(custom.security)
         || !Number.isInteger(custom.port)) return bad(res, 'Invalid outbound settings');
@@ -4508,20 +4519,6 @@ async function applyNodeOutbound(req, res, cleanup, fallback = false) {
   if (!activePeer) {
     check = await probe.testOutbound(xray.outboundConfig(candidate),
       isWireGuard ? null : { address: host, port: candidate.port }, inb);
-    // Only switch transports after an exit failure. A client-side TLS
-    // problem or a failed local Xray startup cannot be fixed by changing exits.
-    if (!check.ok && automatic && isWireGuard && check.stage === 'exit') {
-      if (cleanup.remote) {
-        const removed = await cleanup.remote().catch(() => null);
-        if (!removed?.data?.ok) return bad(res, 'Could not clean up the temporary WireGuard listener. Route unchanged.');
-        cleanup.remote = null;
-      }
-      if (nodesLib.byId(node.id) !== node || node.host !== host ||
-          (inb && !d.inbounds.includes(inb))) {
-        return bad(res, 'Server or inbound changed during test. Refresh and retry.', 409);
-      }
-      return applyNodeOutbound(req, res, cleanup, true);
-    }
     if (!check.ok) return bad(res, check.error || 'Outbound test failed');
   }
   if (nodesLib.byId(node.id) !== node || node.host !== host || (inb && !d.inbounds.includes(inb)) ||
