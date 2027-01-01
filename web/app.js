@@ -5591,7 +5591,7 @@ function testKeyFor(out) {
 function importOutbound() {
   const area = el('textarea', {
     style: 'min-height:120px',
-    placeholder: 'vless://… or ss://…, or an outbound in JSON'
+    placeholder: 'vless://… or vmess://… or trojan://… or ss://…, or an outbound in JSON'
   });
   const status = el('div', { class: 'hint', style: 'margin-top:10px' });
 
@@ -5621,6 +5621,7 @@ function importOutbound() {
 }
 
 async function renderOutbounds(view) {
+  await loadProtocols();
   view.append(el('div', { class: 'between', style: 'margin-bottom:16px' }, [
     el('div', { class: 'muted', text: 'Where traffic leaves the server. "direct" and "blocked" are always available.' }),
     el('div', { class: 'row' }, [
@@ -5632,7 +5633,6 @@ async function renderOutbounds(view) {
   wrap.innerHTML = '<div class="empty"><div class="skeleton" style="height:120px"></div></div>';
   view.append(wrap);
 
-  await loadProtocols();
   state.outbounds = await api.get('/outbounds');
   state.settings = await api.get('/settings');
 
@@ -6007,8 +6007,7 @@ function removeNodeDialog(n, refresh) {
 function outboundForm(existing) {
   const v = existing || {};
   const form = el('div', { class: 'form-grid' });
-  const protocols = ['shadowsocks', 'wireguard', 'vless'];
-  if (v.id && !protocols.includes(v.protocol)) protocols.unshift(v.protocol);
+  const protocols = state.protocols.outbound;
 
   const input = (label, value, opts = {}) => {
     const control = opts.options
@@ -6088,7 +6087,8 @@ function outboundForm(existing) {
   const blackholeResponse = input('Blackhole response', v.blackholeResponse || 'none', {
     options: ['none', 'http']
   });
-  const wgPrivateKey = input('WireGuard private key', v.wgPrivateKey || '', { full: true });
+  const wgPrivateKey = input('WireGuard private key', v.wgPrivateKey || '', { full: true, type: 'password' });
+  const wgPreSharedKey = input('Pre-shared key (optional)', v.wgPreSharedKey || '', { full: true, type: 'password' });
   const wgPeerPublicKey = input('Peer public key', v.wgPeerPublicKey || '', { full: true });
   const wgAddress = input('Local addresses', (v.wgAddress || ['10.0.0.2/32']).join(','), { full: true });
   const wgMtu = input('MTU', v.wgMtu || 1420, { type: 'number' });
@@ -6111,7 +6111,7 @@ function outboundForm(existing) {
     reality: [fieldOf(realityPublicKey), fieldOf(realityShortId), fieldOf(realitySpiderX)],
     freedom: [fieldOf(domainStrategy)],
     blackhole: [fieldOf(blackholeResponse)],
-    wg: [fieldOf(wgPrivateKey), fieldOf(wgPeerPublicKey), fieldOf(wgAddress), fieldOf(wgMtu)]
+    wg: [fieldOf(wgPrivateKey), fieldOf(wgPreSharedKey), fieldOf(wgPeerPublicKey), fieldOf(wgAddress), fieldOf(wgMtu)]
   };
 
   const sync = () => {
@@ -6170,7 +6170,11 @@ function outboundForm(existing) {
     realitySpiderX: realitySpiderX.value.trim() || '/',
     domainStrategy: domainStrategy.value,
     blackholeResponse: blackholeResponse.value,
+    redirect: v.redirect || '',
+    encryption: v.encryption || 'auto',
+    uot: !!v.uot,
     wgPrivateKey: wgPrivateKey.value.trim(),
+    wgPreSharedKey: wgPreSharedKey.value.trim(),
     wgPeerPublicKey: wgPeerPublicKey.value.trim(),
     wgAddress: wgAddress.value,
     wgMtu: Number(wgMtu.value)

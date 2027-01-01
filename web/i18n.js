@@ -664,6 +664,8 @@ const FA = {
   'If the WireGuard exit test fails, the panel tests VLESS over TCP with TLS before saving.': 'اگر تست خروجی وایرگارد ناموفق باشد، پنل پیش از ذخیره، VLESS را با TCP و TLS تست می‌کند.',
   'Could not clean up the temporary WireGuard listener. Route unchanged.': 'پاک‌سازی اتصال موقت وایرگارد انجام نشد. مسیر تغییری نکرد.',
   'Enable the selected outbound first.': 'ابتدا خروجی انتخاب‌شده را فعال کنید.',
+  'Pre-shared key (optional)': 'کلید از پیش مشترک (اختیاری)',
+  'Unsupported outbound protocol': 'پروتکل خروجی پشتیبانی نمی‌شود',
   'Exit only': 'فقط خروجی',
   'Choose Shadowsocks, WireGuard or VLESS.': 'شدوساکس، وایرگارد یا VLESS را انتخاب کنید.',
   'Agent response time': 'زمان پاسخ عامل مدیریت سرور',

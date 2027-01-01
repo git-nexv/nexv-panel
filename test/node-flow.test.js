@@ -180,4 +180,20 @@ test('Servers: panel → TLS agent → Xray probe → routed VLESS/XHTTP/TLS cli
       }
     });
   }
+
+  const post = path => router.stack.find(s => s.route?.path === path && s.route.methods.post).route.stack.at(-1).handle;
+  for (const protocol of ['vmess', 'trojan', 'http', 'socks']) {
+    await t.test('manual Chain ' + protocol, async s => {
+      const draft = { protocol, address: host, port: await port(), network: 'tcp', security: 'tls',
+        sni: 'localhost', pinnedPeerCertSha256: [pin], uuid: randomUUID(), username: 'test', password: randomUUID() };
+      write('manual.json', { inbounds: [fixtureListener(draft, cert, key)], outbounds: [{ protocol: 'freedom' }] });
+      await start(s, wrapper, ['run', '-c', file('manual.json')], draft.port);
+      const text = JSON.stringify(xray.outboundConfig(draft));
+      const res = { json(body) { this.body = body; } };
+      await post('/outbounds/import')({ body: { text } }, res);
+      assert.equal(res.body.protocol, protocol);
+      await post('/outbounds/test')({ body: res.body }, res);
+      assert.equal(res.body.ok, true, res.body.error);
+    });
+  }
 });

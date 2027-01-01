@@ -2028,7 +2028,7 @@ function portConflict(port, listen, selfId, mine) {
 
 router.get('/protocols', (req, res) => res.json({
   inbound: xray.INBOUND_PROTOCOLS,
-  outbound: EXIT_PROTOCOLS,
+  outbound: xray.OUTBOUND_PROTOCOLS,
   withClients: xray.CLIENT_PROTOCOLS,
   withLinks: xray.LINK_PROTOCOLS
 }));
@@ -3433,7 +3433,7 @@ function listOf(value, fallback) {
   return fallback ?? [];
 }
 
-const EXIT_PROTOCOLS = ['shadowsocks', 'wireguard', 'vless'];
+const NODE_EXIT_PROTOCOLS = ['shadowsocks', 'wireguard', 'vless'];
 const EXIT_ERROR = 'Choose Shadowsocks, WireGuard or VLESS.';
 
 function normalizeOutbound(body, existing) {
@@ -3498,8 +3498,6 @@ function validateOutbound(out, selfId) {
   if (db.data.outbounds.some((o) => o.id !== selfId && o.tag === out.tag)) {
     return `an outbound tagged "${out.tag}" already exists`;
   }
-  if (!EXIT_PROTOCOLS.includes(out.protocol) &&
-      !db.data.outbounds.some(o => selfId && o.id === selfId && o.protocol === out.protocol)) return EXIT_ERROR;
   if (!xray.OUTBOUND_PROTOCOLS.includes(out.protocol)) return `unsupported protocol "${out.protocol}"`;
   const needsServer = ['vless', 'vmess', 'trojan', 'shadowsocks', 'socks', 'http', 'wireguard'];
   if (needsServer.includes(out.protocol)) {
@@ -3530,7 +3528,7 @@ router.post('/outbounds/import', (req, res) => {
   let parsed;
   try { parsed = parselink.parseShareLink(text); } catch (err) { return bad(res, err.message); }
 
-  if (!EXIT_PROTOCOLS.includes(parsed.protocol)) return bad(res, EXIT_ERROR);
+  if (!xray.OUTBOUND_PROTOCOLS.includes(parsed.protocol)) return bad(res, 'Unsupported outbound protocol');
   /* a tag from the link's own name, made safe and made unique */
   const base = (parsed.remark || `${parsed.protocol}-${parsed.address}`)
     .replace(/[^A-Za-z0-9_.-]+/g, '-')
@@ -3554,7 +3552,7 @@ router.post('/outbounds/test', async (req, res) => {
   const body = req.body || {};
   const stored = body.id ? (db.data.outbounds || []).find((o) => o.id === body.id) : null;
   const draft = stored || normalizeOutbound(body, null);
-  if (!stored && !EXIT_PROTOCOLS.includes(draft.protocol)) return bad(res, EXIT_ERROR);
+  if (!stored && !xray.OUTBOUND_PROTOCOLS.includes(draft.protocol)) return bad(res, 'Unsupported outbound protocol');
 
   if (draft.protocol === 'wireguard' && db.data.outbounds.some(o =>
     o.enable && o.protocol === 'wireguard' && o.wgPrivateKey === draft.wgPrivateKey)) {
@@ -4441,7 +4439,7 @@ async function applyNodeOutbound(req, res, cleanup) {
   let draft;
   const protocol = req.body?.autoProtocol;
   const managed = protocol === 'vless';
-  if (protocol && (custom !== undefined || !EXIT_PROTOCOLS.includes(protocol))) {
+  if (protocol && (custom !== undefined || !NODE_EXIT_PROTOCOLS.includes(protocol))) {
     return bad(res, 'Invalid outbound settings');
   }
   let reuse;
@@ -4530,6 +4528,7 @@ async function applyNodeOutbound(req, res, cleanup) {
   }
 
   const candidate = reuse || draft;
+  if (!NODE_EXIT_PROTOCOLS.includes(candidate.protocol)) return bad(res, EXIT_ERROR);
   const problem = validateOutbound(candidate, reuse?.id);
   if (problem) return bad(res, problem);
   const isWireGuard = candidate.protocol === 'wireguard';

@@ -146,7 +146,7 @@ just to translate eight labels.)
   so no per-site traffic figure exists to show.
 - **Outbounds** — where traffic leaves: direct, blocked, or another server.
   - **Chain to another server**: paste a config link the far server hands its
-    clients (vless/ss, or an outbound as JSON) and every field is
+    clients (vless/vmess/trojan/ss, or an outbound as JSON) and every field is
     read from it, including the REALITY public key and short id.
   - **Test**: the panel starts a throwaway Xray carrying only that outbound and
     fetches one URL through it, so the number you get is a real round trip
@@ -197,7 +197,10 @@ just to translate eight labels.)
 **Inbounds:** VLESS, VMess, Trojan, Shadowsocks, SOCKS5, HTTP, Dokodemo-door,
 WireGuard.
 
-**New outbounds** support Shadowsocks, WireGuard and VLESS. Existing configurations and built-in direct and blocked routes remain available.
+**Servers** provisions Shadowsocks, WireGuard and VLESS.
+**Outbounds** supports manual creation and Xray JSON import for Shadowsocks, WireGuard
+(single peer), VLESS, VMess, Trojan, HTTP, SOCKS5, Freedom, Blackhole and DNS.
+Chain also accepts VLESS, VMess, Trojan and Shadowsocks share links.
 
 **Transports:** TCP, WebSocket, gRPC, HTTPUpgrade, XHTTP, mKCP — with TLS or
 REALITY where the protocol supports it.

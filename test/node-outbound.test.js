@@ -332,3 +332,35 @@ test('Routing updates and toggles respect order and roll back failed changes', a
   assert.equal(await change('/routing/reorder', 'post', { order: ['move','move','catch'] }), 400);
   assert.equal(db.data.routing[1].inboundTag, 'entry');
 });
+
+test('manual outbounds and Chain accept all supported protocols independently of Servers', async () => {
+  async function call(path, body, method = 'post') {
+    const handler = router.stack.find(s => s.route?.path === path && s.route.methods[method]).route.stack.at(-1).handle;
+    const res = { code: 200, status(v) { this.code = v; return this; }, json(v) { this.body = v; } };
+    await handler({ body }, res);
+    return res;
+  }
+  const protocols = (await call('/protocols', {}, 'get')).body.outbound;
+  assert.deepEqual(protocols, xray.OUTBOUND_PROTOCOLS);
+  const cred = require('node:crypto').randomUUID();
+  for (const protocol of protocols) {
+    const draft = { protocol, address: '192.0.2.1', port: 443, tag: 'test-' + protocol,
+      uuid: cred, username: 'test', password: cred, security: 'tls', network: 'tcp',
+      wgPrivateKey: cred, wgPeerPublicKey: cred, wgPreSharedKey: cred };
+    const text = JSON.stringify(xray.outboundConfig(draft));
+    const parsed = await call('/outbounds/import', { text });
+    assert.equal(parsed.code, 200, protocol);
+    assert.equal(parsed.body.protocol, protocol);
+    if (protocol === 'wireguard') assert.equal(parsed.body.wgPreSharedKey, cred);
+    if (['socks', 'http'].includes(protocol)) assert.equal(parsed.body.username, 'test');
+    const saved = await call('/outbounds', parsed.body);
+    assert.equal(saved.code, 200, protocol);
+    assert.equal(saved.body.protocol, protocol);
+    if (protocol !== 'wireguard') assert.equal((await call('/outbounds/test', draft)).code, 200);
+  }
+  assert.equal((await call('/outbounds/import', { text: '{"protocol":"invalid"}' })).code, 400);
+  assert.equal((await call('/outbounds', { protocol: 'invalid', tag: 'bad' })).code, 400);
+  db.data.nodes[0].outboundTag = 'test-trojan';
+  assert.equal((await submit({ inboundId: 'in' })).statusCode, 400);
+  assert.equal((await submit({ custom: { ...custom, protocol: 'vmess' } })).statusCode, 400);
+});
