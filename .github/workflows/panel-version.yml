@@ -1,0 +1,41 @@
+name: Panel version
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Increment patch when a push omits a new version
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -eu
+          git show "$BEFORE:package.json" > "$RUNNER_TEMP/previous.json"
+          node <<'JS'
+          const fs = require('node:fs');
+          const previous = require(process.env.RUNNER_TEMP + '/previous.json').version;
+          const current = require('./package.json').version;
+          for (const v of [previous, current]) {
+            if (!/^\d+\.\d+\.\d+$/.test(v)) throw Error('Expected numeric release version');
+          }
+          if (current.localeCompare(previous, 'en', { numeric: true }) > 0) process.exit(0);
+          const [major, minor, patch] = previous.split('.').map(Number);
+          const version = [major, minor, patch + 1].join('.');
+          for (const file of ['package.json', 'package-lock.json']) {
+            const data = require('./' + file);
+            data.version = version;
+            if (data.packages) data.packages[''].version = version;
+            fs.writeFileSync(file, JSON.stringify(data, null, 2) + '\n');
+          }
+          JS
+          git diff --quiet && exit 0
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Publish panel patch version' -- package.json package-lock.json
+          git push origin HEAD:main
