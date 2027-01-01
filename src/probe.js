@@ -222,14 +222,22 @@ async function testOutbound(outbound, peer, inbound) {
   let child;
   try {
     fs.writeFileSync(file, JSON.stringify(config), { mode: 0o600 });
-    child = spawn(XRAY_BIN, ['run', '-c', file], { stdio: 'ignore' });
+    child = spawn(XRAY_BIN, ['run', '-c', file], { stdio: ['ignore', 'pipe', 'pipe'] });
+    // keep Xray's own words: "could not start" alone hides which setting it refused
+    let said = '';
+    const hear = chunk => { if (said.length < 8192) said += chunk; };
+    child.stdout.on('data', hear);
+    child.stderr.on('data', hear);
     let exited = false;
     child.once('error', () => { exited = true; });
     child.once('exit', () => { exited = true; });
     const up = await waitForPort(port, Date.now() + BOOT_TIMEOUT, () => exited);
     if (!up || exited) {
+      if (exited) await new Promise(r => setTimeout(r, 50));
+      const reason = (said.match(/Failed to start:.*/) || [])[0];
+      const detail = reason ? ' ' + reason.replace(/^.*> /, '').slice(0, 300) : '';
       return { ok: false, stage: 'startup',
-        error: exited ? 'Xray could not start the test configuration.' : 'Xray test startup timed out.' };
+        error: (exited ? 'Xray could not start the test configuration.' : 'Xray test startup timed out.') + detail };
     }
     const result = await checkTargets(port, TARGETS);
     if (!result.ok || !routePort) return result;

@@ -159,7 +159,10 @@ test('managed VMess uses only the selected transport and reuses matching setting
 
 test('managed listener rejects invalid combinations before contacting the node', async t => {
   t.mock.method(nodes, 'request', async () => { throw new Error(); });
-  for (const [autoProtocol, network, security] of [['trojan', 'ws', 'none'], ['vmess', 'bad', 'tls'], ['vless','tcp','bad']]) {
+  const combos = [['trojan', 'ws', 'none'], ['vmess', 'bad', 'tls'], ['vless','tcp','bad']];
+  // current Xray refuses plain VLESS to a public address, so the node is never asked for one
+  if (xray.outboundProblem({ protocol: 'vless', security: 'none', address: '192.0.2.1' })) combos.push(['vless', 'tcp', 'none']);
+  for (const [autoProtocol, network, security] of combos) {
     assert.equal((await submit({ autoProtocol, network, security })).statusCode, 400);
   }
   assert.equal(nodes.request.mock.callCount(), 0);

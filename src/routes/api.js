@@ -3503,10 +3503,14 @@ function validateOutbound(out, selfId) {
   }
   if ((out.protocol === 'vless' || out.protocol === 'vmess') && !out.uuid) return 'a UUID is required';
   if (out.protocol === 'trojan' && !out.password) return 'a password is required';
+  if (out.enable !== false) return xray.outboundProblem(out);
   return null;
 }
 
-router.get('/outbounds', (req, res) => res.json(db.data.outbounds));
+router.get('/outbounds', (req, res) => res.json(db.data.outbounds.map(o => {
+  const refused = o.enable !== false && xray.outboundProblem(o);
+  return refused ? { ...o, refused } : o;
+})));
 
 /**
  * Read a config from the other server and turn it into an outbound here.
@@ -3550,6 +3554,8 @@ router.post('/outbounds/test', async (req, res) => {
     o.enable && o.protocol === 'wireguard' && o.wgPrivateKey === draft.wgPrivateKey)) {
     return bad(res, 'Test through the routed inbound to avoid interrupting the active WireGuard peer.');
   }
+  const refused = xray.outboundProblem(draft);
+  if (refused) return bad(res, refused);
   const rendered = xray.outboundConfig(draft);
   if (!rendered) return bad(res, `the panel cannot build a ${draft.protocol} outbound`);
 
@@ -3624,6 +3630,8 @@ router.delete('/outbounds/:id', async (req, res) => {
 router.post('/outbounds/:id/toggle', async (req, res) => {
   const out = db.data.outbounds.find((o) => o.id === req.params.id);
   if (!out) return bad(res, 'outbound not found', 404);
+  const refused = out.enable === false && xray.outboundProblem(out);
+  if (refused) return bad(res, refused);
   out.enable = out.enable === false;
   db.saveNow();
   await xray.apply();
@@ -4438,6 +4446,8 @@ async function applyNodeOutbound(req, res, cleanup, fallback = false) {
       const { network, security } = fallback ? { network: 'tcp', security: 'tls' } : req.body;
       if (!['tcp', 'ws', 'xhttp'].includes(network) || !['tls', 'none'].includes(security) ||
           (protocol === 'trojan' && security !== 'tls')) return bad(res, 'Invalid outbound settings');
+      const refused = security === 'none' && xray.outboundProblem({ protocol, security, address: host });
+      if (refused) return bad(res, refused);
       const send = remove => nodesLib.request(node, 'POST', '/action/profile', {
         timeout: 30000, body: { protocol, network, security, remove }
       });

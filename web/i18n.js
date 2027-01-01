@@ -106,6 +106,11 @@ const FA = {
   'Status': 'وضعیت',
   'Enabled': 'فعال',
   'Disabled': 'غیرفعال',
+  'Refused by Xray': 'رد شده توسط Xray',
+  'The installed Xray refuses VLESS without TLS or REALITY to a public server. Use TLS, or VMess/Shadowsocks/WireGuard.':
+    'Xray نصب‌شده VLESS بدون TLS یا REALITY را به سرور با آدرس عمومی قبول نمی‌کند. TLS را روشن کنید یا VMess/Shadowsocks/WireGuard بگذارید.',
+  'The installed Xray refuses Trojan without TLS or REALITY to a public server. Use TLS, or VMess/Shadowsocks/WireGuard.':
+    'Xray نصب‌شده Trojan بدون TLS یا REALITY را به سرور با آدرس عمومی قبول نمی‌کند. TLS را روشن کنید یا VMess/Shadowsocks/WireGuard بگذارید.',
   'No inbounds yet. Create one to start accepting connections.':
     'هنوز اینباندی نیست. یکی بسازید تا اتصال‌ها را بپذیرد.',
   'From this panel or from 3x-ui.': 'از همین پنل یا از 3x-ui.',

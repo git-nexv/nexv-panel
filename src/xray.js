@@ -528,6 +528,53 @@ function needsFlatSettings() {
   return flat;
 }
 
+// Xray 26.12 refuses VLESS (without VLESS Encryption) and Trojan with no
+// TLS/REALITY when the server is a public address. One such outbound made
+// the whole config fail to load, so every other outbound stopped as well.
+let transportRule;
+function requiresOutboundSecurity() {
+  let stat;
+  try { stat = fs.statSync(XRAY_BIN); } catch { return false; }
+  const key = `${stat.ino}:${stat.mtimeMs}:${stat.size}`;
+  if (transportRule?.key === key) return transportRule.strict;
+  const server = { address: '192.0.2.1', port: 443 };
+  const user = { id: '00000000-0000-4000-8000-000000000000', encryption: 'none' };
+  const settings = needsFlatSettings() ? { ...server, ...user } : { vnext: [{ ...server, users: [user] }] };
+  let strict = false;
+  try {
+    execFileSync(XRAY_BIN, ['run', '-test', '-config', 'stdin:'], {
+      input: JSON.stringify({ outbounds: [{ protocol: 'vless', settings }] }), timeout: 3000, stdio: 'pipe'
+    });
+  } catch (err) {
+    strict = /prohibited unless/i.test(`${err.stdout} ${err.stderr}`);
+  }
+  transportRule = { key, strict };
+  return strict;
+}
+
+/** Mirrors Xray's own check: private, loopback and link-local IPs, or a private name. */
+function publicAddress(address) {
+  const host = String(address || '').trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  if (!host) return true;
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/.exec(host);
+  if (v4) {
+    const [a, b] = [Number(v4[1]), Number(v4[2])];
+    return !(a === 10 || a === 127 || (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) || (a === 169 && b === 254));
+  }
+  if (host.includes(':')) return !(host === '::1' || /^f[cd]/.test(host) || /^fe[89ab]/.test(host));
+  return !(host === 'localhost' || /\.(localhost|local|lan|internal|localdomain|home\.arpa)$/.test(host));
+}
+
+/** Why the installed Xray would refuse this outbound, or null. */
+function outboundProblem(out) {
+  if (!out || !['vless', 'trojan'].includes(out.protocol)) return null;
+  if ((out.security || 'none') !== 'none') return null;
+  if (out.protocol === 'vless' && out.vlessEncryption && out.vlessEncryption !== 'none') return null;
+  if (!publicAddress(out.address) || !requiresOutboundSecurity()) return null;
+  return `The installed Xray refuses ${out.protocol === 'vless' ? 'VLESS' : 'Trojan'} without TLS or REALITY to a public server. Use TLS, or VMess/Shadowsocks/WireGuard.`;
+}
+
 function outboundConfig(out) {
   const rendered = renderOutbound(out);
   const peer = rendered?.settings?.vnext?.[0] || rendered?.settings?.servers?.[0];
@@ -1113,6 +1160,8 @@ function buildConfig() {
   const custom = [];
   for (const out of (d.outbounds || [])) {
     if (out.enable === false) continue;
+    // left out rather than taking the whole config (and every user) down
+    if (outboundProblem(out)) continue;
     const rendered = outboundConfig(out);
     if (rendered) custom.push(rendered);
   }
@@ -1968,7 +2017,7 @@ module.exports = {
   XRAY_BIN, XRAY_CONFIG, XRAY_SERVICE, API_PORT, BOT_PROXY_PORT, botVia, handOverConfig,
   buildConfig, writeConfig, testConfig, apply, serviceStatus, repairCerts, messageOf, isOverIpLimit,
   ipSeats, ipBlockRules, ipBlockPrint,
-  outboundConfig, outboundStream, inboundSettings, streamSettings,
+  outboundConfig, outboundProblem, outboundStream, inboundSettings, streamSettings,
   INBOUND_PROTOCOLS, OUTBOUND_PROTOCOLS, CLIENT_PROTOCOLS, LINK_PROTOCOLS,
   restart, start, stop, ensureRunning, collectTraffic, enforceLimits, ensureAccessLog, accessLogUsable, ACCESS_LOG, rateFor,
   clientTag, isExpired, isOverQuota, inboundDead, startClockOnImport, generateReality, generateECH, parseECH, run, serviceUser

@@ -5654,7 +5654,9 @@ async function renderOutbounds(view) {
       el('td', {}, [el('span', { class: 'chip brand', text: out.protocol })]),
       el('td', { class: 'mono', text: out.address ? `${out.address}:${out.port}` : '—' }),
       el('td', { class: 'muted', text: out.protocol === 'wireguard' ? 'udp' : `${out.network || 'tcp'}${out.security && out.security !== 'none' ? ` · ${out.security}` : ''}` }),
-      el('td', {}, [el('span', {
+      el('td', {}, [out.refused ? el('span', {
+        class: 'chip danger', title: t(out.refused), html: `<i></i>${t('Refused by Xray')}`
+      }) : el('span', {
         class: `chip ${out.enable === false ? '' : 'ok'}`,
         html: `<i></i>${out.enable === false ? 'Disabled' : 'Enabled'}`
       })]),
@@ -5932,7 +5934,8 @@ function nodeOutboundDialog(n, data, refresh) {
   const managed = () => ['vless', 'vmess', 'trojan'].includes(protocol.value);
   const sync = () => {
     network.parentElement.hidden = security.parentElement.hidden = !managed();
-    security.options[1].disabled = protocol.value === 'trojan';
+    security.options[1].disabled = ['vless', 'trojan'].includes(protocol.value);
+    if (protocol.value === 'vless') security.value = 'tls';
     if (protocol.value === 'trojan') security.value = 'tls';
     autoNote.hidden = protocol.value !== 'auto';
     warning.hidden = protocol.value !== 'vless' || security.value !== 'none';
