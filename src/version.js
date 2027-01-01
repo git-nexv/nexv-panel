@@ -1,19 +1,13 @@
 'use strict';
 // Serve cached version information immediately. Manual checks bypass HTTP
 // caches and report failures separately from the last successful lookup.
-const { execFile } = require('child_process');
+const childProcess = require('child_process');
 
 const REPO = process.env.NEXV_REPO_RAW
   || 'https://raw.githubusercontent.com/git-nexv/nexv-panel';
 const BRANCH = process.env.NEXV_BRANCH || 'main';
 
-/*
- * How long a fetched number is treated as current, for both the timer and a
- * read that finds it stale. Ten minutes is the gap between publishing a release
- * and the key lighting up by itself; six curls an hour is nothing to pay for
- * that. Overridable, mostly so this is testable at a sane speed.
- */
-const INTERVAL_MS = Math.max(1000, Number(process.env.NEXV_VERSION_INTERVAL_MS) || 10 * 60 * 1000);
+const INTERVAL_MS = Math.max(1000, Number(process.env.NEXV_VERSION_INTERVAL_MS) || 2 * 60 * 1000);
 
 const current = require('../package.json').version;
 let cache = { at: 0, latest: null };
@@ -31,10 +25,10 @@ function isNewer(a, b) {
   return false;
 }
 
-function fetchLatest(force) {
+function readVersion(url, headers = []) {
   return new Promise((resolve) => {
-    execFile('curl', [
-      '-fsSL', '--max-time', '6', `${REPO}/${BRANCH}/package.json${force ? '?check=' + Date.now() : ''}`
+    childProcess.execFile('curl', [
+      '-fsSL', '--max-time', '6', ...headers, url
     ], { encoding: 'utf8', timeout: 9000 }, (err, stdout) => {
       if (err) return resolve(null);
       try {
@@ -45,14 +39,26 @@ function fetchLatest(force) {
   });
 }
 
+async function fetchLatest() {
+  const stamp = Date.now();
+  const version = await readVersion(`${REPO}/${BRANCH}/package.json?check=${stamp}`);
+  // Custom repositories must never receive a version from a different source.
+  if (version || process.env.NEXV_REPO_RAW) return version;
+  const ref = encodeURIComponent(BRANCH);
+  return readVersion(
+    `https://api.github.com/repos/git-nexv/nexv-panel/contents/package.json?ref=${ref}&check=${stamp}`,
+    ['-H', 'Accept: application/vnd.github.raw+json']
+  );
+}
+
 /**
  * One fetch at a time. Several tabs asking at once - or the timer landing on
  * top of a click - must not turn into several curls.
  */
-function refresh(force = false) {
+function refresh() {
   if (inFlight) return inFlight;
   triedAt = Date.now();
-  inFlight = fetchLatest(force).then((latest) => {
+  inFlight = fetchLatest().then((latest) => {
     checkFailed = !latest;
     // a failed reach keeps the last known answer rather than forgetting it
     if (latest) cache = { at: Date.now(), latest };
@@ -85,7 +91,7 @@ async function check(force = false) {
    * on the network. It does not any more.
    */
   if (force) {
-    await refresh(true);
+    await refresh();
   } else if (Date.now() - Math.max(cache.at, triedAt) > INTERVAL_MS) {
     // hand back what we have and freshen it behind the answer
     refresh();

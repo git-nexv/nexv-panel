@@ -10254,7 +10254,7 @@ async function checkForUpdate(force) {
        * the network, and from a server behind a filter that is the full six
        * seconds of curl's patience - six seconds in which pressing the key
        * did nothing visible at all, which is most of what "the update is very
-       * slow" meant. The answer is at most ten minutes old anyway, the dialog
+       * slow" meant. The answer is usually under two minutes old anyway, the dialog
        * re-checks itself the moment it is up, and its own button re-checks on
        * demand. There was never anything to wait for.
        */
@@ -11118,7 +11118,7 @@ async function boot() {
   /* Asking is cheap - the server answers from a number it keeps warm itself,
      without touching the network - so ask often enough that a release shows up
      while you are looking at the panel rather than the next time you sign in. */
-  setInterval(() => { if (!document.hidden) checkForUpdate(); }, 5 * 60 * 1000);
+  setInterval(() => { if (!document.hidden) checkForUpdate(); }, 2 * 60 * 1000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) checkForUpdate(); });
   // the bar has just been laid out; park the capsule without a flight
   requestAnimationFrame(() => syncDock(false));
