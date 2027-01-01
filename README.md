@@ -446,3 +446,14 @@ rules without a global reload. This preserves unrelated runtime-only rules.
 Rathole clients use INFO logging to detect established control channels.
 Already-running systemd tunnel clients keep their current configuration until
 the panel next starts them.
+
+### Testing ports used by other services
+
+In Settings → DDoS, enter individual TCP or UDP ports separated by commas.
+The lists are empty by default and accept up to 64 ports each. For KCP use
+the UDP list. These ports skip NexV connection and rate meters while flood
+protection is enabled. Invalid packet checks, address bans and host firewall
+rules still apply. Clear the fields after testing. Saving guard settings
+replaces its nftables table, resetting temporary counters and bans.
+Use Settings → Firewall to allow individual ports if needed. The service must
+also be listening and the provider must allow the traffic.

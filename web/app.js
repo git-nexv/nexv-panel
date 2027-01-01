@@ -2467,9 +2467,13 @@ async function renderDashboard(view) {
     if (node.textContent !== shown) node.textContent = shown;
   };
 
+  let refreshing = false;
   const paint = async () => {
+    if (refreshing) return;
+    refreshing = true;
     let status;
     try { status = await api.get('/status'); } catch (_) { return; }
+    finally { refreshing = false; }
     const s = status.system;
 
     stats.cpu.set(`${s.cpu.percent}%`, `${s.cpu.cores} cores`, s.cpu.percent,
@@ -2523,7 +2527,9 @@ async function renderDashboard(view) {
 
   await paint();
   // a hidden tab must not keep polling: it wakes the server for nothing
-  state.timer = setInterval(() => { if (!document.hidden) paint(); }, 8000);
+  const link = navigator.connection;
+  const slow = link?.saveData || ['slow-2g', '2g', '3g'].includes(link?.effectiveType);
+  state.timer = setInterval(() => { if (!document.hidden) paint(); }, slow ? 30000 : 8000);
 }
 
 /**
@@ -3687,7 +3693,7 @@ function botBackupSection(target) {
   }).catch((err) => { card.textContent = err.message; });
 }
 
-function tabbed(names) {
+function tabbed(names, loaders = {}) {
   const wrap = el('div');
   const bar = el('div', { class: 'tabs' });
   const panels = {};
@@ -3706,6 +3712,15 @@ function tabbed(names) {
         tab.classList.add('active');
         for (const [key, node] of Object.entries(panels)) node.hidden = key !== name;
         revealTab(bar, tab);
+        const load = loaders[name];
+        if (!load) return;
+        delete loaders[name];
+        const waiting = el('div', { class: 'skeleton', style: 'height:70px' });
+        panel.append(waiting);
+        Promise.resolve().then(() => load(panel)).catch(err => {
+          loaders[name] = load;
+          waiting.replaceWith(el('div', { class: 'notice warn', text: err.message }));
+        }).finally(() => waiting.remove());
       }
     });
     tabs.push(tab);
@@ -7356,7 +7371,7 @@ async function renderGuard(panel) {
   panel.innerHTML = '';
   let st;
   try { st = await api.get('/guard'); } catch (err) {
-    panel.append(el('div', { class: 'notice warn', text: err.message }));
+    panel.append(el('div', { class: 'notice warn', text: err.message }), el('button', { class: 'btn', text: 'Retry', onclick: () => renderGuard(panel) }));
     return;
   }
 
@@ -7412,13 +7427,15 @@ async function renderGuard(panel) {
   level.addEventListener('change', showCustom);
   showCustom();
 
+  const tcp = el('input', { dir: 'ltr', value: st.tcpExceptions || '', placeholder: '8443, 9000' });
+  const udp = el('input', { dir: 'ltr', value: st.udpExceptions || '', placeholder: '4000, 4001' });
   const allow = el('textarea', { rows: 3, placeholder: '1.2.3.4\n10.0.0.0/8' }, [st.allow || '']);
 
   const save = el('button', { class: 'btn primary', text: t('Save') });
   save.onclick = async () => {
     save.disabled = true;
     try {
-      await api.put('/guard', { level: level.value, custom, allow: allow.value });
+      await api.put('/guard', { level: level.value, custom, allow: allow.value, tcpExceptions: tcp.value, udpExceptions: udp.value });
       toast(t('Saved'), 'ok');
       renderGuard(panel);
     } catch (err) { toast(err.message, 'err'); save.disabled = false; }
@@ -7427,6 +7444,10 @@ async function renderGuard(panel) {
   const grid = el('div', { class: 'form-grid' });
   formField(grid, 'Level', level, { full: true });
   grid.append(el('div', { class: 'field full' }, [numbers]));
+  if (st.enable) grid.append(el('div', { class: 'field full hint', text: 'Saving resets temporary bans and counters.' }));
+  formField(grid, 'TCP rate exceptions', tcp);
+  formField(grid, 'UDP rate exceptions (KCP)', udp);
+  grid.append(el('div', { class: 'field full hint', text: 'Separate ports with commas. Only listed ports skip flood limits. IP bans and firewall rules still apply. Clear to restore limits.' }));
   formField(grid, 'Never block these addresses', allow, {
     full: true,
     hint: 'One per line, addresses or ranges. Your own address is added when you switch it on, '
@@ -7552,7 +7573,11 @@ async function renderSettings(view) {
   const s = await api.get('/settings');
   state.settings = s;
 
-  const { wrap, panels } = tabbed(SETTINGS_TABS);
+  const backupHost = el('div');
+  const { wrap, panels } = tabbed(SETTINGS_TABS, {
+    Backup: () => botBackupSection(backupHost),
+    Firewall: renderFirewall, DDoS: renderGuard, Account: renderAccount, Logs: renderLogs
+  });
   for (const panel of Object.values(panels)) panel.className = 'tab-panel';
   view.append(wrap);
 
@@ -7832,13 +7857,13 @@ async function renderSettings(view) {
   panels.Access.append(el('div', { class: 'card' }, [access, saveRow()]));
   panels.Limits.append(el('div', { class: 'card' }, [limits, saveRow()]));
   const tlsWarn = el('div');
-  drawCertWarning(tlsWarn);
+  if (s.certError) drawCertWarning(tlsWarn);
   panels.TLS.append(tlsWarn, el('div', { class: 'card' }, [tls, saveRow()]));
   panels.Theme.append(el('div', { class: 'card' }, [skinPicker()]), glassPicker());
   naming.append(saveRow());
 
   /* ---- Backup ---- */
-  botBackupSection(panels.Backup);
+  panels.Backup.append(backupHost);
   panels.Backup.append(el('div', { class: 'card row' }, [
     el('button', {
       class: 'btn primary', text: 'Show backup as text',
@@ -7908,14 +7933,7 @@ async function renderSettings(view) {
     })
   ]));
 
-  /* ---- Firewall ---- */
-  renderFirewall(panels.Firewall);
-  renderGuard(panels.DDoS);
-  for (const [tab, title] of [['General','General'],['Access','Access'],['Limits','Limits'],['Config names','Config names'],['TLS','TLS'],['Theme','Theme'],['Backup','Backup'],['Firewall','Firewall'],['DDoS','DDoS']]) foldUntitled(panels[tab], [title]);
-
-  /* ---- Account and Logs: the pages they already were ---- */
-  await renderAccount(panels.Account);
-  await renderLogs(panels.Logs);
+  for (const [tab, title] of [['General','General'],['Access','Access'],['Limits','Limits'],['Config names','Config names'],['TLS','TLS'],['Theme','Theme'],['Backup','Backup']]) foldUntitled(panels[tab], [title]);
 }
 
 /**
@@ -7950,7 +7968,7 @@ function renderFirewall(panel) {
   const draw = (info) => {
     body.innerHTML = '';
     if (!info) {
-      body.append(el('div', { class: 'hint', text: 'Could not read the firewall.' }));
+      body.append(el('div', { class: 'hint', text: 'Could not read the firewall.' }), el('button', { class: 'btn', text: 'Retry', onclick: load }));
       return;
     }
     state.className = info.running ? 'chip ok' : info.savedOnly ? 'chip warn' : 'chip';
@@ -7963,7 +7981,7 @@ function renderFirewall(panel) {
        them */
     if (info.savedOnly) {
       body.append(el('div', { class: 'notice warn', style: 'margin-bottom:12px' }, [
-        `${info.installed} is installed but switched off, so nothing is being filtered and every port is reachable from outside. The rules below are saved and start working the moment it is enabled:`,
+        `${info.installed} is installed but switched off, so its saved rules are inactive. Other firewalls may still block traffic. The rules below are saved and start working the moment it is enabled:`,
         el('div', { class: 'row', style: 'margin-top:10px' }, [
           el('button', {
             class: 'btn', text: 'Enable the firewall',
@@ -7973,7 +7991,7 @@ function renderFirewall(panel) {
       ]));
     } else if (!info.running) {
       body.append(el('div', { class: 'hint', style: 'margin-bottom:12px' }, [
-        'No firewall is installed on this server, so every port is already reachable from outside and there is nothing here to open. Install and enable ufw if you would rather only the ports below were.'
+        'No supported host firewall detected. Check the provider firewall and the listening service.'
       ]));
     }
 
@@ -8091,10 +8109,13 @@ function renderFirewall(panel) {
     if (busy) return;
     busy = true;
     try {
-      draw(await fn());
+      const result = await fn();
+      draw(result);
+      if (result.skipped) return toast('No supported host firewall detected.', 'err');
+      if (result.savedOnly) return toast('Rule saved. Firewall is inactive.');
       toast(done);
     } catch (err) { toast(err.message, 'err'); }
-    busy = false;
+    finally { busy = false; }
   };
 
   const load = async () => {

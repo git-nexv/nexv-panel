@@ -144,8 +144,30 @@ function allowList(extra) {
 
 /* ------------------------------ the ruleset ------------------------------ */
 
+function portList(value) {
+  if (typeof value !== 'string' || value.length > 512) throw new Error('Invalid port list');
+  const tokens = value.trim().split(/[\s,،]+/).filter(Boolean);
+  if (tokens.some(p => !/^[1-9]\d{0,4}$/.test(p) || Number(p) > 65535)) {
+    throw new Error('Use port numbers from 1 to 65535');
+  }
+  const ports = [...new Set(tokens.map(Number))];
+  if (ports.length > 64) throw new Error('Use at most 64 ports per protocol');
+  return ports;
+}
+
+function protectedPorts() {
+  return [process.env.NEXV_PORT, db.settings.panelPort || 2087,
+    db.settings.subPort, 22, db.data.server?.sshPort].map(Number);
+}
+
 /** The whole table, as one file nft loads atomically. */
 function ruleset(extraAllow) {
+  const skipMeters = ['tcp', 'udp'].map(proto => {
+    const ports = portList(settings()[proto + 'Exceptions'] ?? '');
+    const reserved = protectedPorts();
+    const safe = ports.filter(p => proto !== 'tcp' || !reserved.includes(p));
+    return safe.length ? `    ${proto} dport { ${safe.join(', ')} } accept` : '';
+  }).filter(Boolean).join('\n');
   const l = limits();
   const allow = allowList(extraAllow);
   const ban = `${l.banMinutes}m`;
@@ -184,6 +206,7 @@ function ruleset(extraAllow) {
     ct state invalid counter name "bad_drop" drop
     tcp flags & (fin|syn|rst|ack) != syn ct state new counter name "bad_drop" drop
 
+${skipMeters}
     tcp flags syn ct state new meter guard_conn4 { ip saddr ct count over ${l.maxConn} } add @conn4 { ip saddr } counter name "conn_reject" reject with tcp reset
     tcp flags syn ct state new meter guard_conn6 { ip6 saddr ct count over ${l.maxConn} } add @conn6 { ip6 saddr } counter name "conn_reject" reject with tcp reset
 
@@ -325,15 +348,31 @@ async function disable() {
 /** Change the level, the custom numbers or the allowlist, and reload if on. */
 async function configure(body) {
   const g = settings();
+  const next = { ...g };
+  for (const key of ['tcpExceptions', 'udpExceptions']) {
+    if (body[key] !== undefined) next[key] = portList(body[key]).join(', ');
+  }
+  if (body.tcpExceptions !== undefined) {
+    const reserved = protectedPorts();
+    if (portList(next.tcpExceptions).some(p => reserved.includes(p))) {
+      throw new Error('Panel, subscription and SSH ports must stay protected');
+    }
+  }
   if (body.level !== undefined) {
-    g.level = ['relaxed', 'normal', 'strict', 'custom'].includes(body.level) ? body.level : 'normal';
+    next.level = ['relaxed', 'normal', 'strict', 'custom'].includes(body.level) ? body.level : 'normal';
   }
   if (body.custom && typeof body.custom === 'object') {
-    g.custom = Object.assign({}, g.custom || {}, body.custom);
+    next.custom = Object.assign({}, g.custom || {}, body.custom);
   }
-  if (body.allow !== undefined) g.allow = String(body.allow).slice(0, 8000);
-  db.saveNow();
-  if (g.enable) await load();
+  if (body.allow !== undefined) next.allow = String(body.allow).slice(0, 8000);
+  db.settings.guard = next;
+  try {
+    if (next.enable) await load();
+    db.saveNow();
+  } catch (err) {
+    db.settings.guard = g;
+    throw err;
+  }
   return status();
 }
 
@@ -422,6 +461,8 @@ async function status() {
     limits: limits(),
     levels: LEVELS,
     allow: g.allow || '',
+    tcpExceptions: g.tcpExceptions || '',
+    udpExceptions: g.udpExceptions || '',
     enabledAt: g.enabledAt || 0,
     syncookies: readSysctl('net.ipv4.tcp_syncookies') === '1',
     counters: loaded ? await counters() : {},
