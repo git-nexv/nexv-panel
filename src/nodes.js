@@ -385,7 +385,12 @@ async function updateAgentIfOld(node, reported, manual = false) {
   const body = { agent: mine.code.toString('base64'), sha256: crypto.createHash('sha256').update(mine.code).digest('hex') };
   const task = module.exports.request(node, 'POST', '/action/update-agent', { timeout: 30000, body })
     .then(({ data }) => {
-      if (!data.ok) throw new Error('Agent update rejected');
+      if (!data.ok) {
+        const error = new Error('Agent update rejected');
+        error.reason = data.error === 'the new agent did not arrive whole' ? 'integrity'
+          : String(data.error).startsWith('the new agent does not compile') ? 'python' : 'rejected';
+        throw error;
+      }
       log(`node "${node.name}": agent update accepted ${reported} -> ${mine.version}`);
     }).catch(err => {
       lastAttempt.delete(node.id);
@@ -404,10 +409,23 @@ async function ensureWireGuardAgent(node) {
   const version = await ping();
   if (!version || older(version, '1.1.0')) return 'This node requires a manual agent upgrade.';
   if (!older(version, '1.3.0')) return null;
-  try {
-    await updateAgentIfOld(node, version, true);
-  } catch (_) {
-    return 'The node agent update failed. Check the node service logs.';
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      await updateAgentIfOld(node, version, true);
+      break;
+    } catch (err) {
+      if (err.reason === 'python') return 'The node could not compile the new Python agent.';
+      if (err.reason === 'rejected') return 'The node refused the agent update.';
+      if (err.code === 'ENOENT' || err.code === 'EACCES') return 'The panel cannot read scripts/node-agent.py.';
+      if (err.reason === 'integrity' && attempt) return 'The agent download failed its integrity check.';
+      // The node may have installed the file before the response was lost.
+      await new Promise(resolve => setTimeout(resolve, 3500));
+      const active = await ping().catch(() => null);
+      if (active && !older(active, '1.3.0')) return null;
+      if (attempt || !active || byId(node.id) !== node) {
+        return 'Agent upload failed. Run the agent repair script on the node.';
+      }
+    }
   }
   // Accepting the update only schedules a restart. Verify the running process.
   for (let i = 0; i < 8; i++) {

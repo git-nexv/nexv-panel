@@ -129,3 +129,16 @@ test('peer conflict preserves the live configuration without an agent restart', 
   assert.equal(xray.apply.mock.callCount(), 0);
   assert.equal(db.data.routing[0].enable, true);
 });
+
+test('lost upgrade response checks the live agent before uploading again', async t => {
+  const node = db.data.nodes[0];
+  node.id = 'lost-response';
+  let uploads = 0;
+  t.mock.method(nodes, 'request', async (_, method, path) => {
+    if (path === '/ping') return { data: { agent: uploads ? '1.3.0' : '1.2.0' } };
+    uploads++;
+    throw new Error('connection closed');
+  });
+  assert.equal(await nodes.ensureWireGuardAgent(node), null);
+  assert.equal(uploads, 1);
+});

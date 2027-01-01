@@ -473,3 +473,5 @@ Provider firewalls must permit that UDP traffic. The panel tests a new tunnel be
 An existing active peer is reused without a second handshake from a test process.
 Removing a route leaves the peer available for reuse. Uninstalling the node removes the managed listener.
 Protect panel backups because they contain the tunnel keys.
+
+If uploading the agent fails, run `sudo bash scripts/repair-node-agent.sh` from a trusted checkout on the existing remote node. It downloads a pinned agent, verifies its checksum, and restarts only nexv-node. It restores the previous file if the restart or service check fails. Existing agent-managed tunnels can briefly disconnect during restart.
