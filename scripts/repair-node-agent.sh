@@ -8,8 +8,8 @@ flock -n 9
 stage=$(mktemp -d .repair.XXXXXXXX)
 trap 'rm -f "$stage/new.py" "$stage/previous.py"; rmdir "$stage"' EXIT
 curl --proto '=https' --proto-redir '=https' -fsSL --max-time 45 --retry 2 \
-  https://raw.githubusercontent.com/git-nexv/nexv-panel/daa368cd7af968b244aaa10d0e78146285f8729d/scripts/node-agent.py -o "$stage/new.py"
-echo "9d906c06f8726a88c0ec4fb033117ae42e1abbeb20562536c8558c2d78080246  $stage/new.py" | sha256sum -c -
+  https://raw.githubusercontent.com/git-nexv/nexv-panel/f10836dfc26bae954bdc212a1c111cf1c1390fc1/scripts/node-agent.py -o "$stage/new.py"
+echo "762d00ddff19a3877d3c7828ea0afe963b44a601efdbadcfd66527ae54c7bffe  $stage/new.py" | sha256sum -c -
 python3 - "$stage/new.py" <<'PY'
 import pathlib, re, sys
 def version(path):
@@ -23,7 +23,7 @@ cp -p agent.py "$stage/previous.py"
 chmod 644 "$stage/new.py"
 mv "$stage/new.py" agent.py
 if systemctl restart nexv-node && sleep 2 && systemctl is-active --quiet nexv-node; then
-  echo 'NexV agent 1.3.0 active'
+  echo 'NexV agent 1.4.0 active'
 else
   mv "$stage/previous.py" agent.py
   echo 'Restored the previous agent' >&2
