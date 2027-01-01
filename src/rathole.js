@@ -739,7 +739,10 @@ function spawnChild(id, bin, conf, log) {
   const entry = children.get(id) || { stop: false };
   children.set(id, entry);
   const fd = fs.openSync(log, 'a');
-  const child = spawn(bin, ['--client', conf], { stdio: ['ignore', fd, fd] });
+  // parseLog needs the INFO message confirming the control channel.
+  const child = spawn(bin, ['--client', conf], {
+    stdio: ['ignore', fd, fd], env: { ...process.env, RUST_LOG: 'info' }
+  });
   fs.closeSync(fd);
   entry.child = child;
   child.on('error', () => { /* exit follows */ });
@@ -760,6 +763,7 @@ Description=NexV reverse tunnel to ${t.iranHost} (Rathole client)
 After=network-online.target
 Wants=network-online.target
 [Service]
+Environment=RUST_LOG=info
 ExecStart=${bin} --client ${conf}
 Restart=always
 RestartSec=2

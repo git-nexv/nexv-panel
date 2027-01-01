@@ -1172,17 +1172,19 @@ EOF
 # is enabled, so they are written either way now, and this runs before SSL.
 open_firewall() {
   local ports=("$PANEL_PORT" 80 443 2096)
-  if command -v ufw >/dev/null; then
+  if command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1 && ! ufw status 2>/dev/null | grep -q 'Status: active'; then
+    for port in "${ports[@]}"; do
+      firewall-cmd --permanent --add-port="$port"/tcp >/dev/null 2>&1 &&
+        firewall-cmd --add-port="$port"/tcp >/dev/null 2>&1 ||
+        warn "Could not open $port/tcp in firewalld"
+    done
+  elif command -v ufw >/dev/null; then
     for port in "${ports[@]}"; do ufw allow "$port"/tcp >/dev/null 2>&1 || true; done
     if ufw status 2>/dev/null | grep -q "Status: active"; then
       ok "Ports opened in ufw: ${ports[*]}"
     else
       ok "Firewall rules saved for ${ports[*]} (ufw is installed but switched off)"
     fi
-  elif command -v firewall-cmd >/dev/null; then
-    for port in "${ports[@]}"; do firewall-cmd --permanent --add-port="$port"/tcp >/dev/null 2>&1 || true; done
-    firewall-cmd --reload >/dev/null 2>&1 || true
-    ok "Ports opened in firewalld: ${ports[*]}"
   fi
 }
 

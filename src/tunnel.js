@@ -217,7 +217,10 @@ if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q 'Status: active
   ${tcp.map(p => `ufw allow ${p}/tcp >/dev/null;`).join(' ')} ${udp.map(p => `ufw allow ${p}/udp >/dev/null;`).join(' ')} true
 fi
 if command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; then
-  ${tcp.map(p => `firewall-cmd -q --permanent --add-port=${p}/tcp;`).join(' ')} ${udp.map(p => `firewall-cmd -q --permanent --add-port=${p}/udp;`).join(' ')} firewall-cmd -q --reload
+  for spec in ${[...tcp.map(p => `${p}/tcp`), ...udp.map(p => `${p}/udp`)].join(' ')}; do
+    firewall-cmd -q --permanent --add-port="$spec"
+    firewall-cmd -q --add-port="$spec"
+  done
 fi
 systemctl daemon-reload
 systemctl enable -q ${SERVICE}

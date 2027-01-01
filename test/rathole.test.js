@@ -180,12 +180,13 @@ test('the download route wants the tunnel\'s own token', async () => {
   db.data.reverseTunnels = [];
 });
 
-test('the panel\'s client carries TCP and UDP through a real rathole server', needBin, async () => {
+test('the panel\'s client carries TCP and UDP through a real rathole server', needBin, async (ctx) => {
   process.env.NEXV_RATHOLE_BIN = BIN;
   const echo = net.createServer((s) => s.on('data', (d) => s.end(`got ${d}`))).listen(39211, '127.0.0.1');
   const udp = require('node:dgram').createSocket('udp4');
   udp.on('message', (m, r) => udp.send(`got ${m}`, r.port, r.address)).bind(39212, '127.0.0.1');
   db.data.inbounds = [{ id: 'a', protocol: 'vless', port: 39211 }, { id: 'b', protocol: 'wireguard', port: 39212 }];
+  ctx.after(() => { echo.close(); udp.close(); });
   for (const transport of rh.TRANSPORTS) {
     const t = rh.normalize({ iranHost: '127.0.0.2', tunnelPort: 39210, transport });
     t.installedAt = Date.now();
@@ -215,5 +216,4 @@ test('the panel\'s client carries TCP and UDP through a real rathole server', ne
       await rh.sync();   // stops the client of a tunnel that is gone
     }
   }
-  echo.close(); udp.close();
 });

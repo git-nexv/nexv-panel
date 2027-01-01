@@ -435,3 +435,14 @@ command and restarts the service. Your data file is untouched.
 ## License
 
 MIT
+
+### Panel access after an update
+
+Check the listening address, port and configured web path with `sudo nexv url`.
+Keep the path private. A 404 at the root alone is expected with a custom path.
+Check the local health endpoint under that path before changing firewall rules.
+The panel applies individual firewalld port changes to both runtime and permanent
+rules without a global reload. This preserves unrelated runtime-only rules.
+Rathole clients use INFO logging to detect established control channels.
+Already-running systemd tunnel clients keep their current configuration until
+the panel next starts them.

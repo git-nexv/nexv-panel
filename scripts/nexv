@@ -254,6 +254,9 @@ firewall_kind() {
 # commands use, and the running state only decides what we tell the admin
 # afterwards.
 firewall_tool() {
+  local active
+  active="$(firewall_kind)"
+  if [[ "$active" != none ]]; then echo "$active"; return; fi
   if command -v ufw >/dev/null 2>&1; then
     echo ufw
   elif command -v firewall-cmd >/dev/null 2>&1; then
@@ -284,7 +287,8 @@ allow_port() {
                  && ok "Opened $port/$proto in ufw" \
                  || err "ufw refused to open $port/$proto" ;;
     firewalld) firewall-cmd --permanent --add-port="$port"/"$proto" >/dev/null 2>&1 \
-                 && { firewall-cmd --reload >/dev/null 2>&1; ok "Opened $port/$proto in firewalld"; } \
+                 && firewall-cmd --add-port="$port"/"$proto" >/dev/null 2>&1 \
+                 && ok "Opened $port/$proto in firewalld" \
                  || err "firewalld refused to open $port/$proto" ;;
     *)         : ;;
   esac
@@ -315,9 +319,9 @@ deny_port() {
       ;;
     firewalld)
       for spec in tcp udp; do
-        firewall-cmd --permanent --remove-port="$port"/"$spec" >/dev/null 2>&1 && closed=1
+        firewall-cmd --permanent --remove-port="$port"/"$spec" >/dev/null 2>&1 &&
+          firewall-cmd --remove-port="$port"/"$spec" >/dev/null 2>&1 && closed=1
       done
-      firewall-cmd --reload >/dev/null 2>&1
       ;;
     *) warn "No firewall is installed; there is nothing to close."; return 0 ;;
   esac

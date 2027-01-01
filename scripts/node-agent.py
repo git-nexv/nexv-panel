@@ -355,7 +355,7 @@ def open_port(port):
         code, _ = run(['firewall-cmd', '--state'])
         if code == 0:
             run(['firewall-cmd', '-q', '--permanent', '--add-port=%d/tcp' % port])
-            run(['firewall-cmd', '-q', '--reload'])
+            run(['firewall-cmd', '-q', '--add-port=%d/tcp' % port])
 
 
 def set_port(wanted):

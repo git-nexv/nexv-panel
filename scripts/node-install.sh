@@ -245,7 +245,7 @@ if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: a
   ok "Opened $PORT and $SS_PORT in ufw"
 elif command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
   firewall-cmd -q --permanent --add-port="$PORT"/tcp --add-port="$SS_PORT"/tcp --add-port="$SS_PORT"/udp || true
-  firewall-cmd -q --reload || true
+  firewall-cmd -q --add-port="$PORT"/tcp --add-port="$SS_PORT"/tcp --add-port="$SS_PORT"/udp || true
   ok "Opened $PORT and $SS_PORT in firewalld"
 fi
 
