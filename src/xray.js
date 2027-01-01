@@ -1146,6 +1146,16 @@ function buildConfig() {
   }
   /* tunnels to a server abroad: after the admin's own rules, so a rule that
      keeps Iranian sites direct still wins, and before the default outbound */
+  // Explicit reverse exits precede the direct tunnel's catch-all. Keep
+  // security filters and administrator routing rules ahead of both.
+  for (const t of d.reverseTunnels || []) {
+    if (!t.exitNode || !t.installedAt || !t.routed || !t.enable) continue;
+    const inboundTag = live.filter(i => t.inboundIds.includes(i.id)).map(i => i.tag);
+    if (!inboundTag.length) continue;
+    const draft = require('./rathole').exitDraft(t);
+    outbounds.push(outboundConfig(draft));
+    rules.push({ type: 'field', inboundTag, outboundTag: draft.tag });
+  }
   const tunnels = tunnel.contribute(d, live);
   if (tunnels.outbounds.length) {
     outbounds.push(...tunnels.outbounds);

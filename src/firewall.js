@@ -264,6 +264,9 @@ async function sync(db) {
   // panel is actually answering on right now, so it is the one to open
   want(process.env.NEXV_PORT, 'tcp');
   want(d.settings.subPort, 'tcp');
+  for (const t of d.reverseTunnels || []) {
+    if (t.exitNode && t.installedAt && t.enable) want(t.tunnelPort, 'tcp');
+  }
   // ssh moved off 22 from the panel: its port must stay open, always
   if (d.server && Number(d.server.sshPort) > 0) want(d.server.sshPort, 'tcp');
   if (d.settings.domain) { want(80, 'tcp'); want(443, 'tcp'); }

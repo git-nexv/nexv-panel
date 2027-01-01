@@ -265,7 +265,26 @@ function localAddr(inb) {
   return l.includes(':') ? `[${l.replace(/^\[|\]$/g, '')}]` : l;
 }
 
+// Panel-side listener, node-side dialler. Only an authenticated node's
+// Shadowsocks service is forwarded, and only to the panel's loopback.
+function exitDraft(t) {
+  const nodes = require('./nodes');
+  const node = nodes.byId(t.exitNode);
+  if (!node || node.host !== t.iranHost || !node.ss?.password || Number(node.ss.port) !== t.exitPort) {
+    throw new Error('The node changed. Recreate its reverse exit.');
+  }
+  return { ...nodes.outboundDraft(node, 'reverse-' + t.id), address: '127.0.0.1', port: t.loopPort };
+}
+
+function remoteToml(t) {
+  return t.exitNode ? clientToml(t) : serverToml(t);
+}
+
 function services(t) {
+  if (t.exitNode) return ['tcp', 'udp'].map(type => ({
+    name: 'exit_' + type, type, key: t.loopPort + '/' + type,
+    port: t.loopPort, local: '127.0.0.1:' + t.exitPort, remark: t.name
+  }));
   const out = [];
   const seen = new Set();
   for (const inb of db.data.inbounds || []) {
@@ -321,7 +340,7 @@ function serverToml(t) {
     `# nexv port=${s.port} type=${s.type}`,
     `[server.services.${s.name}]`,
     `type = "${s.type}"`,
-    `bind_addr = "${BIND()}:${s.port}"`,
+    `bind_addr = "${t.exitNode ? '127.0.0.1' : BIND()}:${s.port}"`,
     ...(s.type === 'tcp' ? ['nodelay = true'] : []),
     ''
   ].join('\n'));
@@ -332,7 +351,7 @@ function clientToml(t) {
   const head = [
     '# written by the NexV panel',
     '[client]',
-    `remote_addr = "${bracket(t.iranHost)}:${t.tunnelPort}"`,
+    `remote_addr = "${bracket(t.exitNode ? t.panelHost : t.iranHost)}:${t.tunnelPort}"`,
     `default_token = "${t.token}"`,
     'heartbeat_timeout = 60',
     'retry_interval = 2',
@@ -373,7 +392,7 @@ busy() {
   command -v ss >/dev/null 2>&1 || return 1
   if [ "$2" = udp ]; then f=-Hnulp; else f=-Hntlp; fi
   # only a listener on an address the Iran side binds counts: all of them, or ours
-  ss $f "sport = :$1" 2>/dev/null | grep -v '"rathole"' | awk -v ip="$BIP" -v p=":$1" '
+  ss $f "sport = :$1" 2>/dev/null | awk -v ip="$BIP" -v p=":$1" '
     { a = $4; if (ip == "0.0.0.0" || a == "*" p || a == "0.0.0.0" p || a == "[::]" p || a == ip p) f = 1 }
     END { exit !f }'
 }
@@ -387,10 +406,23 @@ openport() {
   fi
 }
 lastlog() { journalctl -u "$SERVICE" -n "\${1:-3}" --no-pager -o cat 2>/dev/null | sed 's/\\x1b\\[[0-9;]*m//g'; }
+failure_reason() {
+  local logs
+  logs=$(lastlog 30)
+  if echo "$logs" | grep -qiE 'address already in use|os error 98'; then echo "Port already in use"
+  elif echo "$logs" | grep -qiE 'permission denied|os error 13'; then echo "Permission denied"
+  elif echo "$logs" | grep -qiE 'parse|invalid|config error'; then echo "Invalid Rathole configuration"
+  else echo "Check journalctl -u $SERVICE -n 30"; fi
+}
 case "$ACTION" in
   config)
     umask 077
     head -c 1048576 > "$DIR/new.toml"
+    if [ "${t.exitNode ? 'client' : 'server'}" = client ]; then
+      # This role never needs arbitrary service mappings from the SSH key.
+      [ "$(sha256sum "$DIR/new.toml" | cut -d' ' -f1)" = "${t.exitNode ? sha256(clientToml(t)) : ''}" ] || fail "Unexpected node exit configuration. Reinstall this exit."
+      LP= ASKED= SKIP= CANDS=
+    else
     grep -q '^\\[server\\]' "$DIR/new.toml" || fail "the panel sent an empty config"
     BIP=$(sed -n 's/^bind_addr = "\\(.*\\):[0-9]*"$/\\1/p' "$DIR/new.toml" | head -1)
     LP=$(sed -n 's/^# nexv-listen port=\\([0-9]*\\).*/\\1/p' "$DIR/new.toml" | head -1)
@@ -417,6 +449,8 @@ case "$ACTION" in
       !drop { print }' "$DIR/new.toml" > "$DIR/new2.toml" && mv "$DIR/new2.toml" "$DIR/new.toml"
     openport "$LP" tcp
     for s in $(sed -n 's/^# nexv port=\\([0-9]*\\) type=\\([a-z]*\\)$/\\1\\/\\2/p' "$DIR/new.toml"); do openport "\${s%/*}" "\${s#*/}"; done
+    grep -q '^# nexv port=' "$DIR/new.toml" || fail "No free inbound port on the relay. Check for a port conflict or reversed server roles."
+    fi
     if cmp -s "$DIR/new.toml" "$DIR/config.toml" && systemctl is-active -q "$SERVICE"; then
       rm -f "$DIR/new.toml"
     else
@@ -438,7 +472,7 @@ case "$ACTION" in
         sleep 2
       done
       rm -f "$DIR/new.toml"
-      systemctl is-active -q "$SERVICE" || fail "Rathole did not start on the Iran server: $(lastlog 2 | grep -v RUST_BACKTRACE | sed "s/', .*//" | tr '\\n' ' ')"
+      systemctl is-active -q "$SERVICE" || fail "Rathole failed: $(failure_reason)"
     fi
     [ "$LP" != "$ASKED" ] && echo "NEXV_RATHOLE_PORT=$LP"
     echo "NEXV_RATHOLE_SKIPPED=$(echo $SKIP)"
@@ -451,7 +485,7 @@ case "$ACTION" in
     ;;
   restart)
     systemctl restart "$SERVICE"; sleep 2
-    systemctl is-active -q "$SERVICE" || fail "Rathole did not start: $(lastlog 2 | tr '\\n' ' ')"
+      systemctl is-active -q "$SERVICE" || fail "Rathole failed: $(failure_reason)"
     echo "NEXV_RATHOLE_OK"
     ;;
   uninstall)
@@ -535,7 +569,7 @@ Description=NexV reverse tunnel (Rathole server)
 After=network-online.target
 Wants=network-online.target
 [Service]
-ExecStart=$DIR/rathole --server $DIR/config.toml
+ExecStart=$DIR/rathole --${t.exitNode ? 'client' : 'server'} $DIR/config.toml
 Restart=always
 RestartSec=2
 LimitNOFILE=1048576
@@ -571,7 +605,7 @@ if ! sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null | grep -q bbr; then
     sysctl -q -p /etc/sysctl.d/99-nexv-bbr.conf >/dev/null 2>&1
   fi
 fi
-echo '${Buffer.from(serverToml(t)).toString('base64')}' | base64 -d | "$DIR/apply.sh" config
+echo '${Buffer.from(remoteToml(t)).toString('base64')}' | base64 -d | "$DIR/apply.sh" config
 `;
 }
 
@@ -667,7 +701,7 @@ function readResult(t, out) {
   if (moved) t.tunnelPort = Number(moved[1]);
   const warnings = [...out.matchAll(/NEXV_RATHOLE_WARN=(.+)/g)].map((m) => m[1].trim());
   t.push = { at: Date.now(), ok: true, error: '', skipped };
-  t.pushedHash = sha256(serverToml(t));
+  t.pushedHash = sha256(remoteToml(t));
   return { skipped, warnings, movedTo: moved ? Number(moved[1]) : null };
 }
 
@@ -704,7 +738,7 @@ async function installOverSsh(t, { port, user, password }, onStep = () => {}) {
 async function push(t) {
   const before = t.tunnelPort;
   try {
-    const out = await sshKey(t, 'config', serverToml(t));
+    const out = await sshKey(t, 'config', remoteToml(t));
     const res = readResult(t, out);
     if (!t.installedAt) t.installedAt = Date.now();
     return Object.assign(res, { ok: true, portChanged: before !== t.tunnelPort });
@@ -735,12 +769,12 @@ function trimLog(file) {
   try { if (fs.statSync(file).size > 2 * 1024 * 1024) fs.truncateSync(file, 0); } catch (_) { /* none yet */ }
 }
 
-function spawnChild(id, bin, conf, log) {
+function spawnChild(id, bin, conf, log, role) {
   const entry = children.get(id) || { stop: false };
   children.set(id, entry);
   const fd = fs.openSync(log, 'a');
   // parseLog needs the INFO message confirming the control channel.
-  const child = spawn(bin, ['--client', conf], {
+  const child = spawn(bin, [role, conf], {
     stdio: ['ignore', fd, fd], env: { ...process.env, RUST_LOG: 'info' }
   });
   fs.closeSync(fd);
@@ -748,7 +782,7 @@ function spawnChild(id, bin, conf, log) {
   child.on('error', () => { /* exit follows */ });
   child.on('exit', () => {
     if (entry.child !== child || entry.stop) return;
-    entry.timer = setTimeout(() => { if (!entry.stop) spawnChild(id, bin, conf, log); }, 3000);
+    entry.timer = setTimeout(() => { if (!entry.stop) spawnChild(id, bin, conf, log, role); }, 3000);
   });
 }
 
@@ -764,7 +798,7 @@ After=network-online.target
 Wants=network-online.target
 [Service]
 Environment=RUST_LOG=info
-ExecStart=${bin} --client ${conf}
+ExecStart=${bin} --${t.exitNode ? 'server' : 'client'} ${conf}
 Restart=always
 RestartSec=2
 StandardOutput=append:${log}
@@ -782,7 +816,7 @@ WantedBy=multi-user.target
     return;
   }
   await stopChild(short(t));
-  spawnChild(short(t), bin, conf, log);
+  spawnChild(short(t), bin, conf, log, t.exitNode ? '--server' : '--client');
 }
 
 function stopChild(id) {
@@ -843,7 +877,7 @@ async function syncNow({ force } = {}) {
   for (const t of tunnels) {
     if (t.enable === false || !t.installedAt) continue;
     want.add(short(t));
-    const hash = sha256(serverToml(t));
+    const hash = sha256(remoteToml(t));
     const waited = !t.push || t.push.ok || Date.now() - t.push.at > 120000;
     if (hash !== t.pushedHash && (force || waited)) {
       try { await push(t); result.pushed.push(t.id); } catch (err) { result.failed.push({ id: t.id, error: err.message }); }
@@ -852,7 +886,7 @@ async function syncNow({ force } = {}) {
       bin = bin || await localBinary();
       fs.mkdirSync(workDir(t), { recursive: true, mode: 0o700 });
       trimLog(logFile(t));
-      const text = clientToml(t);
+      const text = t.exitNode ? serverToml(t) : clientToml(t);
       let old = '';
       try { old = fs.readFileSync(confFile(t), 'utf8'); } catch (_) { /* first */ }
       if (old !== text) fs.writeFileSync(confFile(t), text, { mode: 0o600 });
@@ -945,6 +979,10 @@ async function statusOf(t) {
   const all = services(t);
   const live = new Set(liveServices(t).map((s) => s.key));
   const running = t.installedAt && t.enable !== false ? await clientRunning(t) : false;
+  if (t.exitNode) {
+    const up = running && (await reach('127.0.0.1', t.loopPort, 500)).ok ? 1 : 0;
+    return { running, up, total: 1, services: [], error: t.clientError || '' };
+  }
   const { state, general } = parseLog(tail(logFile(t)), t);
   const rows = all.map((s) => {
     if (!live.has(s.key)) return { ...s, state: 'skipped', error: `port ${s.port}/${s.type.toUpperCase()} is taken by another program on the Iran server` };
@@ -961,6 +999,7 @@ async function statusOf(t) {
 function relaysFor(inb) {
   const out = [];
   for (const t of db.data.reverseTunnels || []) {
+    if (t.exitNode) continue;
     if (t.enable === false || !t.installedAt) continue;
     if (!t.all && !(t.inboundIds || []).includes(inb.id)) continue;
     const skipped = new Set((t.push && t.push.skipped) || []);
@@ -972,10 +1011,11 @@ function relaysFor(inb) {
 
 function view(t, status) {
   return {
+    ...(t.exitNode ? { exitNode: t.exitNode, panelHost: t.panelHost, routed: !!t.routed } : {}),
     id: t.id, name: t.name, iranHost: t.iranHost, sshPort: t.sshPort, sshUser: t.sshUser,
     tunnelPort: t.tunnelPort, portAuto: !!t.portAuto, transport: t.transport, all: t.all,
     inboundIds: t.inboundIds, links: t.links, enable: t.enable !== false, installedAt: t.installedAt || null,
-    push: t.push || null, pending: !!t.installedAt && sha256(serverToml(t)) !== t.pushedHash,
+    push: t.push || null, pending: !!t.installedAt && sha256(remoteToml(t)) !== t.pushedHash,
     status: status || null
   };
 }
@@ -1002,7 +1042,7 @@ function reach(host, port, timeout = 5000) {
 
 module.exports = {
   VERSION, ASSETS, TRANSPORTS, LINK_MODES, PORT_CANDIDATES,
-  normalize, services, liveServices, typesOf, serverToml, clientToml, applyScript, installScript, installCommand,
+  exitDraft, normalize, services, liveServices, typesOf, serverToml, clientToml, applyScript, installScript, installCommand,
   installOverSsh, push, remoteStatus, sync, resume, remove, statusOf, parseLog, relaysFor, view, download, reach,
   noiseKeys, sshKeys, unzipOne, archOf, binaryFor, byId, list, short, remoteDir, remoteService, stopClient, hasSystemd
 };

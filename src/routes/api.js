@@ -2108,6 +2108,7 @@ router.post('/update/seen', (req, res) => {
 function reservedPorts() {
   const s = db.settings;
   return [
+    ...rathole.list().filter(t => t.exitNode).flatMap(t => [t.loopPort, t.tunnelPort].map(port => ({ port, what: 'reverse exit' }))),
     { port: Number(s.panelPort || 2087), what: 'the panel' },
     // NEXV_PORT overrides the stored setting at run time; reserve both, since a
     // restart can move the panel back onto the configured one
@@ -3948,19 +3949,102 @@ async function reverseReply(t, req) {
   return Object.assign(rathole.view(t, await rathole.statusOf(t)), { command: rathole.installCommand(t, panelBase(req)) });
 }
 
+async function prepareExit(body) {
+  const node = nodesLib.byId(body.exitNode);
+  if (!node?.ss?.password || !Number.isInteger(Number(node.ss.port)) || node.ss.port < 1 || node.ss.port > 65535) {
+    throw new Error('A paired node with a Shadowsocks service is required');
+  }
+  const panelHost = String(body.panelHost || '').trim();
+  if (require('net').isIP(panelHost) !== 4 || panelHost === node.host) throw new Error('Enter the public IPv4 of the panel server');
+  const ids = exitMembers(body.inboundIds);
+  const t = rathole.normalize({ name: node.name, iranHost: node.host, sshPort: body.sshPort,
+    transport: 'noise', all: false, inboundIds: ids });
+  const net = require('net');
+  async function allocate(host) {
+    for (let i = 0; i < 8; i++) {
+      const port = await new Promise((resolve, reject) => {
+        const listener = net.createServer(socket => socket.destroy());
+        listener.once('error', reject);
+        listener.listen(0, host, () => {
+          const selected = listener.address().port;
+          listener.close(() => resolve(selected));
+        });
+      });
+      if (port !== t.tunnelPort && !portConflict(port, '0.0.0.0')) return port;
+    }
+    throw new Error('No free tunnel port');
+  }
+  t.tunnelPort = await allocate('0.0.0.0');
+  t.loopPort = await allocate('127.0.0.1');
+  if (rathole.list().some(x => x.exitNode === node.id)) throw new Error('This node already has a reverse exit');
+  return Object.assign(t, { panelHost, exitNode: node.id, exitPort: Number(node.ss.port), portAuto: false, routed: false });
+}
+
+function exitMembers(ids) {
+  if (!Array.isArray(ids) || !ids.length || ids.some(id => !db.data.inbounds.some(i =>
+    i.id === id && i.enable !== false && !xray.isForeign(i)))) throw new Error('Choose an active Xray inbound');
+  return [...new Set(ids)];
+}
+
+async function activateReverseService(t) {
+  const result = await rathole.sync({ force: true });
+  if (!t.exitNode) return xray.apply().catch(() => null);
+  if (result?.error) throw new Error(result.error);
+  const failed = result?.failed?.find(item => item.id === t.id);
+  if (failed) throw new Error(failed.error);
+  await firewall.sync(db);
+}
+
+async function probeExit(t) {
+  const draft = rathole.exitDraft(t);
+  return probe.testOutbound(xray.outboundConfig(draft), draft);
+}
+
+async function updateExit(old, body) {
+  const routed = body.routed === undefined ? old.routed : body.routed === true;
+  // Disconnection must still work after a previously selected inbound was deleted.
+  const inboundIds = body.inboundIds || routed ? exitMembers(body.inboundIds ?? old.inboundIds) : old.inboundIds;
+  const updated = { ...old, inboundIds, routed };
+  if (updated.routed) {
+    if (!old.installedAt || !old.enable) throw new Error('Install the node tunnel first');
+    const test = await probeExit(old);
+    if (!test.ok) throw new Error(test.error || 'Reverse exit test failed');
+    if (rathole.list().some(t => t !== old && t.exitNode && t.routed && t.inboundIds.some(id => updated.inboundIds.includes(id)))) {
+      throw new Error('Another reverse exit already routes this inbound');
+    }
+  }
+  const list = rathole.list();
+  const index = list.indexOf(old);
+  if (index < 0) throw new Error('Tunnel changed. Refresh and try again.');
+  list[index] = updated;
+  db.saveNow();
+  if (old.routed || updated.routed) {
+    try {
+      const result = await xray.apply();
+      if (!result.ok) throw new Error(result.error || 'Xray rejected this route');
+    } catch (err) {
+      list[index] = old;
+      db.saveNow();
+      await xray.apply();
+      throw err;
+    }
+  }
+  return updated;
+}
+
 router.get('/reverse', leaderOnly, async (req, res) => {
   const list = [];
   for (const t of rathole.list()) list.push(rathole.view(t, await rathole.statusOf(t)));
   res.json({
     tunnels: list,
-    transports: rathole.TRANSPORTS,
-    inbounds: db.data.inbounds.map((i) => ({ id: i.id, remark: i.remark || i.tag, protocol: i.protocol, port: i.port, types: rathole.typesOf(i) }))
+    panelHost: db.settings.serverIP, transports: rathole.TRANSPORTS,
+    inbounds: db.data.inbounds.map((i) => ({ id: i.id, remark: i.remark || i.tag, protocol: i.protocol, port: i.port, active: i.enable !== false, types: rathole.typesOf(i) }))
   });
 });
 
 router.post('/reverse', leaderOnly, async (req, res) => {
   let t;
-  try { t = rathole.normalize(req.body || {}, null); } catch (err) { return bad(res, err.message); }
+  try { t = req.body?.exitNode ? await prepareExit(req.body) : rathole.normalize(req.body || {}, null); } catch (err) { return bad(res, err.message); }
   rathole.list().push(t);
   db.saveNow();
   logEvent('tunnel', `added reverse tunnel ${t.name} to ${t.iranHost}`);
@@ -3970,6 +4054,10 @@ router.post('/reverse', leaderOnly, async (req, res) => {
 router.put('/reverse/:id', leaderOnly, async (req, res) => {
   const old = reverseById(req.params.id);
   if (!old) return bad(res, 'tunnel not found', 404);
+  if (old.exitNode) {
+    try { return res.json(await reverseReply(await updateExit(old, req.body || {}), req)); }
+    catch (err) { return bad(res, err.message); }
+  }
   let t;
   try { t = rathole.normalize(req.body || {}, old); } catch (err) { return bad(res, err.message); }
   db.data.reverseTunnels = rathole.list().map((x) => (x.id === old.id ? t : x));
@@ -3984,6 +4072,7 @@ router.put('/reverse/:id', leaderOnly, async (req, res) => {
 router.delete('/reverse/:id', leaderOnly, async (req, res) => {
   const t = reverseById(req.params.id);
   if (!t) return bad(res, 'tunnel not found', 404);
+  if (t.exitNode && t.routed) return bad(res, 'Disconnect the reverse exit before deleting it');
   db.data.reverseTunnels = rathole.list().filter((x) => x.id !== t.id);
   db.saveNow();
   const remote = await rathole.remove(t);
@@ -4006,8 +4095,7 @@ router.post('/reverse/:id/install', leaderOnly, (req, res) => {
     const result = await rathole.installOverSsh(t, { port, user, password }, (step) => { job.step = step; });
     db.saveNow();
     job.step = 'connecting-tunnel';
-    await rathole.sync({ force: true });
-    await xray.apply().catch(() => null);
+    await activateReverseService(t);
     /* the control channel takes a moment: wait for it rather than report "waiting" */
     let status = null;
     for (let i = 0; i < 12; i++) {
@@ -4040,8 +4128,7 @@ router.post('/reverse/:id/push', leaderOnly, async (req, res) => {
   if (!t) return bad(res, 'tunnel not found', 404);
   try {
     const out = await rathole.push(t);
-    await rathole.sync({ force: true });
-    await xray.apply().catch(() => null);
+    await activateReverseService(t);
     res.json(Object.assign(out, { tunnel: await reverseReply(t, req) }));
   } catch (err) {
     bad(res, err.message);
@@ -4056,6 +4143,9 @@ router.post('/reverse/:id/push', leaderOnly, async (req, res) => {
 router.post('/reverse/:id/test', leaderOnly, async (req, res) => {
   const t = reverseById(req.params.id);
   if (!t) return bad(res, 'tunnel not found', 404);
+  if (t.exitNode) {
+    try { return res.json(await probeExit(t)); } catch (err) { return bad(res, err.message); }
+  }
   const door = await rathole.reach(t.iranHost, t.tunnelPort);
   const status = await rathole.statusOf(t);
   const byInbound = new Map();
@@ -4949,6 +5039,7 @@ router.put('/nodes/:id/ssh-rotate', leaderOnly, (req, res) => {
 
 /* forgotten here, and - when asked - everything removed from the server too */
 router.delete('/nodes/:id', leaderOnly, async (req, res) => {
+  if (rathole.list().some(t => t.exitNode === req.params.id)) return bad(res, 'Remove the reverse exit first');
   const d = db.data;
   const node = nodesLib.byId(req.params.id);
   if (!node) return bad(res, 'not found', 404);

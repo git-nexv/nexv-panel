@@ -447,6 +447,18 @@ Rathole clients use INFO logging to detect established control channels.
 Already-running systemd tunnel clients keep their current configuration until
 the panel next starts them.
 
+### Reverse exit with the panel in Iran
+
+In Servers → Tunnel → Reverse exit (Rathole), select a paired foreign node
+and one active Xray inbound. Verify the public IPv4 of the panel. Install on
+the foreign node, then use Test and route. The node dials the displayed TCP
+port on the panel using Noise. If a provider firewall is active, allow that
+port from the node. The forwarded Shadowsocks service stays on loopback.
+Explicit routing rules take priority over this exit, which precedes direct
+tunnel defaults. Disconnect route restores the previous routing rules.
+Subscription addresses do not change. The separate Reverse tunnel option
+is for a panel abroad and a relay in Iran.
+
 ### Testing ports used by other services
 
 In Settings → DDoS, enter individual TCP or UDP ports separated by commas.

@@ -217,3 +217,72 @@ test('the panel\'s client carries TCP and UDP through a real rathole server', ne
     }
   }
 });
+
+test('foreign node dials the panel and exposes only its local exit on loopback', needBin, async ctx => {
+  inbounds();
+  const api = require('../src/routes/api');
+  const xray = require('../src/xray');
+  const probe = require('../src/probe');
+  const node = { id: 'de', name: 'DE', host: '192.0.2.7',
+    ss: { port: 39214, method: 'aes-256-gcm', password: crypto.randomUUID() } };
+  db.data.nodes = [node];
+  db.data.reverseTunnels = [];
+  const call = async (method, body, id) => {
+    const path = id ? '/reverse/:id' : '/reverse';
+    const route = api.stack.find(s => s.route?.path === path && s.route.methods[method]).route;
+    let response;
+    await route.stack.at(-1).handle({ body, params: { id }, query: {} },
+      { status() { return this; }, json(v) { response = v; } });
+    return response;
+  };
+  const saved = await call('post', { exitNode: node.id, panelHost: '127.0.0.2', inboundIds: ['v'] });
+  assert.ok(saved.id, saved.error);
+  const t = rh.byId(saved.id);
+  const echo = net.createServer(s => s.on('data', buf => s.end(buf))).listen(node.ss.port, '127.0.0.1');
+  const conf = path.join(process.env.NEXV_DATA_DIR, 'exit-client.toml');
+  fs.writeFileSync(conf, rh.clientToml(t));
+  t.pushedHash = crypto.createHash('sha256').update(rh.clientToml(t)).digest('hex');
+  t.installedAt = Date.now();
+  execFileSync('bash', ['-n'], { input: rh.installScript(t) });
+  assert.match(rh.installScript(t), /rathole --client/);
+  const client = spawn(BIN, ['--client', conf], { stdio: 'ignore' });
+  ctx.after(async () => {
+    client.kill();
+    echo.close();
+    db.data.reverseTunnels = [];
+    await rh.sync();
+  });
+  await rh.sync();
+  for (let i = 0; i < 40 && !(await rh.statusOf(t)).up; i++) await sleep(200);
+  assert.equal((await rh.statusOf(t)).up, 1);
+  assert.equal((await rh.reach('127.0.0.2', t.loopPort)).ok, false);
+  const payload = await new Promise((resolve, reject) => {
+    const s = net.connect(t.loopPort, '127.0.0.1', () => s.write('reverse'));
+    s.setTimeout(3000, () => s.destroy(new Error('timeout')));
+    s.on('data', data => { resolve(String(data)); s.destroy(); });
+    s.on('error', reject);
+  });
+  assert.equal(payload, 'reverse');
+  const udp = require('node:dgram').createSocket('udp4');
+  const phone = require('node:dgram').createSocket('udp4');
+  ctx.after(() => { udp.close(); phone.close(); });
+  udp.on('message', (m, r) => udp.send(m, r.port, r.address)).bind(node.ss.port, '127.0.0.1');
+  await new Promise(resolve => udp.once('listening', resolve));
+  const reply = await new Promise(resolve => {
+    const timer = setTimeout(() => resolve('timeout'), 3000);
+    phone.once('message', m => { clearTimeout(timer); resolve(String(m)); });
+    phone.send('reverse udp', t.loopPort, '127.0.0.1');
+  });
+  assert.equal(reply, 'reverse udp');
+  assert.deepEqual(rh.relaysFor(db.data.inbounds[0]), []);
+  ctx.mock.method(xray, 'apply', async () => ({ ok: true }));
+  ctx.mock.method(probe, 'testOutbound', async () => ({ ok: false, error: 'offline' }));
+  assert.equal((await call('put', { routed: true }, t.id)).error, 'offline');
+  assert.equal(rh.byId(t.id).routed, false);
+  probe.testOutbound.mock.mockImplementation(async () => ({ ok: true }));
+  assert.equal((await call('put', { routed: true }, t.id)).routed, true);
+  const cfg = xray.buildConfig();
+  const rule = cfg.routing.rules.find(r => r.outboundTag === 'reverse-' + t.id);
+  assert.deepEqual(rule.inboundTag, ['in-v']);
+  assert.equal((await call('put', { routed: false }, t.id)).routed, false);
+});
