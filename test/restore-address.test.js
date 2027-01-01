@@ -80,3 +80,15 @@ test('subscription hostname survives restore without changing client identity', 
   await request('/settings', { subDomain: '' });
   assert.equal(api.subUrl('same'), 'https://old.example.org:2096/old/same');
 });
+
+test('restored TLS defaults follow the migrated domain while custom certificates stay intact', () => {
+  const data = backup();
+  const i = data.inbounds[0];
+  i.certFile = '/etc/letsencrypt/live/' + old + '/fullchain.pem';
+  i.keyFile = '/etc/letsencrypt/live/' + old + '/privkey.pem';
+  data.inbounds.push({ ...i, certFile: 'custom.pem', keyFile: 'custom.key' });
+  require('../src/restore-address').prepareRestore(data, { domain, certFile: 'new.pem', keyFile: 'new.key' });
+  assert.equal(i.certFile, '');
+  assert.equal(i.keyFile, '');
+  assert.equal(data.inbounds[2].certFile, 'custom.pem');
+});

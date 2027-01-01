@@ -4522,6 +4522,11 @@ function inboundForm(existing) {
             mldsa65Verify: rMldsaVerify.value.trim()
           }
         };
+        if (payload.protocol === 'shadowsocks' && v.protocol !== 'shadowsocks' &&
+            (payload.network !== 'tcp' || payload.security !== 'none' || payload.tcpType !== 'none')) {
+          if (!window.confirm('Standard Shadowsocks links require plain transport. Switch to TCP without TLS, REALITY or HTTP camouflage? Shadowsocks encryption stays enabled. Clients must refresh their subscription.')) return;
+          Object.assign(payload, { network: 'tcp', security: 'none', tcpType: 'none' });
+        }
         try {
           const saved = existing
             ? await api.put(`/inbounds/${existing.id}`, payload)

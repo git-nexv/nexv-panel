@@ -62,8 +62,7 @@ function randomPass(bytes = 16) { return crypto.randomBytes(bytes).toString('bas
 
 /** Shadowsocks-2022 needs a standard-base64 PSK whose length matches the cipher. */
 function ssKey(method) {
-  const bits = /aes-256|chacha20/.test(method || '') ? 32 : 16;
-  return crypto.randomBytes(bits).toString('base64');
+  return crypto.randomBytes(ssKeys.keySize(method)).toString('base64');
 }
 function isSS2022(method) { return String(method || '').startsWith('2022-'); }
 
@@ -2295,17 +2294,45 @@ function realityProblem(reality) {
   return '';
 }
 
-function inboundMissing(inb) {
+// Stage credentials on copies so a failed apply can restore existing accounts.
+function prepareMembers(inb, members, attach = false) {
+  const originals = db.data.clients;
+  const selected = new Set(members);
+  const clients = originals.map(c => selected.has(c) ? { ...c } : c);
+  for (let index = 0; index < clients.length; index++) {
+    const c = clients[index];
+    if (c === originals[index]) continue;
+    if (attach && !membership.isOn(c, inb.id)) membership.addInbound(c, inb.id);
+    if (inb.protocol === 'wireguard') peers.provision(c, clients);
+    if (inb.protocol === 'shadowsocks') ssKeys.provision(c, [inb]);
+  }
+  const rollback = new Map();
+  for (let index = 0; index < clients.length; index++) {
+    if (clients[index] !== originals[index]) rollback.set(clients[index], originals[index]);
+  }
+  db.data.clients = clients;
+  return () => {
+    db.data.clients = db.data.clients.map(c => rollback.get(c) || c);
+  };
+}
+
+function inboundMissing(inb, previous) {
   if (inb.protocol === 'shadowsocks' && inb.method === '2022-blake3-chacha20-poly1305') {
     return 'Multi-user Shadowsocks 2022 requires AES-128-GCM or AES-256-GCM';
   }
-  if (inb.protocol === 'shadowsocks' && !inb.password) {
-    return 'a Shadowsocks password is required - use Generate to make one';
+  if (inb.protocol === 'shadowsocks') {
+    const changedSize = previous && previous.method !== inb.method &&
+      inb.password === previous.password && isSS2022(inb.method) &&
+      (!isSS2022(previous.method) || ssKeys.keySize(previous.method) !== ssKeys.keySize(inb.method));
+    if (!inb.password || changedSize) inb.password = ssKey(inb.method);
+    if (isSS2022(inb.method) && !ssKeys.validKey(inb.password, ssKeys.keySize(inb.method))) {
+      return 'Invalid Shadowsocks server key for this cipher. Use Generate.';
+    }
   }
   if (inb.protocol === 'wireguard' && !inb.wgPrivateKey) {
-    return 'WireGuard needs a private key - use Generate to make one';
+    inb.wgPrivateKey = crypto.randomBytes(32).toString('base64');
   }
-  if (inb.security === 'reality') return realityProblem(inb.reality);
+  if (inb.security === 'reality' && !['wireguard', 'mtproto'].includes(inb.protocol)) return realityProblem(inb.reality);
   return '';
 }
 
@@ -2576,12 +2603,19 @@ router.put('/inbounds/:id', async (req, res) => {
   if (clash) return bad(res, clash);
   /* the same rules as on create: xray would refuse the whole config over one of
      these, and its own message names none of them in words anybody can act on */
-  const missing = inboundMissing(updated);
+  const missing = inboundMissing(updated, before);
   if (missing) return bad(res, missing);
+  let undo;
+  try {
+    if (['shadowsocks', 'wireguard'].includes(updated.protocol)) {
+      undo = prepareMembers(updated, membership.clientsOn(d.clients, updated.id));
+    }
+  } catch (err) { return bad(res, err.message); }
   d.inbounds[idx] = updated;
   db.saveNow();
   const applied = await xray.apply();
   if (!applied.ok) {
+    undo?.();
     d.inbounds[idx] = before;
     db.saveNow();
     await xray.apply();
@@ -2662,18 +2696,14 @@ router.post('/inbounds/:id/attach', async (req, res) => {
     : d.clients.filter((c) => (body.clientIds || []).includes(c.id));
   if (!wanted.length) return bad(res, 'no clients to attach');
 
-  const before = new Map(wanted.map((c) => [c.id, membership.inboundIdsOf(c)]));
-  let moved = 0;
-  for (const client of wanted) {
-    if (membership.isOn(client, inb.id)) continue;
-    membership.addInbound(client, inb.id);
-    moved++;
-  }
+  const moved = wanted.filter(c => !membership.isOn(c, inb.id)).length;
+  let undo;
+  try { undo = prepareMembers(inb, wanted, true); }
+  catch (err) { return bad(res, err.message); }
   db.saveNow();
   const applied = await xray.apply();
   if (!applied.ok) {
-    // xray refused the result, so nobody gets attached
-    for (const client of wanted) membership.setInbounds(client, before.get(client.id));
+    undo();
     db.saveNow();
     await xray.apply();
     return bad(res, applied.error);

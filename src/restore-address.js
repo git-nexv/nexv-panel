@@ -39,7 +39,20 @@ function prepareRestore(incoming, local) {
   if (host(local.domain)) {
     keys.push('domain');
     replaceHost(incoming.inbounds, old, local.domain);
-    if (local.certFile && local.keyFile) keys.push('certFile', 'keyFile');
+    if (local.certFile && local.keyFile) {
+      keys.push('certFile', 'keyFile');
+      // Explicit copies of the old default should follow the migrated host.
+      const live = '/etc/letsencrypt/live/' + host(old);
+      for (const i of incoming.inbounds) {
+        if (i.security !== 'tls' || !host(old) || host(old) === host(local.domain) ||
+            host(i.sni || i.address) !== host(local.domain) || i.certContent || i.keyContent) continue;
+        if ((saved.certFile && saved.keyFile && i.certFile === saved.certFile && i.keyFile === saved.keyFile) ||
+            (i.certFile === live + '/fullchain.pem' && i.keyFile === live + '/privkey.pem')) {
+          i.certFile = '';
+          i.keyFile = '';
+        }
+      }
+    }
   }
   if (local.serverIP) keys.push('serverIP');
   const kept = [];

@@ -5,11 +5,16 @@ function keySize(method) {
   return /aes-256|chacha20/.test(method) ? 32 : 16;
 }
 
+function validKey(value, bytes) {
+  return typeof value === 'string' && Buffer.from(value, 'base64').length === bytes &&
+    Buffer.from(value, 'base64').toString('base64') === value;
+}
+
 function passwordFor(client, method) {
   const password = client.password || client.uuid;
   if (!method.startsWith('2022-')) return password;
   const bytes = keySize(method);
-  if (Buffer.from(password || '', 'base64').length === bytes && /^[A-Za-z0-9+/]+={0,2}$/.test(password)) return password;
+  if (validKey(password, bytes)) return password;
   return client.ssKeys?.[bytes] || password;
 }
 
@@ -20,10 +25,10 @@ function provision(client, inbounds) {
     if (inbound.protocol !== 'shadowsocks' || !inbound.method?.startsWith('2022-')) continue;
     const bytes = keySize(inbound.method);
     const key = passwordFor(client, inbound.method);
-    if (Buffer.from(key, 'base64').length !== bytes || !/^[A-Za-z0-9+/]+={0,2}$/.test(key)) {
+    if (!validKey(key, bytes)) {
       client.ssKeys[bytes] = crypto.randomBytes(bytes).toString('base64');
     }
   }
   if (!Object.keys(client.ssKeys).length) delete client.ssKeys;
 }
-module.exports = { provision, passwordFor };
+module.exports = { provision, passwordFor, validKey, keySize };
