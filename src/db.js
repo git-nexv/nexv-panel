@@ -34,6 +34,7 @@ const DEFAULTS = () => ({
   outbounds: [],    // xray outbounds beyond the built-in direct/blocked pair
   routing: [],      // routing rules, evaluated in order
   tunnels: [],      // tunnels to a server abroad (src/tunnel.js)
+  reverseTunnels: [], // a server in Iran as the front door, via Rathole (src/rathole.js)
   sessions: [],
   traffic: [],      // { clientId, up, down, at }
   logs: []

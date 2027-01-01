@@ -1373,6 +1373,9 @@ async function apply() {
     const out = await require('./mtproto').sync();
     for (const bad of (out.failed || [])) console.error(`[mtproto] ${bad.id}: ${bad.reason}`);
   } catch (err) { console.error('[mtproto] could not apply:', err.message); }
+  /* reverse tunnels carry inbound ports: a new or moved port goes to the Iran
+     server now, without holding up the save */
+  require('./rathole').sync().catch(() => null);
   let previous = null;
   if (fs.existsSync(XRAY_CONFIG)) previous = fs.readFileSync(XRAY_CONFIG, 'utf8');
 

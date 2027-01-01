@@ -22,6 +22,7 @@ const parselink = require('../parselink');
 const resellers = require('../reseller');
 const probe = require('../probe');
 const tunnel = require('../tunnel');
+const rathole = require('../rathole');
 const botai = require('../botai');
 const system = require('../system');
 const membership = require('../membership');
@@ -3893,6 +3894,177 @@ router.get('/tunnels/:id', leaderOnly, (req, res) => {
   if (!t) return bad(res, 'tunnel not found', 404);
   res.set('Cache-Control', 'no-store');
   res.json(tunnelReply(t));
+});
+
+/* ---------------------------- reverse tunnels ---------------------------- */
+/* a server in Iran as the front door, carried back here by Rathole; see src/rathole.js */
+
+function reverseById(id) { return rathole.byId(id); }
+
+/** The pasted command fetches its binary from here first; the page says where "here" is. */
+function panelBase(req) {
+  const o = String((req.body && req.body.origin) || req.query.origin || '').trim();
+  return /^https?:\/\/[A-Za-z0-9.:\[\]-]+$/.test(o) ? o : '';
+}
+
+async function reverseReply(t, req) {
+  return Object.assign(rathole.view(t, await rathole.statusOf(t)), { command: rathole.installCommand(t, panelBase(req)) });
+}
+
+router.get('/reverse', leaderOnly, async (req, res) => {
+  const list = [];
+  for (const t of rathole.list()) list.push(rathole.view(t, await rathole.statusOf(t)));
+  res.json({
+    tunnels: list,
+    transports: rathole.TRANSPORTS,
+    inbounds: db.data.inbounds.map((i) => ({ id: i.id, remark: i.remark || i.tag, protocol: i.protocol, port: i.port, types: rathole.typesOf(i) }))
+  });
+});
+
+router.post('/reverse', leaderOnly, async (req, res) => {
+  let t;
+  try { t = rathole.normalize(req.body || {}, null); } catch (err) { return bad(res, err.message); }
+  rathole.list().push(t);
+  db.saveNow();
+  logEvent('tunnel', `added reverse tunnel ${t.name} to ${t.iranHost}`);
+  res.json(await reverseReply(t, req));
+});
+
+router.put('/reverse/:id', leaderOnly, async (req, res) => {
+  const old = reverseById(req.params.id);
+  if (!old) return bad(res, 'tunnel not found', 404);
+  let t;
+  try { t = rathole.normalize(req.body || {}, old); } catch (err) { return bad(res, err.message); }
+  db.data.reverseTunnels = rathole.list().map((x) => (x.id === old.id ? t : x));
+  db.saveNow();
+  /* the Iran server gets the change now, so the page can say whether it took */
+  await rathole.sync({ force: true });
+  await xray.apply().catch(() => null);   // links may now name the Iran server, or stop naming it
+  logEvent('tunnel', `updated reverse tunnel ${t.name}`);
+  res.json(await reverseReply(t, req));
+});
+
+router.delete('/reverse/:id', leaderOnly, async (req, res) => {
+  const t = reverseById(req.params.id);
+  if (!t) return bad(res, 'tunnel not found', 404);
+  db.data.reverseTunnels = rathole.list().filter((x) => x.id !== t.id);
+  db.saveNow();
+  const remote = await rathole.remove(t);
+  logEvent('tunnel', `deleted reverse tunnel ${t.name}`);
+  res.json({ ok: true, remote: remote === true ? 'removed' : (remote || 'never installed') });
+});
+
+const reverseJobs = new Map();   // id -> { at, state, step, error, result }
+
+/* two SSH logins and a 1.7 MB upload: the page asks how it is going */
+router.post('/reverse/:id/install', leaderOnly, (req, res) => {
+  const t = reverseById(req.params.id);
+  if (!t) return bad(res, 'tunnel not found', 404);
+  const { port, user, password } = req.body || {};
+  const id = db.id();
+  const job = { at: Date.now(), state: 'running', step: 'connecting', error: '', result: null };
+  reverseJobs.set(id, job);
+  for (const [key, old] of reverseJobs) if (Date.now() - old.at > 3600000) reverseJobs.delete(key);
+  (async () => {
+    const result = await rathole.installOverSsh(t, { port, user, password }, (step) => { job.step = step; });
+    db.saveNow();
+    job.step = 'connecting-tunnel';
+    await rathole.sync({ force: true });
+    await xray.apply().catch(() => null);
+    /* the control channel takes a moment: wait for it rather than report "waiting" */
+    let status = null;
+    for (let i = 0; i < 12; i++) {
+      await new Promise((r) => setTimeout(r, 1000));
+      status = await rathole.statusOf(t);
+      if (status.total && status.up === status.total) break;
+    }
+    job.result = Object.assign(result, { up: status.up, total: status.total, error: status.error });
+    job.state = 'done';
+    logEvent('tunnel', `installed reverse tunnel ${t.name} on ${t.iranHost} over SSH`);
+  })().catch((err) => {
+    job.state = 'failed';
+    job.error = err.message;
+    db.saveNow();
+    logEvent('tunnel', `installing reverse tunnel ${t.name} on ${t.iranHost} failed: ${err.message}`);
+  });
+  if (req.body) delete req.body.password;
+  res.json({ job: id });
+});
+
+router.get('/reverse/jobs/:job', leaderOnly, (req, res) => {
+  const job = reverseJobs.get(req.params.job);
+  if (!job) return bad(res, 'not found', 404);
+  res.json({ state: job.state, step: job.step, error: job.error, result: job.result, seconds: Math.round((Date.now() - job.at) / 1000) });
+});
+
+/* after the pasted command, or whenever the page says "send again": the panel's key does it */
+router.post('/reverse/:id/push', leaderOnly, async (req, res) => {
+  const t = reverseById(req.params.id);
+  if (!t) return bad(res, 'tunnel not found', 404);
+  try {
+    const out = await rathole.push(t);
+    await rathole.sync({ force: true });
+    await xray.apply().catch(() => null);
+    res.json(Object.assign(out, { tunnel: await reverseReply(t, req) }));
+  } catch (err) {
+    bad(res, err.message);
+  }
+});
+
+/**
+ * Through the Iran server and back, the way a user's app would go: the first
+ * client's own link with the Iran host in it, dialled for real. Ports that
+ * are not a proxy a link can describe get a knock (TCP) or the log (UDP).
+ */
+router.post('/reverse/:id/test', leaderOnly, async (req, res) => {
+  const t = reverseById(req.params.id);
+  if (!t) return bad(res, 'tunnel not found', 404);
+  const door = await rathole.reach(t.iranHost, t.tunnelPort);
+  const status = await rathole.statusOf(t);
+  const byInbound = new Map();
+  for (const s of status.services) {
+    if (!byInbound.has(s.inboundId)) byInbound.set(s.inboundId, []);
+    byInbound.get(s.inboundId).push(s);
+  }
+  const results = await Promise.all([...byInbound.entries()].map(async ([inboundId, rows]) => {
+    const inb = db.data.inbounds.find((i) => i.id === inboundId);
+    const base = { inboundId, remark: rows[0].remark, port: rows[0].port, states: rows.map((r) => ({ type: r.type, state: r.state, error: r.error })) };
+    if (!inb || rows.every((r) => r.state === 'skipped')) return Object.assign(base, { ok: false, error: rows[0].error || 'not carried' });
+    const client = membership.clientsOn(db.data.clients, inb.id).find((c) => c.enable !== false);
+    if (client && ['vless', 'vmess', 'trojan', 'shadowsocks'].includes(inb.protocol)) {
+      try {
+        const link = links.buildLink(inb, client, { host: t.iranHost, port: Number(inb.port), security: null, remark: '' });
+        const outbound = parselink.parseShareLink(link);
+        delete outbound.remark;
+        outbound.tag = 'probe-out';
+        let timer;
+        const late = new Promise((resolve) => { timer = setTimeout(() => resolve({ ok: false, error: 'no answer in time' }), 14000); });
+        const r = await Promise.race([probe.testOutbound(outbound, { address: t.iranHost, port: Number(inb.port) }), late]);
+        clearTimeout(timer);
+        return Object.assign(base, r, { how: 'proxy' });
+      } catch (err) { return Object.assign(base, { ok: false, error: err.message, how: 'proxy' }); }
+    }
+    if (rows.some((r) => r.type === 'tcp' && r.state !== 'skipped')) {
+      const r = await rathole.reach(t.iranHost, Number(inb.port));
+      return Object.assign(base, { ok: r.ok, ms: r.ms, error: r.ok ? '' : r.error, how: 'port' });
+    }
+    const up = rows.some((r) => r.state === 'up');
+    return Object.assign(base, { ok: up, error: up ? '' : (rows[0].error || 'the tunnel for this port is not up'), how: 'log' });
+  }));
+  res.json({ door, running: status.running, error: status.error, results });
+});
+
+router.get('/reverse/:id/remote', leaderOnly, async (req, res) => {
+  const t = reverseById(req.params.id);
+  if (!t) return bad(res, 'tunnel not found', 404);
+  try { res.json(await rathole.remoteStatus(t)); } catch (err) { bad(res, err.message); }
+});
+
+router.get('/reverse/:id', leaderOnly, async (req, res) => {
+  const t = reverseById(req.params.id);
+  if (!t) return bad(res, 'tunnel not found', 404);
+  res.set('Cache-Control', 'no-store');
+  res.json(await reverseReply(t, req));
 });
 
 /* -------------------------------- routing ------------------------------- */

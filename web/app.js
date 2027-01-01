@@ -5962,9 +5962,21 @@ const TUNNEL_KINDS = [
 const tunnelHealth = new Map();   // tunnel id -> { at, results }
 
 async function renderTunnels(view) {
-  view.append(pageHead('Connect this server to a server abroad through disguised doors, then send your inbounds out through it.', [
-    el('button', { class: 'btn primary', html: `${icon('plus')} ${t('New tunnel')}`, onclick: () => tunnelDialog(null, data, paint) })
+  view.append(pageHead('Connect this server with another one: a reverse tunnel that makes a server in Iran the way in, or a tunnel out to a server abroad.', [
+    el('button', { class: 'btn primary', html: `${icon('plus')} ${t('Reverse tunnel (Rathole)')}`, onclick: () => reverseDialog(null, rdata, paintReverse) }),
+    el('button', { class: 'btn', html: `${icon('plus')} ${t('New tunnel')}`, onclick: () => tunnelDialog(null, data, paint) })
   ]));
+  view.lastChild.classList.add('roomy');
+  const rlist = el('div', { class: 'tunnel-list' }, [el('div', { class: 'skeleton', style: 'height:96px' })]);
+  const rhow = el('section', { class: 'card tunnel-how' }, [
+    el('strong', { text: 'Reverse tunnel: how it works' }),
+    el('ol', {}, [
+      el('li', { text: 'This panel runs on the server abroad. Make a reverse tunnel with the Iran server\'s IP and choose the inbounds.' }),
+      el('li', { text: 'Give the Iran server\'s SSH password once. The panel installs Rathole there, opens the ports and connects to it from here - the connection starts abroad, which filtering bothers least.' }),
+      el('li', { text: 'Users connect to the Iran server at the same ports, and their links change to the Iran address by themselves. Later changes to the inbounds reach the Iran server without a password.' })
+    ])
+  ]);
+  const list = el('div', { class: 'tunnel-list' }, [el('div', { class: 'skeleton', style: 'height:96px' })]);
   const how = el('section', { class: 'card tunnel-how' }, [
     el('strong', { text: 'How it works' }),
     el('ol', {}, [
@@ -5974,9 +5986,28 @@ async function renderTunnels(view) {
     ]),
     el('div', { class: 'hint', text: 'When the country is cut off completely and only a whitelist is reachable, no protocol gets out; these doors are for filtering, not for a full shutdown.' })
   ]);
-  const list = el('div', { class: 'tunnel-list' }, [el('div', { class: 'skeleton', style: 'height:96px' })]);
-  view.append(list, how);
+  view.append(
+    el('div', { class: 'section-title', text: 'Reverse tunnel (Rathole)' }), rlist,
+    el('div', { class: 'section-title', text: 'Tunnel to a server abroad' }), list, rhow, how
+  );
   let data;
+  let rdata;
+  async function paintReverse() {
+    try { rdata = await api.get('/reverse'); } catch (err) {
+      rlist.innerHTML = '';
+      rlist.append(el('div', { class: 'card faint', text: err.message }));
+      return;
+    }
+    rlist.innerHTML = '';
+    if (!rdata.tunnels.length) {
+      rlist.append(el('div', { class: 'card empty' }, [
+        el('div', { text: 'No reverse tunnel yet. With the panel abroad, a server in Iran can be the address users connect to.' }),
+        el('button', { class: 'btn primary', style: 'margin-top:14px', html: `${icon('plus')} ${t('Reverse tunnel (Rathole)')}`, onclick: () => reverseDialog(null, rdata, paintReverse) })
+      ]));
+    }
+    for (const tun of rdata.tunnels) rlist.append(reverseCard(tun, rdata, paintReverse));
+    hydrateIcons(rlist);
+  }
   async function paint() {
     try { data = await api.get('/tunnels'); } catch (err) {
       list.innerHTML = '';
@@ -5993,7 +6024,7 @@ async function renderTunnels(view) {
     for (const tun of data.tunnels) list.append(tunnelCard(tun, data, paint));
     hydrateIcons(list);
   }
-  await paint();
+  await Promise.all([paintReverse(), paint()]);
 }
 
 function tunnelCard(tun, data, refresh) {
@@ -6184,6 +6215,270 @@ async function tunnelSetupDialog(tun, refresh) {
     el('button', { class: 'btn primary', style: 'grid-column:1/-1', html: `${icon('copy')} ${t('Copy the command')}`, onclick: () => copy(full.command) })
   );
   const { close } = modal({ title: 'Set up the foreign server', subtitle: `${full.name} · ${full.host}`, body: wrap, width: 620 });
+}
+
+/* ---------------------------- reverse tunnels ---------------------------- */
+
+/*
+ * The panel abroad, a server in Iran in front of it: Rathole's server half on
+ * the Iran server, its client here dialling out to it. Each card shows, port
+ * by port, whether the Iran side is carrying it.
+ */
+const REVERSE_TRANSPORTS = [
+  { value: 'noise', label: 'Noise (encrypted, recommended)' },
+  { value: 'websocket', label: 'WebSocket' },
+  { value: 'tcp', label: 'Plain TCP (no encryption of its own)' }
+];
+const reverseHealth = new Map();   // tunnel id -> { at, out }
+
+function reverseState(tun) {
+  const st = tun.status || {};
+  if (!tun.enable) return ['', 'Off', ''];
+  if (!tun.installedAt) return ['warn', 'Iran server not set up', ''];
+  if (tun.push && !tun.push.ok) return ['danger', 'Changes not sent', tun.push.error];
+  if (st.running && st.total && st.up === st.total) return ['ok', 'Connected', ''];
+  if (st.up) return ['warn', `${st.up}/${st.total} ${t('connected')}`, st.error];
+  if (st.running && !st.error && st.services.every((s) => s.state === 'waiting' || s.state === 'skipped')) return ['warn', 'Connecting…', ''];
+  return ['danger', 'Not connected', st.error];
+}
+
+function reverseCard(tun, data, refresh) {
+  const card = el('section', { class: `card tunnel ${tun.enable ? '' : 'off'}` });
+  const [tone, label, why] = reverseState(tun);
+  const health = reverseHealth.get(tun.id);
+  const toggle = el('input', { type: 'checkbox', checked: tun.enable });
+  toggle.addEventListener('change', async () => {
+    try { await api.put(`/reverse/${tun.id}`, { enable: toggle.checked }); toast(toggle.checked ? 'Tunnel on' : 'Tunnel off'); refresh(); } catch (err) { toggle.checked = !toggle.checked; toast(err.message, 'err'); }
+  });
+  const transport = (REVERSE_TRANSPORTS.find((x) => x.value === tun.transport) || {}).value || tun.transport;
+  card.append(el('div', { class: 'tunnel-top' }, [
+    el('span', { class: `live-dot ${tone === 'ok' ? 'on' : ''}` }),
+    el('div', { class: 'tunnel-id' }, [
+      el('strong', { class: 'user-text', text: tun.name }),
+      el('span', { class: 'faint mono', dir: 'ltr', text: `${tun.iranHost}:${tun.tunnelPort} · rathole ${transport}` })
+    ]),
+    el('span', { class: `chip ${tone}`, html: `<i></i>${t(label)}` }),
+    el('label', { class: 'switch', title: t('On') }, [toggle, el('span', { class: 'track' })])
+  ]));
+  if (why) card.append(el('div', { class: `reverse-why ${tone}`, text: t(why) }));
+
+  const services = (tun.status && tun.status.services) || [];
+  const tested = health ? new Map(health.out.results.map((r) => [r.inboundId, r])) : new Map();
+  const doors = el('div', { class: 'tunnel-doors' });
+  for (const s of services) {
+    const r = tested.get(s.inboundId);
+    const okNow = s.state === 'up' && (!r || r.ok);
+    const bad = s.state === 'down' || s.state === 'skipped' || (r && !r.ok);
+    const text = r && r.ok && r.ms ? `${t('Works')} · ${r.ms} ms`
+      : r && !r.ok ? t(r.error || 'No answer')
+        : s.state === 'up' ? t('Connected')
+          : s.state === 'waiting' ? t('Connecting…')
+            : s.state === 'off' ? '—' : t(s.error || 'Not connected');
+    doors.append(el('div', { class: `tunnel-door ${okNow ? 'ok' : bad ? 'bad' : ''}` }, [
+      el('div', { class: 'tunnel-door-name' }, [el('b', { class: 'user-text', dir: 'auto', text: s.remark }), el('span', { class: 'faint mono', dir: 'ltr', text: `${s.type.toUpperCase()} ${s.port}` })]),
+      el('div', { class: 'tunnel-door-state', dir: r && r.ok ? 'ltr' : null, text })
+    ]));
+  }
+  if (!services.length) doors.append(el('div', { class: 'faint', text: 'No inbound goes through it yet - edit it and choose some' }));
+  card.append(doors);
+
+  if (health && !health.out.door.ok) {
+    card.append(el('div', { class: 'reverse-why danger', text: `${t('From here, port')} ${tun.tunnelPort} ${t('on the Iran server does not answer')}: ${t(health.out.door.error)}` }));
+  }
+  card.append(el('div', { class: 'faint tunnel-routed', text: tun.links === 'both'
+    ? t('Links carry both addresses: through the Iran server, and this server directly')
+    : t('Links for these inbounds name the Iran server') }));
+
+  const test = el('button', { class: 'btn', html: `${icon('sparkle')} ${t('Test')}` });
+  test.onclick = async () => {
+    test.disabled = true;
+    test.lastChild.textContent = ` ${t('Testing…')}`;
+    try { reverseHealth.set(tun.id, { at: Date.now(), out: await api.post(`/reverse/${tun.id}/test`, {}) }); } catch (err) { toast(err.message, 'err'); }
+    refresh();
+  };
+  const resend = async () => {
+    try { await api.post(`/reverse/${tun.id}/push`, { origin: location.origin }); toast('Sent to the Iran server'); } catch (err) { toast(err.message, 'err'); }
+    refresh();
+  };
+  card.append(el('div', { class: 'tunnel-actions' }, [
+    el('button', { class: `btn ${tun.installedAt ? 'ghost' : 'primary'}`, html: `${icon('server')} ${t('Set up the Iran server')}`, onclick: () => reverseSetupDialog(tun, refresh) }),
+    ...(tun.installedAt ? [test] : []),
+    popupMenu([
+      { label: 'Edit', onClick: () => reverseDialog(tun, data, refresh) },
+      ...(tun.installedAt ? [{ label: 'Send the settings again', onClick: resend }] : []),
+      'sep',
+      { label: 'Delete', danger: true, onClick: () => confirmDialog(t('Delete this reverse tunnel? Rathole is removed from the Iran server too, and links point at this server again.'), async () => {
+        try { await api.del(`/reverse/${tun.id}`); reverseHealth.delete(tun.id); toast('Deleted'); refresh(); } catch (err) { toast(err.message, 'err'); }
+      }) }
+    ], { class: 'btn icon ghost', html: icon('menu'), title: 'More actions' })
+  ]));
+  return card;
+}
+
+function reverseDialog(tun, data, refresh) {
+  if (!data) return;
+  const form = el('div', { class: 'form-grid' });
+  const name = formField(form, 'Name', el('input', { value: tun ? tun.name : '', placeholder: t('for example Tehran') }));
+  const host = formField(form, 'Iran server IP', el('input', { value: tun ? tun.iranHost : '', placeholder: '185.0.0.10', dir: 'ltr', autocomplete: 'off' }));
+  const port = formField(form, 'Tunnel port', el('input', { type: 'number', dir: 'ltr', value: tun && !tun.portAuto ? tun.tunnelPort : '', placeholder: t('automatic') }), {
+    hint: 'The port on the Iran server that this server connects to. Left empty, the panel picks a free one there (443 first).'
+  });
+  const transport = formField(form, 'Transport', selectOf(REVERSE_TRANSPORTS.map((x) => ({ value: x.value, label: t(x.label) })), tun ? tun.transport : 'noise'));
+  const linksMode = formField(form, 'Links', selectOf([
+    { value: 'relay', label: t('Through the Iran server only') },
+    { value: 'both', label: t('Both: through Iran and direct') }
+  ], tun ? tun.links : 'relay'), { full: true, hint: 'What the share links and subscriptions of these inbounds point to once the tunnel is up.' });
+
+  const all = el('input', { type: 'checkbox', checked: tun ? tun.all : true });
+  const pickBox = el('div', { class: 'tunnel-inbounds' });
+  const picks = {};
+  for (const inb of data.inbounds) {
+    const on = el('input', { type: 'checkbox', checked: tun ? tun.inboundIds.includes(inb.id) : false });
+    picks[inb.id] = on;
+    pickBox.append(el('label', { class: 'switch' }, [on, el('span', { class: 'track' }), el('span', { dir: 'auto', text: `${inb.remark} · ${inb.protocol}:${inb.port} (${inb.types.join('+').toUpperCase()})` })]));
+  }
+  const sync = () => { pickBox.hidden = all.checked; };
+  all.addEventListener('change', sync);
+  sync();
+  form.append(el('div', { class: 'field full tunnel-pick' }, [
+    el('label', { text: t('Which inbounds the Iran server passes through') }),
+    el('label', { class: 'switch' }, [all, el('span', { class: 'track' }), el('span', { text: t('All inbounds') })]),
+    pickBox
+  ]));
+
+  modal({
+    title: tun ? 'Edit reverse tunnel' : 'Reverse tunnel (Rathole)',
+    subtitle: tun ? null : 'After saving, the panel sets up the Iran server for you.',
+    body: form,
+    width: 620,
+    actions: [{
+      label: t('Save'), kind: 'primary',
+      onClick: async (close) => {
+        const body = {
+          name: name.value.trim(), iranHost: host.value.trim(), tunnelPort: port.value.trim() || 'auto',
+          transport: transport.value, links: linksMode.value,
+          all: all.checked, inboundIds: Object.keys(picks).filter((id) => picks[id].checked)
+        };
+        try {
+          const saved = tun ? await api.put(`/reverse/${tun.id}`, body) : await api.post('/reverse', body);
+          close();
+          reverseHealth.delete(saved.id);
+          refresh();
+          if (!saved.installedAt) {
+            toast(tun ? 'Saved - the Iran server needs setting up again' : 'Tunnel made - now set up the Iran server');
+            reverseSetupDialog(saved, refresh);
+          } else if (saved.push && !saved.push.ok) toast(saved.push.error, 'err');
+          else toast('Saved');
+        } catch (err) { toast(err.message, 'err'); }
+      }
+    }]
+  });
+}
+
+const REVERSE_STEPS = {
+  connecting: 'Connecting to the Iran server…',
+  downloading: 'Getting Rathole…',
+  installing: 'Installing on the Iran server…',
+  'connecting-tunnel': 'Connecting the tunnel…'
+};
+
+function reverseDone(result) {
+  const bits = [];
+  if (result.total && result.up === result.total) bits.push(t('The tunnel is connected'));
+  else if (result.up) bits.push(`${result.up}/${result.total} ${t('connected')}`);
+  else bits.push(t('Installed, but the tunnel has not connected yet'));
+  if (result.movedTo) bits.push(`${t('The tunnel port was taken, so it uses')} ${result.movedTo}`);
+  if (result.skipped && result.skipped.length) bits.push(`${t('Taken on the Iran server, so not passed through')}: ${result.skipped.join(', ')}`);
+  for (const w of result.warnings || []) bits.push(t(w));
+  return bits.join(' · ');
+}
+
+async function reverseSetupDialog(tun, refresh) {
+  let full;
+  try { full = await api.get(`/reverse/${tun.id}?origin=${encodeURIComponent(location.origin)}`); } catch (err) { return toast(err.message, 'err'); }
+  const { wrap, panels } = tabbed([t('Automatic (SSH)'), t('With a command')]);
+  const [sshPanel, cmdPanel] = Object.values(panels);
+
+  formField(sshPanel, 'Server address', el('input', { value: full.iranHost, dir: 'ltr', disabled: true }));
+  const sshPort = formField(sshPanel, 'SSH port', el('input', { type: 'number', value: full.sshPort || 22, dir: 'ltr' }));
+  const user = formField(sshPanel, 'Username', el('input', { value: full.sshUser || 'root', dir: 'ltr', autocomplete: 'off' }));
+  const pass = formField(sshPanel, 'Password', el('input', { type: 'password', dir: 'ltr', autocomplete: 'new-password' }), {
+    hint: 'Used once and not saved. Afterwards the panel uses a key of its own, which may run only this tunnel\'s settings script on the Iran server.'
+  });
+  const note = el('div', { class: 'hint', style: 'grid-column:1/-1' });
+  let closeIt = () => {};
+  const go = el('button', {
+    class: 'btn primary', style: 'grid-column:1/-1', text: t('Install and connect'),
+    onclick: async () => {
+      if (!pass.value) return toast(t('Fill in the password'), 'err');
+      go.disabled = true;
+      note.classList.remove('danger-text');
+      note.textContent = t('Connecting…');
+      let job;
+      try {
+        job = (await api.post(`/reverse/${tun.id}/install`, { port: Number(sshPort.value) || 22, user: user.value.trim() || 'root', password: pass.value })).job;
+      } catch (err) { go.disabled = false; note.textContent = err.message; return; }
+      pass.value = '';
+      const tick = async () => {
+        let st;
+        try { st = await api.get(`/reverse/jobs/${job}`); } catch (err) { st = { state: 'failed', error: err.message }; }
+        if (st.state === 'running') {
+          note.textContent = `${t(REVERSE_STEPS[st.step] || 'Working…')} ${st.seconds || 0}s`;
+          return setTimeout(tick, 1500);
+        }
+        go.disabled = false;
+        if (st.state === 'done') {
+          closeIt();
+          toast(reverseDone(st.result), st.result.up ? undefined : 'err');
+          refresh();
+          return;
+        }
+        note.classList.add('danger-text');
+        note.textContent = t(st.error || 'It did not work');
+      };
+      tick();
+    }
+  });
+  sshPanel.append(note, go);
+
+  const cmd = el('textarea', { class: 'mono tunnel-cmd', dir: 'ltr', readonly: true, rows: 5 });
+  cmd.value = full.command;
+  const cmdPort = formField(cmdPanel, 'SSH port of the Iran server', el('input', { type: 'number', value: full.sshPort || 22, dir: 'ltr' }), {
+    hint: 'The panel connects here afterwards, with its own key, to send changes.'
+  });
+  const cmdNote = el('div', { class: 'hint', style: 'grid-column:1/-1' });
+  const check = el('button', {
+    class: 'btn primary', style: 'grid-column:1/-1', text: t('I ran it - connect'),
+    onclick: async () => {
+      check.disabled = true;
+      cmdNote.classList.remove('danger-text');
+      cmdNote.textContent = t('Connecting the tunnel…');
+      try {
+        if (Number(cmdPort.value) !== full.sshPort) await api.put(`/reverse/${tun.id}`, { sshPort: Number(cmdPort.value) || 22 });
+        const out = await api.post(`/reverse/${tun.id}/push`, { origin: location.origin });
+        await new Promise((r) => setTimeout(r, 2500));
+        const now = await api.get(`/reverse/${tun.id}`);
+        closeIt();
+        toast(reverseDone(Object.assign(out, { up: now.status.up, total: now.status.total })), now.status.up ? undefined : 'err');
+        refresh();
+      } catch (err) {
+        cmdNote.classList.add('danger-text');
+        cmdNote.textContent = t(err.message);
+      }
+      check.disabled = false;
+    }
+  });
+  cmdPanel.append(
+    el('div', { class: 'field full' }, [
+      el('label', { text: t('Run this on the Iran server as root') }),
+      cmd,
+      el('div', { class: 'hint', text: 'It takes Rathole from this panel (or GitHub), checks its hash, installs it in a folder of its own with the nexv-rathole service, opens the ports and lets this panel\'s key run its settings script. When it prints NEXV_RATHOLE_OK, press the button below.' })
+    ]),
+    el('button', { class: 'btn', style: 'grid-column:1/-1', html: `${icon('copy')} ${t('Copy the command')}`, onclick: () => copy(full.command) }),
+    cmdNote, check
+  );
+  const m = modal({ title: 'Set up the Iran server', subtitle: `${full.name} · ${full.iranHost}`, body: wrap, width: 620 });
+  closeIt = m.close;
 }
 
 async function renderNodes(view) {

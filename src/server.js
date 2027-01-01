@@ -360,6 +360,16 @@ async function subscriptionRoute(req, res, next) {
 /* the bot's Mini App: public like the subscription pages, and for the same
    reason - a buyer must never be sent through the panel's secret path */
 app.use('/miniapp', require('./miniapp').router);
+/* the Iran end of a reverse tunnel fetches Rathole from here when GitHub is
+   out of its reach; the token in the path is the tunnel's own */
+app.get('/nexv-rathole/:token/:arch', async (req, res) => {
+  try {
+    const gz = await require('./rathole').download(req.params.token, req.params.arch);
+    if (!gz) return res.status(404).send('not found');
+    res.set('Content-Type', 'application/gzip');
+    res.send(gz);
+  } catch (err) { res.status(502).send(err.message); }
+});
 app.get(/.*/, subscriptionRoute);
 
 /* ------------------------------- web path -------------------------------- */
@@ -760,6 +770,10 @@ async function bootstrap() {
   require('./guard').watch();
   require('./evidence').watch();
 
+  /* reverse tunnels: the Rathole clients here, and anything the Iran servers
+     missed while the panel was down */
+  Promise.resolve(require('./rathole').resume())
+    .catch((err) => console.error('[rathole] could not start the reverse tunnels:', err.message));
   require('./mtproto').resume()
     .then((r) => { if (r && r.started) console.log(`[mtproto] started ${r.started} Telegram proxy(s)`); })
     .catch((err) => console.error('[mtproto] could not start the Telegram proxies:', err.message));

@@ -21,7 +21,16 @@ function hostFor(inb) {
  */
 function addressesFor(inb) {
   const rows = Array.isArray(inb.externalProxy) ? inb.externalProxy.filter((r) => r && r.dest) : [];
-  if (!rows.length) return [{ host: hostFor(inb), port: Number(inb.port), security: null, remark: '' }];
+  if (!rows.length) {
+    const direct = { host: hostFor(inb), port: Number(inb.port), security: null, remark: '' };
+    /* a reverse tunnel carrying this inbound: the Iran server is the way in,
+       at the same port; "both" keeps the direct address as a second link */
+    const relays = require('./rathole').relaysFor(inb);
+    if (!relays.length) return [direct];
+    const out = relays.map((r) => ({ host: r.host, port: Number(inb.port), security: null, remark: r.both ? r.name : '' }));
+    if (relays.some((r) => r.both)) out.push(direct);
+    return out;
+  }
   return rows.map((r) => ({
     host: String(r.dest),
     port: Number(r.port) || Number(inb.port),

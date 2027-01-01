@@ -1988,6 +1988,10 @@ td[data-col="protocol"] .chip { min-width: 74px; }
 }
 .page-intro { flex: 1 1 auto; min-width: 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
 .page-actions { flex: none; display: flex; align-items: center; gap: 8px; }
+/* two keys and a long sentence: let the keys drop under it on a phone */
+.page-head.roomy { flex-wrap: wrap; }
+.page-head.roomy .page-intro { flex: 1 1 260px; }
+.page-head.roomy .page-actions { flex-wrap: wrap; }
 .page-actions:empty { display: none; }
 
 .list-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 14px; }
@@ -3075,3 +3079,7 @@ input.search-input:focus {
 .tunnel-port { width: 100%; }
 .tunnel-inbounds { display: grid; gap: 8px; padding-inline-start: 8px; max-height: 220px; overflow: auto; }
 .tunnel-cmd { width: 100%; font-size: 12px; word-break: break-all; resize: vertical; }
+.reverse-why { margin-top: 10px; padding: 9px 12px; border-radius: 10px; font-size: 12.5px; overflow-wrap: anywhere; background: color-mix(in srgb, var(--text) 4%, transparent); color: var(--muted); }
+.reverse-why.danger { background: color-mix(in srgb, var(--danger) 10%, transparent); color: var(--danger); }
+.reverse-why.warn { background: color-mix(in srgb, var(--warn, #c98a00) 12%, transparent); }
+.danger-text { color: var(--danger); }
