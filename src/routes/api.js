@@ -4173,9 +4173,10 @@ router.post('/reverse/:id/test', leaderOnly, async (req, res) => {
     if (client && ['vless', 'vmess', 'trojan', 'shadowsocks'].includes(inb.protocol)) {
       try {
         const link = links.buildLink(inb, client, { host: t.iranHost, port: Number(inb.port), security: null, remark: '' });
-        const outbound = parselink.parseShareLink(link);
-        delete outbound.remark;
-        outbound.tag = 'probe-out';
+        const parsed = parselink.parseShareLink(link);
+        delete parsed.remark;
+        // the link's fields, rendered the way the installed Xray reads them
+        const outbound = xray.outboundConfig(Object.assign(parsed, { tag: 'probe-out' }));
         let timer;
         const late = new Promise((resolve) => { timer = setTimeout(() => resolve({ ok: false, error: 'no answer in time' }), 14000); });
         const r = await Promise.race([probe.testOutbound(outbound, { address: t.iranHost, port: Number(inb.port) }), late]);

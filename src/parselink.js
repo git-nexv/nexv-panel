@@ -173,10 +173,13 @@ function parseOutboundJson(text) {
 
   const stream = conf.streamSettings || {};
   const settings = conf.settings || {};
+  /* nested (vnext / servers, older Xray) or flat (address, port and the
+     user's own fields straight in settings, newer Xray) */
+  const flat = !settings.vnext && !settings.servers && settings.address;
   const peer = (settings.vnext && settings.vnext[0])
     || (settings.servers && settings.servers[0])
-    || {};
-  const user = (peer.users && peer.users[0]) || {};
+    || (flat ? settings : {});
+  const user = (peer.users && peer.users[0]) || (flat ? settings : {});
 
   const out = {
     protocol: conf.protocol,

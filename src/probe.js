@@ -16,7 +16,7 @@ const fs = require('fs');
 const os = require('os');
 const net = require('net');
 const path = require('path');
-const { spawn } = require('child_process');
+const { spawn, execFile } = require('child_process');
 
 const XRAY_BIN = process.env.NEXV_XRAY_BIN || '/usr/local/bin/xray';
 
@@ -72,6 +72,22 @@ function complaint(output) {
        was being shown as the reason, hiding the line that really was one */
     .filter((line) => !/\[(Warning|Info|Debug)\]/.test(line))
     .find((line) => /fail|error|invalid|rejected|refused|panic|denied|bind|address/i.test(line)) || '').trim();
+}
+
+/** What `xray run -test` says is wrong with a config file, or '' when nothing is. */
+function configRefusal(file) {
+  return new Promise((resolve) => {
+    execFile(XRAY_BIN, ['run', '-test', '-c', file], { timeout: 10000 }, (err, stdout, stderr) => {
+      if (!err) return resolve('');
+      // a test that could not finish in time proves nothing: let the real run decide
+      if (err.killed || err.signal) return resolve('');
+      const said = `${stdout}\n${stderr}`.split('\n')
+        .filter((line) => !/\[(Warning|Info|Debug)\]/.test(line))
+        .find((line) => /fail|error|invalid|removed|prohibited/i.test(line)) || '';
+      // "main: failed to load config files: [...] > infra/conf: ... > common/errors: <the reason>"
+      resolve(said.split(' > ').pop().replace(/^[\w/]+: /, '').trim() || 'the config test failed');
+    });
+  });
 }
 
 /** A loopback port nobody is listening on. */
@@ -234,6 +250,11 @@ async function testOutbound(outbound, peer) {
   let stderr = '';
   try {
     fs.writeFileSync(file, JSON.stringify(config), { mode: 0o600 });
+    /* the installed Xray reads the config first: one it refuses (a format it
+       no longer accepts, a missing key) is said as Xray says it, not as a
+       copy of xray that stopped or never opened its port */
+    const refused = await configRefusal(file);
+    if (refused) return { ok: false, error: `xray refused the outbound - ${refused}` };
     child = spawn(XRAY_BIN, ['run', '-c', file], { stdio: ['ignore', 'pipe', 'pipe'] });
     child.stdout.on('data', (d) => { stderr += d.toString(); });
     child.stderr.on('data', (d) => { stderr += d.toString(); });

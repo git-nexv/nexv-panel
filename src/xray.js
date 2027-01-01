@@ -503,26 +503,58 @@ function outboundStream(out) {
   return s;
 }
 
-// Probe the installed binary once, including after an in-place Xray update.
-// A config test never starts listeners or contacts the sample address.
-let outboundFormat;
-function needsFlatSettings() {
+/*
+ * Nested or flat outbound settings.
+ *
+ * Newer Xray removed the nested "vnext" (VLESS, VMess) and "servers" (Trojan,
+ * Shadowsocks, SOCKS, HTTP) outbound settings and refuses a config that still
+ * has them: "settings.vnext has been removed and migrated to flat settings".
+ * Older Xray only knows the nested form. Each protocol moved in its own
+ * release, so the installed binary is asked once per protocol with a nested
+ * sample, and again after an in-place Xray update. A config test never starts
+ * listeners or contacts the sample address.
+ */
+const PROBE_ID = '27848739-7e62-4138-9fd3-098a63964b6b';
+const NESTED_SAMPLES = {
+  vless: { vnext: [{ address: '192.0.2.1', port: 443, users: [{ id: PROBE_ID, encryption: 'none' }] }] },
+  vmess: { vnext: [{ address: '192.0.2.1', port: 443, users: [{ id: PROBE_ID, alterId: 0, security: 'auto' }] }] },
+  trojan: { servers: [{ address: '192.0.2.1', port: 443, password: 'probe' }] },
+  shadowsocks: { servers: [{ address: '192.0.2.1', port: 1080, method: 'aes-256-gcm', password: 'probe' }] },
+  socks: { servers: [{ address: '192.0.2.1', port: 1080 }] },
+  http: { servers: [{ address: '192.0.2.1', port: 8080 }] }
+};
+let outboundFormat = { key: null, flat: {} };
+function needsFlatSettings(protocol = 'shadowsocks') {
+  if (!NESTED_SAMPLES[protocol]) return false;
   let stat;
   try { stat = fs.statSync(XRAY_BIN); } catch { return false; }
   const key = `${stat.ino}:${stat.mtimeMs}:${stat.size}`;
-  if (outboundFormat?.key === key) return outboundFormat.flat;
-  const sample = { protocol: 'shadowsocks', settings: { servers: [{ address: '192.0.2.1', port: 1080, method: 'aes-256-gcm', password: 'probe' }] } };
+  if (outboundFormat.key !== key) outboundFormat = { key, flat: {} };
+  if (protocol in outboundFormat.flat) return outboundFormat.flat[protocol];
   let flat = false;
   try {
     execFileSync(XRAY_BIN, ['run', '-test', '-config', 'stdin:'], {
-      input: JSON.stringify({ outbounds: [sample] }), timeout: 3000, stdio: 'pipe'
+      input: JSON.stringify({ outbounds: [{ protocol, settings: NESTED_SAMPLES[protocol] }] }), timeout: 3000, stdio: 'pipe'
     });
   } catch (err) {
-    if (!/migrated to flat/i.test(`${err.stdout} ${err.stderr}`)) return false;
-    flat = true;
+    if (/migrated to flat/i.test(`${err.stdout} ${err.stderr}`)) flat = true;
+    // no answer in time says nothing about the format: ask again next time
+    else if (err.code === 'ETIMEDOUT' || err.signal) return false;
   }
-  outboundFormat = { key, flat };
+  outboundFormat.flat[protocol] = flat;
   return flat;
+}
+
+/*
+ * One server with its (single) user, nested the old way or flat the new way.
+ * The flat form carries the user's fields next to the address: VLESS/VMess
+ * "id", SOCKS/HTTP "user"/"pass".
+ */
+function peerSettings(protocol, server, user, listKey) {
+  if (needsFlatSettings(protocol)) return Object.assign({}, server, user || {});
+  const nested = Object.assign({}, server);
+  if (user) nested.users = [user];
+  return { [listKey]: [nested] };
 }
 
 /** Render one stored outbound into the shape xray expects. */
@@ -558,29 +590,24 @@ function outboundConfig(out) {
       return {
         tag: out.tag,
         protocol: 'vless',
-        settings: {
-          vnext: [{
-            address: host,
-            port,
-            users: [{ id: out.uuid || '', encryption: out.vlessEncryption || 'none', flow: out.flow || '' }]
-          }]
-        },
+        settings: peerSettings('vless', { address: host, port },
+          { id: out.uuid || '', encryption: out.vlessEncryption || 'none', flow: out.flow || '' }, 'vnext'),
         streamSettings: stream()
       };
     case 'vmess':
       return {
         tag: out.tag,
         protocol: 'vmess',
-        settings: {
-          vnext: [{ address: host, port, users: [{ id: out.uuid || '', alterId: 0, security: out.encryption || 'auto' }] }]
-        },
+        settings: needsFlatSettings('vmess')
+          ? { address: host, port, id: out.uuid || '', security: out.encryption || 'auto' }
+          : { vnext: [{ address: host, port, users: [{ id: out.uuid || '', alterId: 0, security: out.encryption || 'auto' }] }] },
         streamSettings: stream()
       };
     case 'trojan':
       return {
         tag: out.tag,
         protocol: 'trojan',
-        settings: { servers: [{ address: host, port, password: out.password || '' }] },
+        settings: peerSettings('trojan', { address: host, port, password: out.password || '' }, null, 'servers'),
         streamSettings: stream()
       };
     case 'shadowsocks': {
@@ -594,7 +621,7 @@ function outboundConfig(out) {
       return {
         tag: out.tag,
         protocol: 'shadowsocks',
-        settings: needsFlatSettings() ? server : { servers: [server] },
+        settings: needsFlatSettings('shadowsocks') ? server : { servers: [server] },
         streamSettings: stream()
       };
     }
@@ -602,24 +629,16 @@ function outboundConfig(out) {
       return {
         tag: out.tag,
         protocol: 'socks',
-        settings: !out.username && needsFlatSettings() ? { address: host, port } : {
-          servers: [Object.assign(
-            { address: host, port },
-            out.username ? { users: [{ user: out.username, pass: out.password || '' }] } : {}
-          )]
-        },
+        settings: peerSettings('socks', { address: host, port },
+          out.username ? { user: out.username, pass: out.password || '' } : null, 'servers'),
         streamSettings: stream()
       };
     case 'http':
       return {
         tag: out.tag,
         protocol: 'http',
-        settings: {
-          servers: [Object.assign(
-            { address: host, port },
-            out.username ? { users: [{ user: out.username, pass: out.password || '' }] } : {}
-          )]
-        },
+        settings: peerSettings('http', { address: host, port },
+          out.username ? { user: out.username, pass: out.password || '' } : null, 'servers'),
         streamSettings: stream()
       };
     case 'wireguard':
@@ -1988,7 +2007,7 @@ module.exports = {
   XRAY_BIN, XRAY_CONFIG, XRAY_SERVICE, API_PORT, BOT_PROXY_PORT, botVia, handOverConfig,
   buildConfig, writeConfig, testConfig, apply, serviceStatus, repairCerts, messageOf, isOverIpLimit,
   ipSeats, ipBlockRules, ipBlockPrint,
-  outboundConfig, outboundStream,
+  outboundConfig, outboundStream, needsFlatSettings,
   INBOUND_PROTOCOLS, OUTBOUND_PROTOCOLS, CLIENT_PROTOCOLS, LINK_PROTOCOLS,
   restart, start, stop, ensureRunning, collectTraffic, enforceLimits, ensureAccessLog, accessLogUsable, ACCESS_LOG, rateFor,
   clientTag, isExpired, isOverQuota, inboundDead, startClockOnImport, generateReality, generateECH, parseECH, run, serviceUser
