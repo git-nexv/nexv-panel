@@ -258,26 +258,6 @@ only ever see and act on their own configs. The look is the panel's own: every
 skin, light or dark (or "follow Telegram"), and the glass level, chosen on that
 tab with a live preview.
 
-## Moving subscriptions
-
-A normal restore keeps the destination subscription domain, port and path
-when its domain is configured. Exact references to the source domain in
-inbound addresses, TLS SNI, Host and external proxy destinations follow it.
-Use `nexv restore backup.json --all` to take the backup address instead.
-
-For a backup already restored, open Settings → General. Set Panel domain to
-the new hostname and Previous domain to the old hostname. Check the TLS
-certificate, subscription port and path before saving. Existing subscription
-IDs stay the same. Keep a redirect for clients storing the old URL.
-
-## SSH access
-
-The panel and node agent 1.2.0 no longer manage SSH passwords, users or
-ports. Existing logins and host settings are left untouched. Previously stored
-credentials remain in the local database for recovery but are not displayed
-or sent to Telegram. Earlier scheduled settings are ignored. Update older
-agents to remove their SSH action. Panel account passwords are independent.
-
 ## Servers (nodes)
 
 Other servers can be used as exits without installing the panel on them.
@@ -298,39 +278,14 @@ the server is left alone) and a small agent (`nexv-node`) that answers only the
 panel, over TLS pinned to its certificate, with a key from the code. The panel
 shows each node's processor, memory, disk, traffic and Xray, can restart Xray,
 clean up, update Xray or reboot it, and turns it into an outbound in one tap -
-optionally with a routing rule that sends an inbound out through it. A panel update brings the servers' agent along by
+optionally with a routing rule that sends an inbound out through it. Each server also has the dashboard's **Server password** card: the last
+password and SSH port are shown (and kept when the server cannot be reached),
+the password is set or made at random, changes itself every few hours - with
+the SSH port too when switched on - and is sent to the Telegram bot. The login
+name is not changed. A new port is opened in the firewall first and put back if
+SSH does not come up on it. A panel update brings the servers' agent along by
 itself (servers installed with the very first agent need the install command
 run once more).
-
-In **Servers → Use as outbound** (or **Send an inbound through it**),
-select a protocol and optionally an enabled inbound. **Configure a custom
-outbound** uses an existing listener on the selected host. Match the remote
-protocol, stream, security, port and credentials. A TCP HTTP proxy over TLS
-defaults to HTTP/1.1 unless you set ALPN explicitly.
-
-**Test and apply** checks connectivity through the actual outbound before
-saving, including when reusing an existing configuration. A second WireGuard
-process could take over a live peer, so an enabled peer is reused without a
-second handshake. The latency on the server card measures the management
-agent. It does not measure customer traffic.
-
-For ordinary VLESS, VMess and Trojan inbounds on TCP, WebSocket, HTTPUpgrade
-or XHTTP with TLS or no transport security, the panel also uses an isolated
-copy of the inbound and a temporary identity. External proxies, PROXY protocol,
-HTTP headers on TCP and other unsupported inbound modes get the exit test only.
-A local check cannot verify public DNS, shared-port dispatch, provider firewalls
-or the customer's device. Test the actual subscription from a client as well.
-
-Applying changes restarts panel Xray and can briefly interrupt connections.
-The chosen outbound becomes the linked exit. Existing outbounds remain
-available for other routes. An inbound-specific route takes priority over
-a conflicting shared route. More specific filtering rules are preserved.
-
-The SSH installer checks TCP and UDP port availability for new installations.
-If agent.json is damaged and neither node service is active and no pairing
-code exists, it moves incomplete node settings into a private recovery
-directory under /etc/nexv-node. Existing paired nodes require manual recovery.
-Reinstalling with valid settings keeps the original keys.
 
 On the node, `nexv-node code` prints the code again and `nexv-node uninstall`
 removes everything it installed.
@@ -472,48 +427,6 @@ command and restarts the service. Your data file is untouched.
 - Clients cannot reach the server's own LAN: RFC1918 and loopback ranges are
   routed to the blackhole outbound by a rule the panel always writes.
 - Keep backups: `nexv backup` writes a single JSON file you can restore later.
-
-## Automatic node outbounds
-
-In Servers, choose Use as outbound, select the inbound to route and press Test and apply.
-Automatic mode defaults to WireGuard for new links. If the exit connectivity
-check fails, the panel cleans up the newly created listener and tests VLESS
-over TCP with TLS on the same node. Only a successful candidate is applied.
-An inbound error or a local Xray startup error stops setup. Existing links
-stay preselected. Selecting a specific protocol disables automatic fallback.
-This check runs during setup only. It does not monitor live traffic.
-Leaving the inbound empty creates only the outbound. Shadowsocks is also automatic. With agent 1.4.0, VLESS, VMess and Trojan support TCP, WebSocket and XHTTP. TLS is the default and required for Trojan. VLESS without TLS provides no encryption. The agent generates credentials, a path, a TCP port and a dedicated TLS certificate valid for 825 days. The panel trusts that certificate for the generated outbound. Keep the node clock accurate. Plan certificate replacement before expiry.
-
-Each combination keeps a separate supervised process and port, reused across inbounds. Removing a routing rule leaves the listener available. Provider firewalls must permit the selected port. Agent updates can briefly interrupt managed connections. Other protocols remain under Configure a custom outbound.
-
-WireGuard sends keepalives every 25 seconds. Test active WireGuard routes from their inbound because a second test process with the same key can take over the live endpoint.
-
-The panel provisions one Xray WireGuard peer per managed IPv4 node using agent 1.3.0 or later.
-Compatible agents update during polling. If the node does not recognize WireGuard, the panel also requests an upgrade on demand and checks the running version before retrying. Agents older than 1.1.0 require a manual upgrade. The agent runs a separate supervised Xray process and opens its UDP port if UFW is active.
-Provider firewalls must permit that UDP traffic. The panel tests a new tunnel before routing and requests cleanup on failure.
-An existing active peer is reused without a second handshake from a test process.
-Removing a route leaves the peer available for reuse. Uninstalling the node removes the managed listener.
-Protect panel backups because they contain the tunnel keys.
-
-If uploading the agent fails, run `sudo bash scripts/repair-node-agent.sh` from a trusted checkout on the existing remote node. It downloads a pinned agent, verifies its checksum, and restarts only nexv-node. It restores the previous file if the restart or service check fails. Existing agent-managed tunnels can briefly disconnect during restart.
-
-## Testing node connections
-
-On an isolated Linux test host with Node.js, Python 3, OpenSSL, curl and
-Xray, run the following from the repository root after installing dependencies.
-
-```bash
-NEXV_TEST_FLOW=1 NEXV_XRAY_BIN=/absolute/path/to/xray node --test test/*.test.js
-```
-
-Set `TEST_NODE_BIN` to a different absolute Xray path for mixed-version tests.
-The suite starts temporary loopback listeners, including the panel's Xray API
-port 62789, and uses a private data directory. It exercises the Servers handler,
-the TLS node agent and the generated Xray configuration with a VLESS/XHTTP/TLS
-client. The test node forwards requests to a local fixture that returns a
-unique response. The suite covers all 17 managed combinations and eight custom
-configurations across six protocols. It does not test the provider network or
-change system services or firewall rules.
 
 ## License
 

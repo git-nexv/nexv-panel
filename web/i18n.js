@@ -106,11 +106,6 @@ const FA = {
   'Status': 'وضعیت',
   'Enabled': 'فعال',
   'Disabled': 'غیرفعال',
-  'Refused by Xray': 'رد شده توسط Xray',
-  'The installed Xray refuses VLESS without TLS or REALITY to a public server. Use TLS, or VMess/Shadowsocks/WireGuard.':
-    'Xray نصب‌شده VLESS بدون TLS یا REALITY را به سرور با آدرس عمومی قبول نمی‌کند. TLS را روشن کنید یا VMess/Shadowsocks/WireGuard بگذارید.',
-  'The installed Xray refuses Trojan without TLS or REALITY to a public server. Use TLS, or VMess/Shadowsocks/WireGuard.':
-    'Xray نصب‌شده Trojan بدون TLS یا REALITY را به سرور با آدرس عمومی قبول نمی‌کند. TLS را روشن کنید یا VMess/Shadowsocks/WireGuard بگذارید.',
   'No inbounds yet. Create one to start accepting connections.':
     'هنوز اینباندی نیست. یکی بسازید تا اتصال‌ها را بپذیرد.',
   'From this panel or from 3x-ui.': 'از همین پنل یا از 3x-ui.',
@@ -645,42 +640,6 @@ const FA = {
   'running': 'در حال اجرا',
   'Done': 'انجام شد',
   'Send an inbound through it': 'عبور یک اینباند از این سرور',
-  'This node requires a manual agent upgrade.': 'عامل این نود باید دستی به‌روزرسانی شود.',
-  'The node could not compile the new Python agent.': 'پایتون نود نتوانست فایل جدید عامل را کامپایل کند.',
-  'The node refused the agent update.': 'نود به‌روزرسانی عامل را نپذیرفت.',
-  'The panel cannot read scripts/node-agent.py.': 'پنل به فایل scripts/node-agent.py دسترسی ندارد.',
-  'The agent download failed its integrity check.': 'فایل عامل ناقص یا خراب دریافت شد.',
-  'Agent upload failed. Run the agent repair script on the node.': 'ارسال عامل ناموفق بود. اسکریپت تعمیر عامل را روی نود اجرا کنید.',
-  'The updated node agent did not start. Check the nexv-node service.': 'اجرای نسخهٔ جدید عامل تأیید نشد. سرویس nexv-node را بررسی کنید.',
-  'The node already has a different WireGuard peer. Existing keys were preserved.': 'یک اتصال وایرگارد با کلید متفاوت روی نود وجود دارد. کلیدها تغییر نکردند.',
-  'WireGuard startup failed on the node. Check Xray and UFW.': 'وایرگارد روی نود اجرا نشد. Xray و UFW را بررسی کنید.',
-  'The node did not answer the WireGuard setup request': 'نود به درخواست راه‌اندازی وایرگارد پاسخ نداد.',
-  'VLESS without TLS sends unencrypted traffic.': 'ترافیک VLESS بدون TLS رمزگذاری نمی‌شود.',
-  'Test through the routed inbound to avoid interrupting the active WireGuard peer.': 'برای جلوگیری از اختلال وایرگارد، اتصال را از اینباند متصل به آن تست کنید.',
-  'Could not start the node listener. Check agent 1.4.0, Xray and OpenSSL.': 'راه‌اندازی اتصال روی نود ناموفق بود. عامل ۱.۴.۰، Xray و OpenSSL را بررسی کنید.',
-  'Could not verify the node listener or its certificate.': 'اتصال نود یا گواهی آن تأیید نشد.',
-  'Agent': 'عامل',
-  'Automatic · WireGuard → VLESS TCP/TLS': 'خودکار · ابتدا WireGuard سپس VLESS TCP/TLS',
-  'If the WireGuard exit test fails, the panel tests VLESS over TCP with TLS before saving.': 'اگر تست خروجی وایرگارد ناموفق باشد، پنل پیش از ذخیره، VLESS را با TCP و TLS تست می‌کند.',
-  'Could not clean up the temporary WireGuard listener. Route unchanged.': 'پاک‌سازی اتصال موقت وایرگارد انجام نشد. مسیر تغییری نکرد.',
-  'Agent response time': 'زمان پاسخ عامل مدیریت سرور',
-  'Local inbound and exit verified': 'تست محلی اینباند و خروجی موفق بود',
-  'Exit verified': 'تست خروجی موفق بود',
-  'Active WireGuard reused without a second probe': 'اتصال فعال وایرگارد بدون تست مجدد استفاده شد',
-  'Choose an enabled Xray inbound with remaining time and traffic.': 'اینباند فعال Xray را انتخاب کنید که زمان و حجم باقی‌مانده داشته باشد.',
-  'The linked outbound is disabled or belongs to a different server. Select a protocol.': 'خروجی متصل غیرفعال است یا به سرور دیگری تعلق دارد. یک پروتکل انتخاب کنید.',
-  'A different enabled WireGuard outbound uses the same key. Check the existing peer.': 'یک خروجی فعال وایرگارد همین کلید را دارد. اتصال موجود را بررسی کنید.',
-  'The node response was interrupted.': 'ارتباط هنگام دریافت پاسخ نود قطع شد.',
-  'Xray could not start the test configuration.': 'Xray نتوانست تنظیمات آزمایشی را اجرا کند.',
-  'Xray test startup timed out.': 'مهلت شروع تست Xray تمام شد.',
-  'Could not build the local inbound test. Check the certificate and transport settings.': 'ساخت تست محلی اینباند ممکن نشد. گواهی و تنظیمات انتقال را بررسی کنید.',
-  'The exit answered, but the local inbound test failed. Check TLS, SNI and transport settings.': 'خروجی پاسخ داد اما تست محلی اینباند ناموفق بود. تنظیمات TLS، SNI و انتقال را بررسی کنید.',
-  'Configure a custom outbound': 'تنظیم دستی اوتباند',
-  'Test and apply': 'تست و اعمال',
-  'Testing connection…': 'در حال بررسی اتصال…',
-  'Match an existing inbound on this server. The panel tests the connection before saving a new outbound and the selected route.': 'مشخصات اینباند فعال روی سرور مقصد را وارد کنید. پنل پس از تست موفق، اوتباند جدید و مسیر انتخابی را ذخیره می‌کند.',
-  'Previous domain (optional)': 'دامنه قبلی (اختیاری)',
-  'Replace exact matches in inbound addresses, TLS SNI, Host and external proxies when saving. Leave blank to keep them.': 'هنگام ذخیره، آدرس، SNI مربوط به TLS، هدر Host و پروکسی‌های خارجی که دقیقاً با دامنه قبلی برابرند تغییر می‌کنند. برای حفظ آن‌ها خالی بگذارید.',
   'Use as outbound': 'استفاده به\u200cعنوان خروجی',
   'Restart Xray': 'ری\u200cاستارت Xray',
   'Update Xray': 'آپدیت Xray',
@@ -1812,8 +1771,6 @@ const FA = {
 
   /* ------------------------------ update ------------------------------ */
   'Update': 'به‌روزرسانی',
-  'Panel update': 'به‌روزرسانی پنل',
-  'Could not check the panel version.': 'بررسی نسخه پنل انجام نشد.',
   'Check again': 'بررسی دوباره',
 
   /* --------------------------- the new lists --------------------------- */
@@ -1974,9 +1931,6 @@ const HOW_DATED = {
 };
 
 const PATTERNS = [
-  [/^Cannot reach the node on TCP port (\d+)\. Check its listener and provider firewall\.$/, m => `اتصال به پورت TCP شماره ${m[1]} نود برقرار نشد. سرویس روی این پورت و فایروال دیتاسنتر را بررسی کنید.`],
-  [/^Exit connectivity check failed\. (.+)$/, m => `تست خروجی ناموفق بود. ${m[1]}`],
-  [/^WireGuard test failed\. Check UDP access to port (\d+)$/, m => `تست وایرگارد ناموفق بود. دسترسی UDP به پورت ${m[1]} را بررسی کنید.`],
   [/^(.+) - the last password and port are still shown here$/, (m) => `${m[1]} - آخرین رمز و پورت همچنان اینجا نشان داده می‌شود`],
   [/^(.+): connected$/, (m) => `${m[1]}: وصل شد`],
   [/^(.+): reconnected$/, (m) => `${m[1]}: دوباره وصل شد`],

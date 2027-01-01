@@ -1677,9 +1677,9 @@ function sessionsCard() {
  * A card that shows only its heading until it is opened.
  *
  * The dashboard had grown a stack of long cards - the bot's figures, the
- * the sessions - that are wanted now and then, not every
+ * server password, the sessions - that are wanted now and then, not every
  * time the page opens. Folded, each is one line with whatever its heading
- * already carries (the bot's state); a tap on the
+ * already carries (the bot's state, the password's switch); a tap on the
  * heading opens it. A switch or key inside the heading still does its own
  * job instead of folding the card.
  */
@@ -2087,6 +2087,252 @@ function leftoverFilesCard(opts = {}) {
   return card;
 }
 
+/**
+ * The server's own login password.
+ *
+ * The honest part of this card is what it says when it has nothing to show.
+ * Linux keeps a one-way hash of a password, never the password, so a panel
+ * cannot read back the one the server already has - it can only show one it
+ * set itself. Rather than show a blank box that looks broken, it says that
+ * outright and offers the thing that does work: set a new one.
+ */
+function serverPasswordCard() {
+  return passwordCard('/server');
+}
+
+/**
+ * The password card itself, for whichever server `base` names: '/server' for
+ * this one, '/nodes/<id>' for one of the Servers. Both answer at the same
+ * addresses with the same fields, so the card is the same card - the password
+ * shown, set or made at random, changed by itself every N hours, the SSH port
+ * moved, and the new login sent to the bot. The login name is not changed:
+ * only the password and the port.
+ */
+function passwordCard(base) {
+  /* across both columns, so it reads as part of the server section above it
+     rather than as a neighbour of the Xray card, and so the form has room */
+  const card = el('div', { class: 'card pass-card', style: 'grid-column:1/-1' });
+  const whoLine = el('div', { class: 'muted' });
+  const shown = el('code', { style: 'word-break:break-all' });
+  const whenLine = el('div', { class: 'hint' });
+  const reveal = el('input', { type: 'checkbox' });
+  const copyBtn = el('button', { class: 'btn ghost', text: 'Copy' });
+  const secretRow = el('div', { class: 'row', style: 'flex-wrap:wrap;gap:10px' }, [
+    shown, copyBtn,
+    el('label', { class: 'switch' }, [reveal, el('span', { class: 'track' }),
+      el('span', { class: 'muted', text: t('Show it') })])
+  ]);
+
+  const field = el('input', { type: 'password', autocomplete: 'new-password', placeholder: '…' });
+  const saveBtn = el('button', { class: 'btn primary', text: 'Set it' });
+  const randomBtn = el('button', { class: 'btn', text: 'Random one' });
+  const auto = el('input', { type: 'checkbox' });
+  const autoLabel = el('span', { class: 'muted', text: t('Change it by itself every hour') });
+
+  /* shown only while the panel has no password to show, which is the state
+     somebody who has forgotten theirs arrives in */
+  const lostLine = el('div', { class: 'notice hidden', style: 'margin-top:10px' });
+
+  /*
+   * Have the bot send the new password over, every time it changes.
+   *
+   * A password that changes itself every few hours is no use if the only
+   * place to read it is a panel nobody can reach without it, which is the
+   * lockout this card already talks about. The bot is the way back in.
+   */
+  const notify = el('input', { type: 'checkbox' });
+  const notifyNote = el('div', { class: 'hint' });
+  const notifyRow = el('div', { style: 'margin-top:12px' }, [
+    el('label', { class: 'switch' }, [notify, el('span', { class: 'track' }),
+      el('span', { class: 'muted', text: t('Send the new password to the bot admin') })]),
+    notifyNote
+  ]);
+
+  /* how often it changes itself; the switch above turns it on and off */
+  const hours = el('input', { type: 'number', min: '1', max: '720', style: 'max-width:110px' });
+  const hoursSave = el('button', { class: 'btn', text: 'Save' });
+  const hoursRow = el('div', { class: 'row', style: 'margin-top:12px;flex-wrap:wrap;gap:10px' }, [
+    hours, el('span', { class: 'muted', text: t('hours between changes') }), hoursSave
+  ]);
+
+  /* the ssh port, beside the password it goes with */
+  const portField = el('input', { type: 'number', min: '1024', max: '65535', placeholder: '22', style: 'max-width:130px' });
+  const portSave = el('button', { class: 'btn', text: 'Change port' });
+  const portRandom = el('button', { class: 'btn', text: 'Random port' });
+  const autoPort = el('input', { type: 'checkbox' });
+  const sshNote = el('div', { class: 'hint' });
+  const sshRows = el('div', { style: 'margin-top:14px' }, [
+    el('div', { class: 'section-title', text: 'SSH port' }),
+    el('div', { class: 'row', style: 'flex-wrap:wrap;gap:10px;margin-top:8px' }, [portField, portSave, portRandom]),
+    el('div', { class: 'row', style: 'flex-wrap:wrap;gap:16px;margin-top:10px' }, [
+      el('label', { class: 'switch' }, [autoPort, el('span', { class: 'track' }),
+        el('span', { class: 'muted', text: t('Change the port too on each automatic change') })])
+    ]),
+    sshNote
+  ]);
+
+  let state_ = null;
+
+  const paint = () => {
+    const s = state_;
+    if (!s) return;
+    whoLine.textContent = `${t('Server login')}: ${s.user} · ${t('SSH port')}: ${s.sshPort || 22}${s.host ? ` · ${s.host}` : ''}`;
+    for (const node of [portField, portSave, portRandom, autoPort]) node.disabled = !s.manageable;
+    if (document.activeElement !== portField) portField.value = s.sshPort || 22;
+    autoPort.checked = !!s.rotatePort;
+    sshNote.className = `hint${s.sshError ? ' danger' : ''}`;
+    sshNote.textContent = s.sshError
+      ? `${t('Last change')}: ${t(s.sshError)}`
+      : t('A new port is opened in the firewall first, and if ssh does not come up on it everything is put back. With "Send the new password to the bot admin" on, the bot gets the user, password and port every time.');
+    const can = s.manageable;
+    for (const node of [field, saveBtn, randomBtn, auto, hours, hoursSave, notify]) node.disabled = !can;
+    // not while it is being typed in, or the cursor jumps on every refresh
+    if (document.activeElement !== hours) hours.value = s.everyHours;
+    autoLabel.textContent = `${t('Change it by itself every')} ${s.everyHours} ${t('hours')}`;
+
+    if (s.known) {
+      secretRow.classList.remove('hidden');
+      shown.textContent = reveal.checked ? s.password : '•'.repeat(Math.min(24, s.password.length));
+      const when = s.setAtText || new Date(s.setAt).toLocaleString();
+      whenLine.textContent = s.autoRotate && s.nextAt
+        ? `${t('Set')} ${when} · ${t('next change')} ${s.nextAtText || new Date(s.nextAt).toLocaleString()}`
+        : `${t('Set')} ${when}`;
+    } else {
+      secretRow.classList.add('hidden');
+      whenLine.textContent = can ? '' : `${t('Cannot be changed from here')}: ${s.why}`;
+    }
+    /*
+     * The forgotten-password case, which is most of the reason anybody opens
+     * this card. Leading with what cannot be done reads as a dead end, and
+     * the admin goes away still locked out - when the way back in is one key
+     * away and does not need the old password at all.
+     */
+    lostLine.classList.toggle('hidden', s.known || !can);
+    if (!s.known && can) {
+      lostLine.textContent = t('Forgotten it? You are not locked out. Press "Random one" and the server gets a new password straight away — the old one is not needed. It will be shown here from then on. (Nothing can read the password the server has now: Linux keeps only a one-way hash of it.)');
+    }
+    // the way out of a lockout is the obvious key while there is nothing to show
+    randomBtn.className = `btn ${s.known ? '' : 'primary'}`;
+    saveBtn.className = `btn ${s.known ? 'primary' : ''}`;
+    auto.checked = !!s.autoRotate;
+    notify.checked = !!s.notifyBot;
+    /* the failure this has is always the same one and is worth naming: a bot
+       cannot open a conversation, so the admin has to have pressed Start */
+    notifyNote.textContent = s.notifyError
+      ? `${t('The bot could not send it')}: ${s.notifyError}`
+      : (s.notifyBot
+        ? t('Each new password is sent to the bot admin. That message holds your server password — delete it once you have it.')
+        : t('Off. Turn it on and every new password is sent to the bot admin, which is the way back in if the automatic change locks you out.'));
+    notifyNote.className = `hint${s.notifyError ? ' danger' : ''}`;
+  };
+
+  const load = async () => {
+    try { state_ = await api.get(`${base}/password`); paint(); } catch (_) { /* the page says enough */ }
+  };
+
+  reveal.addEventListener('change', paint);
+  copyBtn.onclick = () => { if (state_ && state_.password) copy(state_.password); };
+
+  const change = async (payload) => {
+    try {
+      state_ = await api.post(`${base}/password`, payload);
+      reveal.checked = true;
+      paint();
+      field.value = '';
+      toast(t('The server password was changed'));
+    } catch (err) { toast(err.message, 'err'); }
+  };
+
+  saveBtn.onclick = () => {
+    if (!field.value) return toast(t('Type the new password first'), 'err');
+    return change({ password: field.value });
+  };
+  randomBtn.onclick = () => change({ generate: true });
+
+  /** Both the switch and the hours box save through the same call. */
+  const saveSchedule = async (on, everyHours) => {
+    try {
+      state_ = await api.put(`${base}/auto-rotate`, { on, everyHours });
+      paint();
+      toast(state_.autoRotate
+        ? `${t('It will change itself every')} ${state_.everyHours} ${t('hours')}`
+        : t('It will no longer change itself'));
+    } catch (err) {
+      auto.checked = !on;
+      toast(err.message, 'err');
+    }
+  };
+
+  const sshCall = async (path, payload, done) => {
+    try {
+      state_ = await api.post(path, payload);
+      paint();
+      toast(done(state_));
+    } catch (err) { toast(err.message, 'err'); }
+  };
+  const sure = (msg, go) => confirmDialog(msg, go);
+  portSave.onclick = () => {
+    const p = Number(portField.value);
+    if (!p) return toast(t('Type the port first'), 'err');
+    return sure(t('Move SSH to this port? Keep this session open until you have logged in on the new port.'),
+      () => sshCall(`${base}/ssh-port`, { port: p }, (st) => `${t('SSH is now on port')} ${st.sshPort}`));
+  };
+  portRandom.onclick = () => sure(t('Move SSH to a random port? Keep this session open until you have logged in on the new port.'),
+    () => sshCall(`${base}/ssh-port`, { random: true }, (st) => `${t('SSH is now on port')} ${st.sshPort}`));
+  const saveSshRotate = async (payload, box) => {
+    try {
+      state_ = await api.put(`${base}/ssh-rotate`, payload);
+      paint();
+      toast(t('Saved'));
+    } catch (err) { box.checked = !box.checked; toast(err.message, 'err'); }
+  };
+  autoPort.addEventListener('change', () => saveSshRotate({ port: autoPort.checked }, autoPort));
+
+  notify.addEventListener('change', async () => {
+    const on = notify.checked;
+    try {
+      state_ = await api.put(`${base}/notify-bot`, { on });
+      paint();
+      if (!on) return toast(t('The password will no longer be sent to the bot'));
+      /* switching it on sends the one it has now, so the admin finds out here
+         and not when they are locked out */
+      return toast(state_.notifyError
+        ? `${t('Switched on, but the bot could not send it')}: ${state_.notifyError}`
+        : t('Switched on — check the bot, the password is there now'),
+      state_.notifyError ? 'err' : 'ok');
+    } catch (err) {
+      notify.checked = !on;
+      return toast(err.message, 'err');
+    }
+  });
+
+  auto.addEventListener('change', () => saveSchedule(auto.checked, hours.value));
+  hoursSave.onclick = () => saveSchedule(auto.checked, hours.value);
+  // Enter in the box is the same as pressing Save beside it
+  hours.addEventListener('keydown', (e) => { if (e.key === 'Enter') hoursSave.click(); });
+
+  card.append(
+    el('div', { class: 'between', style: 'margin-bottom:12px' }, [
+      el('strong', { text: 'Server password' }),
+      el('label', { class: 'switch' }, [auto, el('span', { class: 'track' }), autoLabel])
+    ]),
+    whoLine,
+    lostLine,
+    el('div', { style: 'margin-top:10px' }, [secretRow]),
+    whenLine,
+    el('div', { class: 'row', style: 'margin-top:14px;flex-wrap:wrap;gap:10px' }, [field, saveBtn, randomBtn]),
+    hoursRow,
+    sshRows,
+    notifyRow,
+    el('div', { class: 'hint', style: 'margin-top:10px' }, [
+      el('span', { text: t('This is the password you log in to the server with over SSH. If you turn on the automatic change, set up an SSH key first — otherwise the only way back in is this page.') })
+    ])
+  );
+
+  load();
+  return card;
+}
+
 async function renderDashboard(view) {
   if (isReseller()) return renderResellerDashboard(view);
   /*
@@ -2211,7 +2457,7 @@ async function renderDashboard(view) {
   ]);
 
   foldCard(split.querySelector('.bot-fold'));
-  board.append(hero, meters, ribbon, split, foldCard(sessionsCard()));
+  board.append(hero, meters, ribbon, split, foldCard(serverPasswordCard()), foldCard(sessionsCard()));
 
   const write = (node, text) => {
     const shown = t(text);
@@ -5653,10 +5899,8 @@ async function renderOutbounds(view) {
       ]),
       el('td', {}, [el('span', { class: 'chip brand', text: out.protocol })]),
       el('td', { class: 'mono', text: out.address ? `${out.address}:${out.port}` : '—' }),
-      el('td', { class: 'muted', text: out.protocol === 'wireguard' ? 'udp' : `${out.network || 'tcp'}${out.security && out.security !== 'none' ? ` · ${out.security}` : ''}` }),
-      el('td', {}, [out.refused ? el('span', {
-        class: 'chip danger', title: t(out.refused), html: `<i></i>${t('Refused by Xray')}`
-      }) : el('span', {
+      el('td', { class: 'muted', text: `${out.network || 'tcp'}${out.security && out.security !== 'none' ? ` · ${out.security}` : ''}` }),
+      el('td', {}, [el('span', {
         class: `chip ${out.enable === false ? '' : 'ok'}`,
         html: `<i></i>${out.enable === false ? 'Disabled' : 'Enabled'}`
       })]),
@@ -5745,7 +5989,7 @@ function nodeCard(n, data, refresh) {
       el('strong', { class: 'user-text', text: n.name }),
       el('span', { class: 'faint mono', dir: 'ltr', text: facts })
     ]),
-    live && n.ping != null ? el('span', { class: 'chip', dir: 'ltr', title: 'Agent response time', text: `${n.ping} ms` }) : null,
+    live && n.ping != null ? el('span', { class: 'chip', dir: 'ltr', text: `${n.ping} ms` }) : null,
     el('span', { class: `chip ${live ? 'ok' : 'danger'}`, html: `<i></i>${t(live ? 'Online' : 'Not answering')}` })
   ]));
 
@@ -5759,7 +6003,6 @@ function nodeCard(n, data, refresh) {
     ]));
     const xr = st.xray || {};
     card.append(el('div', { class: 'node-facts' }, [
-      st.agent ? el('span', {}, [t('Agent'), ' ', el('b', { dir: 'ltr', text: st.agent })]) : null,
       el('span', {}, [t('Xray'), ' ', el('b', { class: xr.active ? 'ok-text' : 'bad-text', text: xr.active ? (xr.version || t('running')) : t('stopped') })]),
       el('span', {}, [t('Traffic'), ' ', el('b', { class: 'num', dir: 'ltr', text: `↓ ${bytes((st.network || {}).rx || 0)}  ↑ ${bytes((st.network || {}).tx || 0)}` })]),
       el('span', {}, [t('Up for'), ' ', el('b', { text: duration(st.uptime || 0) })]),
@@ -5774,6 +6017,7 @@ function nodeCard(n, data, refresh) {
   if (n.agentOld) {
     card.append(el('div', { class: 'notice', text: t('This server has the first version of the agent. Run the install command on it once more (it keeps the same code) - after that the panel updates it by itself.') }));
   }
+  card.append(nodePasswordCard(n));
 
   const act = (name, label, ask) => async () => {
     const go = async () => {
@@ -5805,6 +6049,27 @@ function nodeCard(n, data, refresh) {
   ]));
   return card;
 }
+
+/**
+ * The dashboard's "Server password" card, for this server: the same card, at
+ * this server's addresses. Folded like the one on the dashboard, and it stays
+ * open across a redraw once opened.
+ */
+function nodePasswordCard(n) {
+  const folded = foldCard(passwordCard(`/nodes/${n.id}`));
+  const head = folded.firstElementChild;
+  if (nodeSshOpen.has(n.id)) {
+    folded.classList.add('open');
+    head.setAttribute('aria-expanded', 'true');
+  }
+  const remember = () => {
+    if (folded.classList.contains('open')) nodeSshOpen.add(n.id); else nodeSshOpen.delete(n.id);
+  };
+  head.addEventListener('click', remember);
+  head.addEventListener('keydown', remember);
+  return folded;
+}
+const nodeSshOpen = new Set();
 
 function addNodeDialog(data, done) {
   const { wrap, panels } = tabbed([t('Automatic (SSH)'), t('With a code')]);
@@ -5893,13 +6158,6 @@ function addNodeDialog(data, done) {
   close = dialog.close;
 }
 
-function showNodeResult(saved) {
-  const message = saved.check?.inboundTested ? 'Local inbound and exit verified'
-    : saved.check ? 'Exit verified' : 'Active WireGuard reused without a second probe';
-  const protocol = saved.outbound.protocol;
-  toast([saved.rule?.name || saved.outbound.tag, PROTOCOL_LABELS[protocol] || protocol, t(message)].filter(Boolean).join(' · '));
-}
-
 function nodeOutboundDialog(n, data, refresh) {
   const options = [{ value: '', label: t('No inbound - just make the outbound (route to it yourself)') }]
     .concat((data.inbounds || []).map((i) => ({ value: i.id, label: i.label })));
@@ -5909,74 +6167,19 @@ function nodeOutboundDialog(n, data, refresh) {
     full: true,
     hint: 'Everyone who connects to the chosen inbound goes out to the internet from this server. Rules that sent that inbound elsewhere are switched off, not deleted.'
   });
-  const protocols = [
-    { value: 'vless', label: 'VLESS' },
-    { value: 'vmess', label: 'VMess' },
-    { value: 'trojan', label: 'Trojan' },
-    { value: 'wireguard', label: 'WireGuard' },
-    { value: 'shadowsocks', label: 'Shadowsocks' }
-  ];
-  protocols.unshift({ value: 'auto', label: t('Automatic · WireGuard → VLESS TCP/TLS') });
-  if (n.hasOutbound) protocols.unshift({ value: '', label: n.outboundTag });
-  const protocol = selectOf(protocols, n.hasOutbound ? '' : 'auto');
-  formField(form, 'Protocol', protocol, { full: true });
-  const network = selectOf([
-    { value: 'tcp', label: 'TCP' }, { value: 'ws', label: 'WebSocket' },
-    { value: 'xhttp', label: 'XHTTP' }
-  ], 'tcp');
-  const security = selectOf([{ value: 'tls', label: 'TLS' }, { value: 'none', label: t('None') }], 'tls');
-  formField(form, 'Stream', network);
-  formField(form, 'Security', security);
-  const warning = el('div', { class: 'field full hint', text: 'VLESS without TLS sends unencrypted traffic.' });
-  const autoNote = el('div', { class: 'field full hint',
-    text: 'If the WireGuard exit test fails, the panel tests VLESS over TCP with TLS before saving.' });
-  form.append(warning, autoNote);
-  const managed = () => ['vless', 'vmess', 'trojan'].includes(protocol.value);
-  const sync = () => {
-    network.parentElement.hidden = security.parentElement.hidden = !managed();
-    security.options[1].disabled = ['vless', 'trojan'].includes(protocol.value);
-    if (protocol.value === 'vless') security.value = 'tls';
-    if (protocol.value === 'trojan') security.value = 'tls';
-    autoNote.hidden = protocol.value !== 'auto';
-    warning.hidden = protocol.value !== 'vless' || security.value !== 'none';
-  };
-  protocol.onchange = security.onchange = sync;
-  sync();
-  form.append(el('div', { class: 'field full' }, [
-    el('button', { type: 'button', class: 'btn ghost', text: 'Configure a custom outbound',
-      onclick: () => { dismiss.close(); outboundForm(null, { node: n, options, inboundId: pick.value }); } })
-  ]));
-  const errorBox = el('div', { class: 'field full bad-text', role: 'alert', hidden: true });
-  form.append(errorBox);
-  let busy = false;
-  const dismiss = modal({
+  modal({
     title: `${t('Use as outbound')}: ${n.name}`,
     body: form,
     width: 520,
     actions: [{
-      label: 'Test and apply', kind: 'primary',
+      label: 'Apply', kind: 'primary',
       onClick: async (close) => {
-        if (busy) return;
-        errorBox.hidden = true;
-        busy = pick.disabled = network.disabled = security.disabled = protocol.disabled = true;
-        const button = dismiss.box.querySelector('button.primary');
-        button.disabled = true;
-        button.textContent = t('Checking…');
         try {
-          const out = await api.post(`/nodes/${n.id}/outbound`, {
-            inboundId: pick.value || undefined, autoProtocol: protocol.value || undefined,
-            ...(managed() ? { network: network.value, security: security.value } : {})
-          }, { timeout: 150000 });
+          const out = await api.post(`/nodes/${n.id}/outbound`, { inboundId: pick.value || undefined });
           close();
-          showNodeResult(out);
+          toast(out.rule ? `${t('Done')}: ${out.rule.name}` : `${t('Outbound ready')}: ${out.outbound.tag}`);
           render();
-        } catch (err) {
-          busy = pick.disabled = network.disabled = security.disabled = protocol.disabled = button.disabled = false;
-          button.textContent = t('Test and apply');
-          errorBox.textContent = t(err.message);
-          errorBox.hidden = false;
-          errorBox.scrollIntoView({ block: 'nearest' });
-        }
+        } catch (err) { toast(err.message, 'err'); }
       }
     }]
   });
@@ -6017,14 +6220,10 @@ function removeNodeDialog(n, refresh) {
   });
 }
 
-function outboundForm(existing, context = null) {
-  const node = context?.node;
-  const v = existing || (node ? { address: node.host, protocol: 'vless', security: 'tls' } : {});
+function outboundForm(existing) {
+  const v = existing || {};
   const form = el('div', { class: 'form-grid' });
-  const protocols = node ? ['vless', 'vmess', 'trojan', 'shadowsocks', 'socks', 'http']
-    : (state.protocols && state.protocols.outbound) || ['freedom'];
-  const inbound = node && selectOf(context.options, context.inboundId);
-  if (node) formField(form, 'Send this inbound through it', inbound, { full: true });
+  const protocols = (state.protocols && state.protocols.outbound) || ['freedom'];
 
   const input = (label, value, opts = {}) => {
     const control = opts.options
@@ -6034,16 +6233,14 @@ function outboundForm(existing, context = null) {
   };
 
   const tag = input('Tag', v.tag || 'proxy', { hint: 'Referenced by routing rules' });
-  if (node) tag.closest('.field').remove();
   const protocol = input('Protocol', v.protocol || 'freedom', {
     options: protocols.map((p) => ({ value: p, label: PROTOCOL_LABELS[p] || p }))
   });
   const address = input('Server address', v.address || '');
-  if (node) address.readOnly = true;
   const port = input('Server port', v.port || 443, { type: 'number' });
   const uuid = input('UUID', v.uuid || '', { full: true });
   const username = input('Username', v.username || '');
-  const password = input('Password', v.password || '', { type: 'password' });
+  const password = input('Password', v.password || '');
   /* every cipher Xray speaks, and whatever a pasted link named on top - a
      list that lacks it would quietly put the first one in its place */
   const ciphers = ['aes-128-gcm', 'aes-256-gcm', 'chacha20-ietf-poly1305', 'xchacha20-ietf-poly1305',
@@ -6056,7 +6253,7 @@ function outboundForm(existing, context = null) {
     full: true, placeholder: 'none', hint: 'Leave empty for none; a pasted link fills it in'
   });
   const flow = input('Flow', v.flow || '', { options: [{ value: '', label: 'No flow' }, { value: 'xtls-rprx-vision', label: 'xtls-rprx-vision' }] });
-  const network = input(node ? 'Stream' : 'Transport', v.network || 'tcp', {
+  const network = input('Transport', v.network || 'tcp', {
     options: [
       { value: 'tcp', label: 'TCP' }, { value: 'ws', label: 'WebSocket' },
       { value: 'grpc', label: 'gRPC' }, { value: 'httpupgrade', label: 'HTTPUpgrade' },
@@ -6230,36 +6427,54 @@ function outboundForm(existing, context = null) {
   ]));
 
   modal({
-    title: node ? `${t('Use as outbound')}: ${node.name}` : existing ? 'Edit outbound' : 'New outbound',
-    subtitle: node ? 'Match an existing inbound on this server. The panel tests the connection before saving a new outbound and the selected route.' : 'Outbounds are selected by routing rules, by tag.',
+    title: existing ? 'Edit outbound' : 'New outbound',
+    subtitle: 'Outbounds are selected by routing rules, by tag.',
     body: form,
     width: 680,
     actions: [{
-      label: node ? 'Test and apply' : existing ? 'Save changes' : 'Create outbound',
+      label: existing ? 'Save changes' : 'Create outbound',
       kind: 'primary',
       onClick: async (close) => {
-        const payload = { ...draft(), tag: tag.value.trim() };
+        const payload = {
+          tag: tag.value.trim(),
+          protocol: protocol.value,
+          address: address.value.trim(),
+          port: Number(port.value),
+          uuid: uuid.value.trim(),
+          username: username.value.trim(),
+          password: password.value,
+          method: method.value,
+          flow: flow.value,
+          network: network.value,
+          security: security.value,
+          wsPath: wsPath.value,
+          wsHost: wsHost.value,
+          grpcServiceName: grpcService.value,
+          xhttpMode: xhttpMode.value,
+          sni: sni.value,
+          fingerprint: fingerprint.value,
+          allowInsecure: allowInsecure.checked,
+          alpn: alpn.value,
+          verifyPeerCertByName: verifyName.value.trim(),
+          pinnedPeerCertSha256: pinnedCert.value,
+          vlessEncryption: vlessEncryption.value.trim() === 'none' ? '' : vlessEncryption.value.trim(),
+          realityPublicKey: realityPublicKey.value.trim(),
+          realityShortId: realityShortId.value.trim(),
+          realitySpiderX: realitySpiderX.value.trim() || '/',
+          domainStrategy: domainStrategy.value,
+          blackholeResponse: blackholeResponse.value,
+          wgPrivateKey: wgPrivateKey.value.trim(),
+          wgPeerPublicKey: wgPeerPublicKey.value.trim(),
+          wgAddress: wgAddress.value,
+          wgMtu: Number(wgMtu.value)
+        };
         try {
-          if (node) {
-            result.className = 'hint';
-            result.textContent = t('Testing connection…');
-            const saved = await api.post(`/nodes/${node.id}/outbound`, { custom: payload, inboundId: inbound.value });
-            close();
-            showNodeResult(saved);
-            render();
-            return;
-          }
           if (existing && existing.id) await api.put(`/outbounds/${existing.id}`, payload);
           else await api.post('/outbounds', payload);
           close();
           toast('Outbound saved');
           render();
         } catch (err) {
-          if (node) {
-            result.className = 'hint bad-text';
-            result.textContent = t(err.message);
-            result.scrollIntoView({ block: 'nearest' });
-          }
           toast(err.message, 'err');
         }
       }
@@ -6813,9 +7028,6 @@ async function renderSettings(view) {
   /* ---- General ---- */
   const general = el('div', { class: 'form-grid' });
   add(general, 'domain', 'Panel domain', s.domain, { hint: 'Used for share links and TLS' });
-  add(general, 'previousDomain', 'Previous domain (optional)', '', {
-    hint: 'Replace exact matches in inbound addresses, TLS SNI, Host and external proxies when saving. Leave blank to keep them.'
-  });
   add(general, 'webBasePath', 'Secret web path', s.webBasePath || '',
     { hint: 'For example /myPanel. Empty means no secret path. You will be moved to the new URL after saving.' });
   add(general, 'panelPort', 'Panel port', s.panelPort, { type: 'number', hint: 'Changing this needs a panel restart (nexv restart)' });
@@ -7052,7 +7264,6 @@ async function renderSettings(view) {
     const oldPath = s.webBasePath || '';
     try {
       const result = await api.put('/settings', payload);
-      inputs.previousDomain.value = '';
       const newPath = result.webBasePath || '';
       if (newPath !== oldPath) {
         // the current page lives under the old path; send the admin to the new one
@@ -7074,14 +7285,7 @@ async function renderSettings(view) {
     el('button', { class: 'btn primary', text: 'Save settings', onclick: saveAll })
   ]);
 
-  panels.General.append(el('button', {
-    class: 'btn', type: 'button', text: 'Panel update', style: 'margin-bottom:12px',
-    onclick: async () => {
-      const info = state.version || await checkForUpdate();
-      if (!info) return toast(t('Could not check the panel version.'), 'err');
-      updateDialog(info, null, { recheck: true });
-    }
-  }), el('div', { class: 'card' }, [general, saveRow()]));
+  panels.General.append(el('div', { class: 'card' }, [general, saveRow()]));
   panels.Access.append(el('div', { class: 'card' }, [access, saveRow()]));
   panels.Limits.append(el('div', { class: 'card' }, [limits, saveRow()]));
   const tlsWarn = el('div');
@@ -10080,25 +10284,17 @@ function updateDialog(info, resuming, opts = {}) {
     });
   }
 
-  const describe = (version) => {
-    if (!version) return t('Could not check the panel version.');
-    if (version.checkFailed) return t('The server could not reach the repository.');
-    if (!version.checkedAt) return t('Checking…');
-    return t(version.updateAvailable
-      ? 'Your inbounds, clients and settings are left alone.'
-      : 'Nothing to install — this is the newest version.');
-  };
-  note.textContent = describe(info);
+  note.textContent = t(fresh
+    ? 'Nothing to install \u2014 this is the newest version.'
+    : 'Your inbounds, clients and settings are left alone.');
 
   const run = async () => {
     primary.disabled = true;
-    recheck.disabled = true;
     say('Starting the update\u2026');
     try {
       await api.post('/update', {});
     } catch (err) {
       primary.disabled = false;
-      recheck.disabled = false;
       return say(`Could not start: ${err.message}`);
     }
     say('Fetching the new version. The panel restarts on its own \u2014 keep this page open.');
@@ -10113,21 +10309,18 @@ function updateDialog(info, resuming, opts = {}) {
 
   /* one path for both the button and the check this dialog runs as it opens */
   const refreshNow = async (quiet) => {
-    primary.disabled = recheck.disabled = true;
-    if (!quiet) say('Checking…');
+    recheck.disabled = true;
+    if (!quiet) say('Checking\u2026');
     const next = await checkForUpdate(true);
     recheck.disabled = false;
-    note.textContent = describe(next);
-    if (!next || next.checkFailed) {
-      progress.hidden = true;
-      return;
+    if (next && next.updateAvailable) {
+      info = next;
+      primary.disabled = false;
+      note.textContent = t('Your inbounds, clients and settings are left alone.');
+      say(`Version ${next.latest} is available. Press Update to install it.`);
+    } else if (!quiet) {
+      say(next ? `Still the newest: ${next.current}` : 'The server could not reach the repository.');
     }
-    info = next;
-    primary.disabled = !next.updateAvailable || !next.canUpdate;
-    dialog.box.querySelector('h2').textContent = t(next.updateAvailable
-      ? `Version ${next.latest} is available` : `You are on ${next.current}`);
-    if (next.updateAvailable) say(`Version ${next.latest} is available. Press Update to install it.`);
-    else progress.hidden = true;
   };
 
   const recheck = el('button', { class: 'btn', text: 'Check again', onclick: () => refreshNow(false) });
@@ -10135,7 +10328,7 @@ function updateDialog(info, resuming, opts = {}) {
 
   const dialog = modal({
     title: fresh ? `You are on ${info.current}` : `Version ${info.latest} is available`,
-    subtitle: `This panel is running ${info.current}.`,
+    subtitle: fresh ? `Looked ${sinceCheck(info.checkedAt)}. The panel keeps looking on its own.` : `This panel is running ${info.current}.`,
     body,
     width: 460
   });
@@ -10230,6 +10423,23 @@ async function resumeUpdate() {
 }
 
 
+/** How long ago the server last reached the repository, in words. */
+function sinceCheck(at) {
+  // translated here, not by the sentence it lands in: t() sees the whole
+  // sentence and would leave this piece in whatever language it arrived as
+  if (!at) return t('a moment ago');
+  const mins = Math.floor((Date.now() - at) / 60000);
+  if (mins < 1) return t('just now');
+  if (mins === 1) return t('a minute ago');
+  if (mins < 60) return t(`${mins} minutes ago`);
+  const hours = Math.floor(mins / 60);
+  return t(hours === 1 ? 'an hour ago' : `${hours} hours ago`);
+}
+
+/**
+ * Announce a newer panel in the header. Checked once per session and then
+ * every six hours; a server that cannot reach GitHub simply never shows it.
+ */
 async function checkForUpdate(force) {
   /* updating the server is the leader's business; a reseller is a tenant on it
      and the key would only ever show them a dash */
@@ -10257,7 +10467,7 @@ async function checkForUpdate(force) {
        * the network, and from a server behind a filter that is the full six
        * seconds of curl's patience - six seconds in which pressing the key
        * did nothing visible at all, which is most of what "the update is very
-       * slow" meant. The answer is usually under two minutes old anyway, the dialog
+       * slow" meant. The answer is at most ten minutes old anyway, the dialog
        * re-checks itself the moment it is up, and its own button re-checks on
        * demand. There was never anything to wait for.
        */
@@ -10274,10 +10484,9 @@ function paintUpdateChip(info) {
   const chip = document.getElementById('updateChip');
   if (!chip || !info) return;
   chip.classList.toggle('ready', !!info.updateAvailable);
-  chip.title = info.checkFailed || !info.checkedAt ? t('Panel update') : t(info.updateAvailable
+  chip.title = t(info.updateAvailable
     ? `Version ${info.latest} is available`
     : `Up to date · ${info.current}`);
-  chip.setAttribute('aria-label', t('Panel update') + ' · ' + info.current);
   chip.innerHTML = `${icon('update', 15)}<span>${t(info.updateAvailable ? `Update ${info.latest}` : info.current)}</span>`;
 }
 
@@ -11121,7 +11330,7 @@ async function boot() {
   /* Asking is cheap - the server answers from a number it keeps warm itself,
      without touching the network - so ask often enough that a release shows up
      while you are looking at the panel rather than the next time you sign in. */
-  setInterval(() => { if (!document.hidden) checkForUpdate(); }, 2 * 60 * 1000);
+  setInterval(() => { if (!document.hidden) checkForUpdate(); }, 5 * 60 * 1000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) checkForUpdate(); });
   // the bar has just been laid out; park the capsule without a flight
   requestAnimationFrame(() => syncDock(false));

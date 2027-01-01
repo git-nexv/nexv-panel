@@ -26,7 +26,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 CONF_PATH = os.environ.get('NEXV_NODE_CONF', '/etc/nexv-node/agent.json')
-VERSION = '1.4.0'
+VERSION = '1.1.0'
 STARTED = time.time()
 
 
@@ -210,6 +210,300 @@ def clean():
     return {'ok': True, 'done': done}
 
 
+# --------------------------------------------------------- the SSH login --
+#
+# The panel's "server password" option, for a server with no panel on it: the
+# panel picks a new password (and, if asked, a new login name and port), this
+# applies them here, and the panel sends them to the admin's Telegram bot.
+#
+# Done with the same care as the panel does at home, because a half-applied
+# change is how people lose a server: the firewall is opened before sshd
+# moves, sshd checks the config before it is restarted, and if it is not
+# listening on the new port a few seconds later every file is put back and
+# the old port stands. The agent itself never depends on SSH, so the panel can
+# always reach the server to try again.
+
+SSHD_CONFIG = os.environ.get('NEXV_NODE_SSHD_CONFIG', '/etc/ssh/sshd_config')
+DROP_DIR = os.environ.get('NEXV_NODE_SSHD_DROPIN', '/etc/ssh/sshd_config.d')
+PORT_FILE = os.path.join(DROP_DIR, '00-nexv-port.conf')
+ROOT_FILE = os.path.join(DROP_DIR, '00-nexv-root.conf')
+SOCKET_DIR = os.environ.get('NEXV_NODE_SSH_SOCKET_DIR', '/etc/systemd/system/ssh.socket.d')
+SOCKET_FILE = os.path.join(SOCKET_DIR, '00-nexv-port.conf')
+SSH_STATE = os.path.join(os.path.dirname(CONF_PATH), 'ssh.json')
+NAME_OK = __import__('re').compile(r'^[a-z_][a-z0-9_-]{2,31}$')
+RESERVED = {'root', 'daemon', 'bin', 'sys', 'sync', 'games', 'man', 'lp', 'mail', 'news', 'uucp',
+            'proxy', 'www-data', 'backup', 'list', 'irc', 'nobody', 'systemd-network', 'sshd',
+            'admin', 'ubuntu', 'debian', 'syslog', 'messagebus', 'nexv'}
+
+
+def read_or(path):
+    try:
+        with open(path, encoding='utf-8') as fh:
+            return fh.read()
+    except OSError:
+        return None
+
+
+def put_back(path, text):
+    if text is None:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+    else:
+        with open(path, 'w', encoding='utf-8') as fh:
+            fh.write(text)
+
+
+def write(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, 'w', encoding='utf-8') as fh:
+        fh.write(text)
+
+
+def ssh_state():
+    try:
+        with open(SSH_STATE, encoding='utf-8') as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return {}
+
+
+def save_ssh_state(st):
+    with open(SSH_STATE, 'w', encoding='utf-8') as fh:
+        json.dump(st, fh)
+    os.chmod(SSH_STATE, 0o600)
+
+
+def listening(port):
+    hexport = '%04X' % port
+    for path in ('/proc/net/tcp', '/proc/net/tcp6'):
+        text = read_or(path) or ''
+        for line in text.splitlines()[1:]:
+            cols = line.split()
+            if len(cols) > 3 and cols[3] == '0A' and cols[1].endswith(':' + hexport):
+                return True
+    return False
+
+
+def current_port():
+    code, out = run(['sshd', '-T'], timeout=10)
+    for line in out.splitlines():
+        if line.startswith('port '):
+            try:
+                return int(line.split()[1])
+            except ValueError:
+                pass
+    return int(ssh_state().get('port') or 22)
+
+
+def free_port():
+    import random
+    mine = {int(CONF['port']), int(CONF.get('ssPort') or 0), 80, 443}
+    for _ in range(80):
+        p = random.randint(20000, 59999)
+        if p not in mine and not listening(p):
+            return p
+    raise RuntimeError('could not find a free port for ssh')
+
+
+def prepare_main():
+    import re
+    text = read_or(SSHD_CONFIG) or ''
+    backup = SSHD_CONFIG + '.nexv-original'
+    if not os.path.exists(backup):
+        put_back(backup, text)
+    new = re.sub(r'(?im)^(\s*Port\s+\d+.*)$', r'# \1  # moved to sshd_config.d/00-nexv-port.conf by nexv', text)
+    if not re.search(r'(?im)^\s*Include\s+' + re.escape(DROP_DIR) + r'/\*\.conf', new):
+        new = 'Include ' + DROP_DIR + '/*.conf\n' + new
+    if new != text:
+        put_back(SSHD_CONFIG, new)
+    os.makedirs(DROP_DIR, exist_ok=True)
+
+
+def socket_activated():
+    code, out = run(['systemctl', 'is-active', 'ssh.socket'], timeout=10)
+    return out.strip() == 'active'
+
+
+def restart_ssh():
+    if socket_activated():
+        run(['systemctl', 'daemon-reload'])
+        run(['systemctl', 'restart', 'ssh.socket'])
+        return run(['systemctl', 'restart', 'ssh'])
+    code, out = run(['systemctl', 'restart', 'ssh'])
+    if code == 0:
+        return code, out
+    return run(['systemctl', 'restart', 'sshd'])
+
+
+def reload_ssh():
+    for unit in ('ssh', 'sshd'):
+        code, out = run(['systemctl', 'reload', unit])
+        if code == 0:
+            return code, out
+    return restart_ssh()
+
+
+def open_port(port):
+    """Opened before sshd moves: a port behind a closed firewall is a lockout."""
+    if shutil.which('ufw'):
+        code, out = run(['ufw', 'status'])
+        if 'Status: active' in out:
+            run(['ufw', 'allow', '%d/tcp' % port])
+    if shutil.which('firewall-cmd'):
+        code, _ = run(['firewall-cmd', '--state'])
+        if code == 0:
+            run(['firewall-cmd', '-q', '--permanent', '--add-port=%d/tcp' % port])
+            run(['firewall-cmd', '-q', '--reload'])
+
+
+def set_port(wanted):
+    old = current_port()
+    port = int(wanted) if wanted else free_port()
+    if not (port == 22 or 1024 <= port <= 65535):
+        raise RuntimeError('the ssh port must be 22 or between 1024 and 65535')
+    if port == old:
+        return port
+    if port in (int(CONF['port']), int(CONF.get('ssPort') or 0)):
+        raise RuntimeError('port %d is used by the node itself' % port)
+    if listening(port):
+        raise RuntimeError('port %d is already in use on this server' % port)
+    open_port(port)
+    saved = (read_or(SSHD_CONFIG), read_or(PORT_FILE), read_or(SOCKET_FILE))
+
+    def undo(why):
+        put_back(SSHD_CONFIG, saved[0])
+        put_back(PORT_FILE, saved[1])
+        put_back(SOCKET_FILE, saved[2])
+        restart_ssh()
+        raise RuntimeError(why)
+
+    prepare_main()
+    write(PORT_FILE, '# written by nexv-node for the panel\nPort %d\n' % port)
+    code, out = run(['sshd', '-t'], timeout=15)
+    if code != 0:
+        undo('sshd refused the new config: ' + (out.strip().splitlines() or [''])[0])
+    if socket_activated():
+        write(SOCKET_FILE, '# written by nexv-node for the panel\n[Socket]\nListenStream=\nListenStream=%d\n' % port)
+    restart_ssh()
+    for _ in range(20):
+        if listening(port):
+            break
+        time.sleep(0.5)
+    else:
+        undo('ssh did not start listening on %d, so it was put back on %d' % (port, old))
+    st = ssh_state()
+    st['port'] = port
+    save_ssh_state(st)
+    return port
+
+
+def user_exists(name):
+    text = read_or('/etc/passwd') or ''
+    return any(line.split(':')[0] == name for line in text.splitlines())
+
+
+def chpasswd(name, password):
+    try:
+        out = subprocess.run(['chpasswd'], input='%s:%s\n' % (name, password), capture_output=True,
+                             text=True, timeout=15)
+    except Exception as exc:
+        raise RuntimeError('chpasswd could not run: %s' % exc)
+    if out.returncode != 0:
+        why = (out.stderr or 'chpasswd refused it').strip().splitlines()[0].replace(password, '***')
+        raise RuntimeError(why)
+
+
+def set_user(name, password):
+    st = ssh_state()
+    prev = st.get('user') if st.get('managed') and st.get('user') and user_exists(st.get('user')) else ''
+    if name == 'root':
+        chpasswd('root', password)
+        put_back(ROOT_FILE, None)
+        reload_ssh()
+        if prev:
+            run(['userdel', '-r', prev])
+        st.update({'user': 'root', 'managed': False})
+        save_ssh_state(st)
+        return 'root'
+    if not NAME_OK.match(name) or name in RESERVED:
+        raise RuntimeError('"%s" cannot be used as a login name' % name)
+    if name != prev:
+        if user_exists(name):
+            raise RuntimeError('a user called "%s" already exists on this server' % name)
+        if prev:
+            code, out = run(['usermod', '-l', name, '-d', '/home/' + name, '-m', prev])
+            if code != 0:
+                raise RuntimeError('could not rename %s: %s' % (prev, out.strip()[:200]))
+            run(['groupmod', '-n', name, prev])
+        else:
+            groups = [line.split(':')[0] for line in (read_or('/etc/group') or '').splitlines()]
+            group = 'sudo' if 'sudo' in groups else ('wheel' if 'wheel' in groups else '')
+            cmd = ['useradd', '-m', '-s', '/bin/bash'] + (['-G', group] if group else []) + [name]
+            code, out = run(cmd)
+            if code != 0:
+                raise RuntimeError('could not create %s: %s' % (name, out.strip()[:200]))
+    chpasswd(name, password)
+    # root keeps key login, loses password login; the new name is the way in
+    prepare_main()
+    write(ROOT_FILE, '# written by nexv-node: root logs in with a key only\nPermitRootLogin prohibit-password\n')
+    code, _ = run(['sshd', '-t'], timeout=15)
+    if code != 0:
+        put_back(ROOT_FILE, None)
+    else:
+        reload_ssh()
+    st.update({'user': name, 'managed': True})
+    save_ssh_state(st)
+    return name
+
+
+def ssh_change(body):
+    """Password always; the login name and the port when asked. Each reported."""
+    password = str(body.get('password') or '')
+    if not password and body.get('port') is None:
+        return {'ok': False, 'error': 'nothing to change'}
+    if password and (len(password) < 8 or any(c in password for c in ' :\n\t')):
+        return {'ok': False, 'error': 'the password must be 8+ characters with no spaces or colons'}
+    if not os.path.exists(SSHD_CONFIG):
+        return {'ok': False, 'error': 'OpenSSH server is not installed here'}
+    errors = []
+    st = ssh_state()
+    user = st.get('user') or 'root'
+    wanted_user = str(body.get('user') or '').strip().lower()
+    # the login name is not changed any more: a name an earlier version made
+    # goes, and root takes the new password
+    if password and not wanted_user and st.get('managed'):
+        wanted_user = 'root'
+    if password:
+        try:
+            if wanted_user:
+                user = set_user(wanted_user, password)
+            else:
+                chpasswd(user, password)
+        except RuntimeError as exc:
+            if not wanted_user:
+                return {'ok': False, 'error': str(exc)}
+            # the name could not change: the password still must, on the old name
+            errors.append('name: %s' % exc)
+            try:
+                chpasswd(user, password)
+            except RuntimeError as exc2:
+                return {'ok': False, 'error': str(exc2)}
+    port = None
+    if body.get('port') is not None:
+        try:
+            port = set_port(body.get('port'))
+        except Exception as exc:
+            errors.append('port: %s' % exc)
+    if port is None:
+        try:
+            port = current_port()
+        except Exception:
+            port = 22
+    return {'ok': True, 'user': user, 'port': port, 'errors': errors}
+
+
 def update_agent(body):
     """A newer agent, sent by the panel: checked, written in place, restarted."""
     import base64
@@ -235,214 +529,9 @@ def update_agent(body):
     return {'ok': True}
 
 
-# Keep the managed tunnel independent of the node's existing Xray listeners.
-WG_FILE = os.path.join(os.path.dirname(CONF_PATH), 'wireguard.json')
-wg_lock = threading.Lock()
-wg_process = None
-
-
-def start_wg():
-    global wg_process
-    if wg_process is None or wg_process.poll() is not None:
-        wg_process = subprocess.Popen([XRAY_BIN, 'run', '-c', WG_FILE],
-                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        time.sleep(0.4)
-    return wg_process.poll() is None
-
-
-def stop_wg(port):
-    if wg_process is not None and wg_process.poll() is None:
-        wg_process.terminate()
-        wg_process.wait(timeout=5)
-    if os.path.exists(WG_FILE + '.ufw'):
-        if run(['ufw', 'delete', 'allow', str(port) + '/udp'])[0]:
-            raise RuntimeError()
-        os.unlink(WG_FILE + '.ufw')
-    os.unlink(WG_FILE)
-
-
-def wireguard(body):
-    import base64
-    secret, peer = body.get('secret'), body.get('peer')
-    for value in (secret, peer):
-        if not isinstance(value, str) or len(value) != 44 or len(base64.b64decode(value, validate=True)) != 32:
-            raise ValueError()
-    with wg_lock:
-        if os.path.exists(WG_FILE):
-            with open(WG_FILE, encoding='utf-8') as fh:
-                inbound = json.load(fh)['inbounds'][0]
-            settings = inbound['settings']
-            if settings['peers'][0]['publicKey'] != peer or settings['secretKey'] != secret:
-                return {'ok': False, 'error': 'A different WireGuard peer is already configured'}
-            if body.get('remove'):
-                stop_wg(inbound['port'])
-                return {'ok': True}
-            return {'ok': start_wg(), 'port': inbound['port']}
-        if body.get('remove'):
-            return {'ok': True}
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-            preferred = body.get('port')
-            try:
-                sock.bind(('0.0.0.0', preferred if type(preferred) is int and 1024 <= preferred <= 65535 else 0))
-            except OSError:
-                sock.bind(('0.0.0.0', 0))
-            port = sock.getsockname()[1]
-        config = {'inbounds': [{'protocol': 'wireguard', 'listen': '0.0.0.0', 'port': port,
-                  'settings': {'secretKey': secret, 'noKernelTun': True, 'mtu': 1280,
-                               'peers': [{'publicKey': peer, 'allowedIPs': ['10.88.0.2/32']}]}}],
-                  'outbounds': [{'protocol': 'freedom'}]}
-        with os.fdopen(os.open(WG_FILE + '.new', os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w') as fh:
-            json.dump(config, fh)
-        os.replace(WG_FILE + '.new', WG_FILE)
-        try:
-            if not start_wg():
-                raise RuntimeError()
-            if shutil.which('ufw') and 'Status: active' in run(['ufw', 'status'])[1]:
-                code, output = run(['ufw', 'allow', str(port) + '/udp'])
-                if code:
-                    raise RuntimeError()
-                if 'Skipping' not in output:
-                    with open(WG_FILE + '.ufw', 'w') as fh:
-                        fh.write(str(port))
-        except Exception:
-            stop_wg(port)
-            raise
-        return {'ok': True, 'port': port, 'created': True}
-
-
-def supervise_wg():
-    while True:
-        with wg_lock:
-            if os.path.exists(WG_FILE):
-                try:
-                    start_wg()
-                except OSError:
-                    pass
-        time.sleep(10)
-
-
-# Managed TCP listeners are independent so provisioning cannot restart a live exit.
-PROFILE_DIR = os.path.join(os.path.dirname(CONF_PATH), 'profiles')
-profile_lock = threading.Lock()
-processes = {}
-
-
-def start_profile(folder):
-    proc = processes.get(folder)
-    if proc is None or proc.poll() is not None:
-        proc = subprocess.Popen([XRAY_BIN, 'run', '-c', os.path.join(folder, 'config.json')],
-                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        processes[folder] = proc
-        time.sleep(0.4)
-    return proc.poll() is None
-
-
-def remove_profile(folder):
-    marker = os.path.join(folder, 'ufw')
-    if os.path.isfile(marker):
-        with open(marker) as fh:
-            port = int(fh.read())
-        if run(['ufw', 'delete', 'allow', str(port) + '/tcp'])[0]:
-            raise RuntimeError()
-        os.unlink(marker)
-    proc = processes.pop(folder, None)
-    if proc and proc.poll() is None:
-        proc.terminate()
-        proc.wait(timeout=5)
-    shutil.rmtree(folder)
-
-
-def build_profile(folder, protocol, network, security):
-    import uuid
-    with socket.socket() as sock:
-        sock.bind(('0.0.0.0', 0))
-        port = sock.getsockname()[1]
-    user = {'password' if protocol == 'trojan' else 'id': str(uuid.uuid4())}
-    settings = {'clients': [user]}
-    if protocol == 'vless':
-        settings['decryption'] = 'none'
-    stream = {'network': network, 'security': security}
-    path = '/' + uuid.uuid4().hex
-    if network != 'tcp':
-        stream[network + 'Settings'] = {'path': path}
-    details = {'port': port, 'credential': next(iter(user.values())), 'path': path}
-    if security == 'tls':
-        cert = os.path.join(folder, 'cert.pem')
-        key = os.path.join(folder, 'key.pem')
-        if run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '825',
-                '-subj', '/CN=nexv-node.internal', '-addext', 'subjectAltName=DNS:nexv-node.internal',
-                '-keyout', key, '-out', cert])[0]:
-            raise RuntimeError()
-        stream['tlsSettings'] = {'certificates': [{'certificateFile': cert, 'keyFile': key}]}
-        with open(cert) as fh:
-            details['certificate'] = fh.read()
-    inbound = {'listen': '0.0.0.0', 'port': port, 'protocol': protocol,
-               'settings': settings, 'streamSettings': stream}
-    with open(os.path.join(folder, 'config.json'), 'w') as fh:
-        json.dump({'inbounds': [inbound], 'outbounds': [{'protocol': 'freedom'}]}, fh)
-    if not start_profile(folder):
-        raise RuntimeError()
-    if shutil.which('ufw') and 'Status: active' in run(['ufw', 'status'])[1]:
-        code, output = run(['ufw', 'allow', str(port) + '/tcp'])
-        if code:
-            raise RuntimeError()
-        if 'Skipping' not in output:
-            with open(os.path.join(folder, 'ufw'), 'w') as fh:
-                fh.write(str(port))
-    with open(os.path.join(folder, 'details.json'), 'w') as fh:
-        json.dump(details, fh)
-    return details
-
-
-def profile(body):
-    protocol, network, security = (body.get(k) for k in ('protocol', 'network', 'security'))
-    if (protocol not in ('vless', 'vmess', 'trojan') or network not in ('tcp', 'ws', 'xhttp')
-            or security not in ('tls', 'none') or (protocol == 'trojan' and security != 'tls')):
-        return {'ok': False}
-    folder = os.path.join(PROFILE_DIR, '-'.join((protocol, network, security)))
-    with profile_lock:
-        if os.path.isdir(folder):
-            with open(os.path.join(folder, 'details.json')) as fh:
-                details = json.load(fh)
-            if body.get('remove'):
-                if body.get('remove') != details['credential']:
-                    return {'ok': False}
-                remove_profile(folder)
-                return {'ok': True}
-            return dict(details, ok=start_profile(folder))
-        if body.get('remove'):
-            return {'ok': True}
-        os.makedirs(folder, mode=0o700)
-        try:
-            return dict(build_profile(folder, protocol, network, security), ok=True, created=True)
-        except Exception:
-            remove_profile(folder)
-            raise
-
-
-def supervise_profiles():
-    while True:
-        with profile_lock:
-            for folder, _, files in os.walk(PROFILE_DIR):
-                if 'details.json' in files:
-                    try:
-                        start_profile(folder)
-                    except OSError:
-                        pass
-        time.sleep(5)
-
-
 def act(name, body=None):
-    if name == 'profile':
-        try:
-            return profile(body or {})
-        except Exception:
-            return {'ok': False, 'error': 'Node listener setup failed'}
-    if name == 'wireguard':
-        try:
-            return wireguard(body or {})
-        except Exception:
-            return {'ok': False, 'error': 'WireGuard startup failed on the node'}
+    if name == 'ssh':
+        return ssh_change(body or {})
     if name == 'update-agent':
         return update_agent(body or {})
     if name == 'restart-xray':
@@ -458,14 +547,6 @@ def act(name, body=None):
         later(['systemctl', 'reboot'])
         return {'ok': True}
     if name == 'uninstall':
-        with profile_lock:
-            for folder, _, files in os.walk(PROFILE_DIR, topdown=False):
-                if 'details.json' in files:
-                    remove_profile(folder)
-        with wg_lock:
-            if os.path.exists(WG_FILE):
-                with open(WG_FILE, encoding='utf-8') as fh:
-                    stop_wg(json.load(fh)['inbounds'][0]['port'])
         # in a unit of its own: stopping this service would otherwise kill
         # the uninstall halfway, since it runs in this service's cgroup
         later(['systemd-run', '--unit', 'nexv-node-uninstall', '--collect',
@@ -562,8 +643,6 @@ def main():
     ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     ctx.load_cert_chain(CONF['cert'], CONF['key'])
     httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True, do_handshake_on_connect=False)
-    threading.Thread(target=supervise_wg, daemon=True).start()
-    threading.Thread(target=supervise_profiles, daemon=True).start()
     httpd.serve_forever()
 
 

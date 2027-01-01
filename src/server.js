@@ -664,6 +664,29 @@ function startJobs() {
     }
   }, 30000).unref?.();
 
+  /*
+   * The server's own password, when the admin has asked for it to change
+   * itself. Looked at every minute rather than set on a five-hour timer: a
+   * long interval starts again from zero on every panel restart, so on a box
+   * that restarts at all often it would never come round. The due time is
+   * stored, so this does not care how often the panel stops.
+   *
+   * Every minute rather than every five because of the authenticator style,
+   * where the password has to change as the window turns: whatever this
+   * interval is, is how long the phone can be showing a code the server has
+   * not caught up with. A tick that finds nothing due costs a comparison.
+   */
+  setInterval(async () => {
+    try {
+      const out = await require('./rootpw').rotateIfDue();
+      if (out.rotated) console.log('[server] the login password was changed on schedule');
+    } catch (err) {
+      console.error('[server] could not change the login password:', err.message);
+    }
+    /* and the other servers' logins, each on its own schedule */
+    try { await require('./nodes').rotateDue(); } catch (err) { console.error('[nodes] login change:', err.message); }
+  }, 60000).unref?.();
+
   // keep a cached public IP for link building when no domain is set
   const refreshIP = async () => {
     try {
@@ -686,7 +709,7 @@ async function bootstrap() {
        is the password on something reachable from the whole internet with root
        behind it - and the one place it is printed is a console somebody is
        already looking at, so length costs nothing here */
-    const password = process.env.NEXV_ADMIN_PASS || require('crypto').randomBytes(18).toString('base64url');
+    const password = process.env.NEXV_ADMIN_PASS || require('./rootpw').generate(24);
     await auth.createUser(username, password);
     console.log('==================================================');
     console.log(' NexV Panel first run — admin account created');

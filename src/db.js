@@ -88,19 +88,6 @@ function load() {
     if (cache[key] === undefined) cache[key] = base[key];
   }
   cache.settings = Object.assign({}, base.settings, cache.settings);
-  // Disable legacy schedules on disk too, so a rollback cannot resume them.
-  let changed = false;
-  const nodes = Array.isArray(cache.nodes) ? cache.nodes : [];
-  for (const login of [cache.server, ...nodes.map(node => node?.ssh)]) {
-    if (!login || typeof login !== 'object') continue;
-    for (const key of ['autoRotate', 'rotatePort', 'rotateUser', 'notifyBot']) {
-      if (login[key] === true) {
-        login[key] = false;
-        changed = true;
-      }
-    }
-  }
-  if (changed) save();
   return cache;
 }
 

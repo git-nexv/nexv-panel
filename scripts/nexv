@@ -789,7 +789,7 @@ act_restore() {
   # take the other server's address as well.
   local take_all=""
   [[ ${2:-} == "--all" || ${1:-} == "--all" ]] && take_all=1
-  INSTALL_DIR="$INSTALL_DIR" FILE="$file" DATA_DIR="$DATA_DIR" TAKE_ALL="$take_all" node -e '
+  FILE="$file" DATA_DIR="$DATA_DIR" TAKE_ALL="$take_all" node -e '
     const fs = require("fs"), path = require("path");
     const live = path.join(process.env.DATA_DIR, "db.json");
     const incoming = JSON.parse(fs.readFileSync(process.env.FILE, "utf8"));
@@ -802,7 +802,10 @@ act_restore() {
     const mine = current.settings || {};
     incoming.settings = incoming.settings || {};
     if (!process.env.TAKE_ALL) {
-      require(path.join(process.env.INSTALL_DIR, "src/restore-address")).prepareRestore(incoming, mine);
+      for (const key of ["panelPort", "webBasePath", "panelListen", "panelDomain",
+                         "panelCertFile", "panelKeyFile"]) {
+        if (mine[key] !== undefined) incoming.settings[key] = mine[key];
+      }
     }
     // this server keeps its own signing secret, or a leaked backup would let
     // anybody forge a cookie for it

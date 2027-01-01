@@ -19,7 +19,6 @@ const sitekind = require('../sitekind');
 const parselink = require('../parselink');
 const resellers = require('../reseller');
 const probe = require('../probe');
-const { prepareRestore, replaceHost } = require('../restore-address');
 const botai = require('../botai');
 const system = require('../system');
 const membership = require('../membership');
@@ -29,6 +28,8 @@ const paygate = require('../paygate');
 const nowpay = require('../nowpay');
 const chainpay = require('../chainpay');
 const payapi = require('../payapi');
+const rootpw = require('../rootpw');
+const sshlogin = require('../sshlogin');
 const mtproto = require('../mtproto');
 const guard = require('../guard');
 const leftovers = require('../leftovers');
@@ -1753,6 +1754,114 @@ router.post('/files/clean', async (req, res) => {
   }
 });
 
+/* --------------------------- the server password ------------------------- */
+
+router.get('/server/password', async (req, res) => {
+  /* the port ssh really listens on, read once from sshd so the card is right
+     on a server where it was moved by hand before the panel came along */
+  const st = sshlogin.state();
+  if (!st.sshPort && sshlogin.canManage().ok) {
+    try { st.sshPort = await sshlogin.currentPort(); db.save(); } catch (_) { /* shown as 22 */ }
+  }
+  res.json(rootpw.status());
+});
+
+/** Set it to something chosen, or to something nobody has seen. */
+router.post('/server/password', async (req, res) => {
+  const body = req.body || {};
+  try {
+    const out = body.generate ? await rootpw.rotate() : await rootpw.setPassword(body.password);
+    /* the password itself is never written to the log - the log is shown on a
+       page, copied into messages and read by anybody who gets that far */
+    logEvent('system', `the ${out.user} password was changed from the panel`);
+    return res.json(rootpw.status());
+  } catch (err) {
+    return bad(res, err.message);
+  }
+});
+
+router.put('/server/auto-rotate', async (req, res) => {
+  const body = req.body || {};
+  const on = !!body.on;
+  if (on && !rootpw.canManage().ok) return bad(res, rootpw.canManage().why);
+  const out = rootpw.setAutoRotate(on, body.everyHours);
+  logEvent('system', on
+    ? `the server password will now change itself every ${out.everyHours} hours`
+    : 'the server password will no longer change itself');
+  return res.json(rootpw.status());
+});
+
+/**
+ * Have the bot send the new password to the admin, every time it changes.
+ *
+ * Only the one chat the bot calls its admin, and only when asked for: this is
+ * the root password of the box going into a Telegram chat, which is the exact
+ * thing the backup strips out before it leaves the machine.
+ */
+router.put('/server/notify-bot', async (req, res) => {
+  const on = !!(req.body || {}).on;
+  try {
+    const out = await rootpw.setNotifyBot(on);
+    logEvent('system', on
+      ? 'the new server password will be sent to the bot admin each time it changes'
+      : 'the server password will no longer be sent to the bot');
+    return res.json(out);
+  } catch (err) {
+    return bad(res, err.message);
+  }
+});
+
+/* ---------------------- the server's ssh port and name -------------------- */
+
+/** Move ssh to a chosen port, or to a random free one. */
+router.post('/server/ssh-port', async (req, res) => {
+  const body = req.body || {};
+  try {
+    const out = await sshlogin.setPort(body.random ? 0 : body.port);
+    if (out.changed) {
+      logEvent('system', `ssh moved from port ${out.old} to ${out.port}`);
+      await rootpw.announce('manual');
+    }
+    return res.json(rootpw.status());
+  } catch (err) {
+    return bad(res, err.message);
+  }
+});
+
+/** Log in under another name (or a random one), or back as root. */
+router.post('/server/ssh-user', async (req, res) => {
+  const body = req.body || {};
+  try {
+    const s = rootpw.settings();
+    let password = s.password;
+    if (!password) {
+      /* the new name needs a password the panel knows, or nobody does */
+      password = rootpw.generate();
+    }
+    const out = body.root ? await sshlogin.backToRoot(password)
+      : await sshlogin.setUser(body.random ? '' : body.user, password);
+    if (out.changed) {
+      s.password = password;
+      s.setAt = Date.now();
+      db.saveNow();
+      logEvent('system', `ssh login name changed from ${out.previous || 'root'} to ${out.user}`);
+      await rootpw.announce('manual');
+    }
+    return res.json(rootpw.status());
+  } catch (err) {
+    return bad(res, err.message);
+  }
+});
+
+/** Whether the automatic change also moves the port and renames the login. */
+router.put('/server/ssh-rotate', (req, res) => {
+  const body = req.body || {};
+  const st = sshlogin.state();
+  if (body.port !== undefined) st.rotatePort = !!body.port;
+  db.saveNow();
+  return res.json(rootpw.status());
+});
+
 /* ----------------------------- Telegram proxy ---------------------------- */
 
 /*
@@ -1946,7 +2055,7 @@ router.get('/version', async (req, res) => {
   try {
     res.json({ ...await version.check(req.query.force === '1'), canUpdate: ready.ok, updateBlockedBy: ready.reason });
   } catch (_) {
-    res.json({ current: version.current, latest: version.current, updateAvailable: false, checkFailed: true, canUpdate: ready.ok });
+    res.json({ current: version.current, latest: version.current, updateAvailable: false, canUpdate: ready.ok });
   }
 });
 
@@ -2043,8 +2152,7 @@ router.get('/protocols', (req, res) => res.json({
  * relying on could not be opened.
  */
 function firewallNote(fw, port) {
-  if (!fw) return 'Firewall sync failed. Check the firewall page.';
-  if (fw.skipped || fw.ok) return '';
+  if (!fw || fw.skipped || fw.ok) return '';
   const mine = (fw.failed || []).find((f) => f.port === port) || (fw.failed || [])[0];
   if (!mine) return '';
   return `could not open port ${mine.port} in the firewall: ${mine.reason}`;
@@ -2125,7 +2233,6 @@ router.post('/firewall/sync', async (req, res) => {
   if (out.opened && out.opened.length) {
     logEvent('firewall', `opened ${out.opened.join(', ')}`);
   }
-  if (!out.ok) return bad(res, out.failed.map(f => f.port + ': ' + f.reason).join(', '));
   res.json(Object.assign({}, out, await firewall.status(db)));
 });
 
@@ -3503,14 +3610,10 @@ function validateOutbound(out, selfId) {
   }
   if ((out.protocol === 'vless' || out.protocol === 'vmess') && !out.uuid) return 'a UUID is required';
   if (out.protocol === 'trojan' && !out.password) return 'a password is required';
-  if (out.enable !== false) return xray.outboundProblem(out);
   return null;
 }
 
-router.get('/outbounds', (req, res) => res.json(db.data.outbounds.map(o => {
-  const refused = o.enable !== false && xray.outboundProblem(o);
-  return refused ? { ...o, refused } : o;
-})));
+router.get('/outbounds', (req, res) => res.json(db.data.outbounds));
 
 /**
  * Read a config from the other server and turn it into an outbound here.
@@ -3550,12 +3653,6 @@ router.post('/outbounds/test', async (req, res) => {
   const draft = stored || normalizeOutbound(body, null);
   if (!draft.protocol) return bad(res, 'nothing to test');
 
-  if (draft.protocol === 'wireguard' && db.data.outbounds.some(o =>
-    o.enable && o.protocol === 'wireguard' && o.wgPrivateKey === draft.wgPrivateKey)) {
-    return bad(res, 'Test through the routed inbound to avoid interrupting the active WireGuard peer.');
-  }
-  const refused = xray.outboundProblem(draft);
-  if (refused) return bad(res, refused);
   const rendered = xray.outboundConfig(draft);
   if (!rendered) return bad(res, `the panel cannot build a ${draft.protocol} outbound`);
 
@@ -3630,8 +3727,6 @@ router.delete('/outbounds/:id', async (req, res) => {
 router.post('/outbounds/:id/toggle', async (req, res) => {
   const out = db.data.outbounds.find((o) => o.id === req.params.id);
   if (!out) return bad(res, 'outbound not found', 404);
-  const refused = out.enable === false && xray.outboundProblem(out);
-  if (refused) return bad(res, refused);
   out.enable = out.enable === false;
   db.saveNow();
   await xray.apply();
@@ -3832,15 +3927,6 @@ router.put('/settings', async (req, res) => {
   const restartKeys = ['panelPort', 'panelCertFile', 'panelKeyFile', 'certFile', 'keyFile', 'httpRedirect',
     'panelListen', 'panelDomain'];
   const s = db.settings;
-  const previous = String(req.body.previousDomain || '').trim();
-  const destination = String(req.body.domain ?? s.domain ?? '').trim();
-  if (previous) {
-    const valid = value => value.length <= 253 && value.split('.').every(part =>
-      /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(part));
-    if (!valid(previous) || !valid(destination)) return bad(res, 'Enter hostnames without a scheme, port or path');
-    req.body.domain = destination;
-  }
-  const original = previous ? { ...s } : null;
   let restartNeeded = false;
 
   if (req.body.webBasePath !== undefined) {
@@ -3879,24 +3965,9 @@ router.put('/settings', async (req, res) => {
     s.subAlert = next;
   }
   if (s.subPath && !s.subPath.startsWith('/')) s.subPath = `/${s.subPath}`;
-  if (previous) {
-    const rows = db.data.inbounds;
-    const migrated = JSON.parse(JSON.stringify(rows));
-    replaceHost(migrated, previous, destination);
-    db.data.inbounds = migrated;
-    try {
-      const result = await xray.apply();
-      if (!result.ok) throw new Error(result.error || 'Xray refused the new address');
-    } catch (err) {
-      db.data.inbounds = rows;
-      db.data.settings = original;
-      db.saveNow();
-      return bad(res, err.message);
-    }
-  }
   db.saveNow();
-  if (!previous) await xray.apply();
   const webBasePath = s.webBasePath || '';
+  await xray.apply();
   /*
    * A new panel port or subscription port is no use behind a closed firewall,
    * and the restart that follows would leave the admin locked out of the thing
@@ -4189,13 +4260,46 @@ router.post('/restore', async (req, res) => {
     d.server.password = keepServerPassword;
   }
 
-  const takeAddress = ['1', 'true', 'yes'].includes(String(req.query.takeAddress || ''));
-  const kept = takeAddress ? [] : prepareRestore(incoming, keepSettings);
-  // Never overwrite the files backing the destination's active TLS settings.
-  const certsBack = backup.restoreCerts(incoming, takeAddress ? {} : keepSettings);
-  d.settings = { ...incoming.settings, sessionSecret: keepSecret };
+  /*
+   * The certificates that travelled with the file. They are written into the
+   * panel's own directory under fixed names - the backup never says where
+   * anything goes - and the restored settings are pointed at those copies,
+   * since the old server's paths may not exist on this one.
+   */
+  const certsBack = backup.restoreCerts(incoming);
   for (const { key, path: where } of certsBack) d.settings[key] = where;
   delete d.files;
+
+  /*
+   * ...except the handful of settings that are not about the service at all,
+   * but about how you reach *this* machine.
+   *
+   * Restoring those is how a migration goes wrong. A backup off the old box
+   * carries its port and its secret path, and taking them moves the panel
+   * out from under the person doing the restore: the address in their bar
+   * 404s that same second, the port only changes on the next restart, and
+   * from the outside it looks as though the restore wiped the server. It is
+   * also a lock-out if the old port is taken here or the old TLS files do
+   * not exist on this box.
+   *
+   * So the way in stays this machine's, and everything that describes the
+   * service being moved - the domain, the subscription address, the bot, the
+   * plans, the clients - comes across. `?takeAddress=1` is the admin saying
+   * they want the old box's address too, in so many words.
+   */
+  const MACHINE_OWN = ['panelPort', 'webBasePath', 'panelListen', 'panelDomain',
+    'panelCertFile', 'panelKeyFile'];
+  const takeAddress = ['1', 'true', 'yes'].includes(String(req.query.takeAddress || ''));
+  const ourAddress = {};
+  for (const key of MACHINE_OWN) ourAddress[key] = keepSettings[key];
+
+  d.settings = Object.assign({}, incoming.settings || {},
+    takeAddress ? {} : ourAddress,
+    { sessionSecret: keepSecret });
+
+  const kept = takeAddress ? [] : MACHINE_OWN.filter(
+    (key) => String((incoming.settings || {})[key] ?? '') !== String(keepSettings[key] ?? '')
+  );
 
   d.users = (Array.isArray(incoming.users) && incoming.users.length) ? incoming.users : keepUsers;
   /*
@@ -4273,7 +4377,6 @@ router.post('/restore', async (req, res) => {
  * outbound - with a routing rule for an inbound, if asked - in one step.
  */
 const nodesLib = require('../nodes');
-const nodeRoute = require('../node-route');
 const nodeJobs = new Map();   // id -> { at, state, error, node }
 
 router.get('/nodes', leaderOnly, async (req, res) => {
@@ -4281,8 +4384,7 @@ router.get('/nodes', leaderOnly, async (req, res) => {
   await Promise.all(list.map((n) => nodesLib.refresh(n, { timeout: 6000 })));
   res.json({
     nodes: list.map(nodesLib.view),
-    inbounds: (db.data.inbounds || []).filter(nodeRoute.canRoute)
-      .map((i) => ({ id: i.id, tag: i.tag, label: `${i.remark || i.tag} · ${i.protocol}:${i.port}` })),
+    inbounds: (db.data.inbounds || []).map((i) => ({ id: i.id, tag: i.tag, label: `${i.remark || i.tag} · ${i.protocol}:${i.port}` })),
     installCommand: 'bash <(curl -fsSL https://raw.githubusercontent.com/git-nexv/nexv-panel/main/scripts/node-install.sh)'
   });
 });
@@ -4364,191 +4466,49 @@ router.post('/nodes/:id/action', leaderOnly, async (req, res) => {
  * that inbound's traffic out through it. Done again it adds only what is
  * missing, so it is also how a second inbound is pointed at the same node.
  */
-const pendingNodeOutbounds = new Set();
-router.post('/nodes/:id/outbound', leaderOnly, async (req, res, next) => {
-  const id = req.params.id;
-  if (pendingNodeOutbounds.has(id)) return bad(res, 'An outbound for this server is already being applied', 409);
-  pendingNodeOutbounds.add(id);
-  const cleanup = {};
-  try { await applyNodeOutbound(req, res, cleanup); }
-  catch (err) { next(err); }
-  finally {
-    if (cleanup.remote) {
-      const result = await cleanup.remote().catch(() => null);
-      if (!result?.data?.ok) logEvent('node', 'Node listener cleanup failed');
-    }
-    pendingNodeOutbounds.delete(id);
-  }
-});
-
-function nextNodeTag(node) {
-  const base = `node-${node.name}`.replace(/[^A-Za-z0-9_.-]+/g, '-').replace(/-+/g, '-').replace(/^-+|-+$/g, '').slice(0, 26) || 'node';
-  let tag = /^node-?$/.test(base) ? `node-${node.host.replace(/[^A-Za-z0-9]+/g, '-')}`.slice(0, 26) : base;
-  const stem = tag;
-  let n = 2;
-  while (knownTags().includes(tag)) tag = `${stem}-${n++}`;
-  return tag;
-}
-
-async function applyNodeOutbound(req, res, cleanup, fallback = false) {
+router.post('/nodes/:id/outbound', leaderOnly, async (req, res) => {
   const d = db.data;
   const node = nodesLib.byId(req.params.id);
   if (!node) return bad(res, 'not found', 404);
   const inb = req.body && req.body.inboundId ? d.inbounds.find((i) => i.id === req.body.inboundId) : null;
   if (req.body && req.body.inboundId && !inb) return bad(res, 'inbound not found', 404);
 
-  if (inb && !nodeRoute.canRoute(inb)) {
-    return bad(res, 'Choose an enabled Xray inbound with remaining time and traffic.');
-  }
-  const custom = req.body?.custom;
-  let draft;
-  const automatic = req.body?.autoProtocol === 'auto';
-  const protocol = automatic ? (fallback ? 'vless' : 'wireguard') : req.body?.autoProtocol;
-  const managed = ['vless', 'vmess', 'trojan'].includes(protocol);
-  if (protocol && (custom !== undefined || !managed && !['wireguard', 'shadowsocks'].includes(protocol))) {
-    return bad(res, 'Invalid outbound settings');
-  }
-  let reuse;
-  const host = node.host;
-  if (protocol) {
-    let settings;
-    if (protocol === 'wireguard') {
-      const wg = require('../node-wireguard');
-      if (!node.wg) {
-        node.wg = wg.keys();
-        db.saveNow();
-      }
-      const body = { secret: node.wg.server.secret, peer: node.wg.client.public, port: node.wg.port };
-      const send = remove => nodesLib.request(node, 'POST', '/action/wireguard',
-        { timeout: 30000, body: { ...body, remove } });
-      try {
-        let { data } = await send(false);
-        if (!data.ok && data.error === 'unknown action') {
-          const problem = await nodesLib.ensureAgent(node);
-          if (problem) return bad(res, problem);
-          ({ data } = await send(false));
-        }
-        if (!data.ok || !Number.isInteger(data.port) || data.port < 1 || data.port > 65535) {
-          if (data.error === 'A different WireGuard peer is already configured') {
-            return bad(res, 'The node already has a different WireGuard peer. Existing keys were preserved.');
-          }
-          if (data.error === 'unknown action') return bad(res, 'This node requires a manual agent upgrade.');
-          return bad(res, 'WireGuard startup failed on the node. Check Xray and UFW.');
-        }
-        node.wg.port = data.port;
-        if (data.created) cleanup.remote = () => send(true);
-        db.saveNow();
-        settings = wg.draft(node, data.port);
-      } catch (_) {
-        return bad(res, 'The node did not answer the WireGuard setup request');
-      }
-    } else if (managed) {
-      const { network, security } = fallback ? { network: 'tcp', security: 'tls' } : req.body;
-      if (!['tcp', 'ws', 'xhttp'].includes(network) || !['tls', 'none'].includes(security) ||
-          (protocol === 'trojan' && security !== 'tls')) return bad(res, 'Invalid outbound settings');
-      const refused = security === 'none' && xray.outboundProblem({ protocol, security, address: host });
-      if (refused) return bad(res, refused);
-      const send = remove => nodesLib.request(node, 'POST', '/action/profile', {
-        timeout: 30000, body: { protocol, network, security, remove }
-      });
-      try {
-        let { data } = await send();
-        if (data.error === 'unknown action') {
-          const problem = await nodesLib.ensureAgent(node, '1.4.0');
-          if (problem) return bad(res, problem);
-          ({ data } = await send());
-        }
-        if (!data.ok || !Number.isInteger(data.port) || data.port < 1 || data.port > 65535 ||
-            !/^[a-f0-9-]{36}$/.test(data.credential) || !/^\/[a-f0-9]{32}$/.test(data.path)) {
-          return bad(res, 'Could not start the node listener. Check agent 1.4.0, Xray and OpenSSL.');
-        }
-        if (data.created) cleanup.remote = () => send(data.credential);
-        settings = { protocol, network, security, address: host, port: data.port, enable: true,
-          wsPath: data.path, [protocol === 'trojan' ? 'password' : 'uuid']: data.credential };
-        if (security === 'tls') {
-          const cert = new crypto.X509Certificate(data.certificate);
-          if (!cert.checkHost('nexv-node.internal')) return bad(res, 'Invalid node certificate');
-          settings.nodeCertificate = cert.toString();
-          settings.sni = 'nexv-node.internal';
-        }
-      } catch (_) {
-        return bad(res, 'Could not verify the node listener or its certificate.');
-      }
-    } else {
-      settings = nodesLib.outboundDraft(node, nextNodeTag(node));
-    }
-    draft = normalizeOutbound({ ...settings, tag: nextNodeTag(node) }, null);
-    if (settings.nodeCertificate) draft.nodeCertificate = settings.nodeCertificate;
-    reuse = d.outbounds.find(o => nodeRoute.sameExit(o, draft));
-  } else if (custom !== undefined) {
-    if (!custom || !['vless', 'vmess', 'trojan', 'shadowsocks', 'socks', 'http'].includes(custom.protocol)
-        || !['tcp', 'ws', 'grpc', 'httpupgrade', 'xhttp', 'kcp'].includes(custom.network)
-        || !['none', 'tls', 'reality'].includes(custom.security)
-        || !Number.isInteger(custom.port)) return bad(res, 'Invalid outbound settings');
-    draft = normalizeOutbound({ ...custom, tag: nextNodeTag(node), address: host, enable: true }, null);
-  } else {
-    reuse = d.outbounds.find(o => o.tag === node.outboundTag);
-    if (reuse && (reuse.enable === false || reuse.address !== host)) {
-      return bad(res, 'The linked outbound is disabled or belongs to a different server. Select a protocol.');
-    }
-    if (!reuse) draft = normalizeOutbound(nodesLib.outboundDraft(node, nextNodeTag(node)), null);
-  }
-
-  const candidate = reuse || draft;
-  const problem = validateOutbound(candidate, reuse?.id);
-  if (problem) return bad(res, problem);
-  const isWireGuard = candidate.protocol === 'wireguard';
-  // A second process with the same live WireGuard identity would move its endpoint.
-  const activePeer = isWireGuard && d.outbounds.find(o => o.enable !== false &&
-    o.protocol === 'wireguard' && o.wgPrivateKey === candidate.wgPrivateKey);
-  if (activePeer && activePeer !== reuse) {
-    return bad(res, 'A different enabled WireGuard outbound uses the same key. Check the existing peer.');
-  }
-  let check = null;
-  if (!activePeer) {
-    check = await probe.testOutbound(xray.outboundConfig(candidate),
-      isWireGuard ? null : { address: host, port: candidate.port }, inb);
-    // Only switch transports after an exit failure. A client-side TLS
-    // problem or a failed local Xray startup cannot be fixed by changing exits.
-    if (!check.ok && automatic && isWireGuard && check.stage === 'exit') {
-      if (cleanup.remote) {
-        const removed = await cleanup.remote().catch(() => null);
-        if (!removed?.data?.ok) return bad(res, 'Could not clean up the temporary WireGuard listener. Route unchanged.');
-        cleanup.remote = null;
-      }
-      if (nodesLib.byId(node.id) !== node || node.host !== host ||
-          (inb && !d.inbounds.includes(inb))) {
-        return bad(res, 'Server or inbound changed during test. Refresh and retry.', 409);
-      }
-      return applyNodeOutbound(req, res, cleanup, true);
-    }
-    if (!check.ok) return bad(res, check.error || 'Outbound test failed');
-  }
-  if (nodesLib.byId(node.id) !== node || node.host !== host || (inb && !d.inbounds.includes(inb)) ||
-      (reuse && !d.outbounds.includes(reuse))) return bad(res, 'Server or inbound changed during test. Refresh and retry.', 409);
-
-  const before = { outbounds: d.outbounds.slice(), routing: d.routing.map(r => ({ ...r })), tag: node.outboundTag };
-  const out = candidate;
+  const before = { outbounds: d.outbounds.slice(), routing: d.routing.slice(), tag: node.outboundTag };
+  let out = node.outboundTag ? d.outbounds.find((o) => o.tag === node.outboundTag) : null;
   let made = false;
-  if (!reuse) {
-    out.tag = nextNodeTag(node);
+  if (!out) {
+    const base = `node-${node.name}`.replace(/[^A-Za-z0-9_.-]+/g, '-').replace(/-+/g, '-').replace(/^-+|-+$/g, '').slice(0, 26) || 'node';
+    let tag = /^node-?$/.test(base) ? `node-${node.host.replace(/[^A-Za-z0-9]+/g, '-')}`.slice(0, 26) : base;
+    const stem = tag;
+    let n = 2;
+    while (knownTags().includes(tag)) tag = `${stem}-${n++}`;
+    out = normalizeOutbound(nodesLib.outboundDraft(node, tag), null);
+    const problem = validateOutbound(out, null);
+    if (problem) return bad(res, problem);
     out.id = db.id();
     out.createdAt = Date.now();
     d.outbounds.push(out);
+    node.outboundTag = tag;
     made = true;
   }
-  node.outboundTag = out.tag;
-  const rule = inb ? nodeRoute.routeInbound(d.routing, inb.tag, out.tag, () => ({
-    ...normalizeRule({ name: `${inb.remark || inb.tag} → ${node.name}`, outboundTag: out.tag, inboundTag: inb.tag, enable: true }, null),
-    id: db.id(), createdAt: Date.now()
-  })) : null;
-  let applied;
-  try {
-    db.saveNow();
-    applied = await xray.apply();
-  } catch (err) {
-    applied = { ok: false, error: err.message };
+  let rule = null;
+  if (inb) {
+    rule = d.routing.find((r) => r.inboundTag === inb.tag && r.outboundTag === out.tag) || null;
+    if (!rule) {
+      /* any rule that already sent this inbound somewhere else is switched
+         off, not deleted: the inbound now goes through this node, and the
+         old rule is still there to turn back on */
+      for (const r of d.routing) {
+        if (r.inboundTag === inb.tag && r.enable !== false && !r.domain && !r.ip && !r.port && !r.protocol) r.enable = false;
+      }
+      rule = normalizeRule({ name: `${inb.remark || inb.tag} → ${node.name}`, outboundTag: out.tag, inboundTag: inb.tag, enable: true }, null);
+      rule.id = db.id();
+      rule.createdAt = Date.now();
+      d.routing.push(rule);
+    }
   }
+  db.saveNow();
+  const applied = await xray.apply();
   if (!applied.ok) {
     d.outbounds = before.outbounds;
     d.routing = before.routing;
@@ -4558,10 +4518,67 @@ async function applyNodeOutbound(req, res, cleanup, fallback = false) {
     return bad(res, applied.error);
   }
   logEvent('node', `node "${node.name}": ${made ? `outbound "${out.tag}" made` : `outbound "${out.tag}" kept`}${inb ? `, ${inb.remark || inb.tag} goes through it` : ''}`);
-  cleanup.remote = null;
-  res.json({ outbound: { tag: out.tag, protocol: out.protocol }, rule, made,
-    check: check ? { ms: check.ms, inboundTested: !!check.inboundTested } : null });
-}
+  res.json({ outbound: out, rule, made });
+});
+
+/*
+ * A node's SSH login, at the same addresses and with the same answers as the
+ * main server's /server/password and friends - one card draws both.
+ */
+const nodeOr404 = (req, res) => {
+  const node = nodesLib.byId(req.params.id);
+  if (!node) bad(res, 'not found', 404);
+  return node;
+};
+
+router.get('/nodes/:id/password', leaderOnly, (req, res) => {
+  const node = nodeOr404(req, res);
+  if (node) res.json(nodesLib.sshStatus(node));
+});
+
+router.post('/nodes/:id/password', leaderOnly, async (req, res) => {
+  const node = nodeOr404(req, res);
+  if (!node) return;
+  try {
+    const out = await nodesLib.setPassword(node, req.body || {});
+    logEvent('node', `the SSH password of node "${node.name}" was changed from the panel`);
+    res.json(out);
+  } catch (err) { bad(res, err.message); }
+});
+
+router.put('/nodes/:id/auto-rotate', leaderOnly, (req, res) => {
+  const node = nodeOr404(req, res);
+  if (!node) return;
+  const body = req.body || {};
+  const out = nodesLib.setAutoRotate(node, body.on, body.everyHours);
+  logEvent('node', body.on
+    ? `the SSH password of node "${node.name}" will change itself every ${out.everyHours} hours`
+    : `the SSH password of node "${node.name}" will no longer change itself`);
+  res.json(out);
+});
+
+router.put('/nodes/:id/notify-bot', leaderOnly, async (req, res) => {
+  const node = nodeOr404(req, res);
+  if (!node) return;
+  try { res.json(await nodesLib.setNotify(node, !!(req.body || {}).on)); } catch (err) { bad(res, err.message); }
+});
+
+router.post('/nodes/:id/ssh-port', leaderOnly, async (req, res) => {
+  const node = nodeOr404(req, res);
+  if (!node) return;
+  try {
+    const out = await nodesLib.setPort(node, req.body || {});
+    logEvent('node', `ssh on node "${node.name}" moved to port ${out.sshPort}`);
+    res.json(out);
+  } catch (err) { bad(res, err.message); }
+});
+
+router.put('/nodes/:id/ssh-rotate', leaderOnly, (req, res) => {
+  const node = nodeOr404(req, res);
+  if (!node) return;
+  const body = req.body || {};
+  res.json(body.port !== undefined ? nodesLib.setRotatePort(node, body.port) : nodesLib.sshStatus(node));
+});
 
 /* forgotten here, and - when asked - everything removed from the server too */
 router.delete('/nodes/:id', leaderOnly, async (req, res) => {
