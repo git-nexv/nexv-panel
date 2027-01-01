@@ -3083,3 +3083,8 @@ input.search-input:focus {
 .reverse-why.danger { background: color-mix(in srgb, var(--danger) 10%, transparent); color: var(--danger); }
 .reverse-why.warn { background: color-mix(in srgb, var(--warn, #c98a00) 12%, transparent); }
 .danger-text { color: var(--danger); }
+
+.node-tunnels, .node-tunnel-list { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
+.node-tunnel-list { margin-top: 10px; gap: 10px; }
+.node-tunnels section + section { border-top: 1px solid var(--line); padding-top: 16px; }
+.node-tunnels .tunnel-id { overflow-wrap: anywhere; }

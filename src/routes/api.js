@@ -3811,6 +3811,11 @@ function tunnelReply(t) {
 /** Save, apply, and put things back if Xray refuses the result. */
 async function applyTunnels(before) {
   db.saveNow();
+  // Staging, editing or discarding an inactive tunnel cannot affect Xray.
+  const enabled = list => list.filter(t => t.enable !== false);
+  const previous = enabled(before);
+  const next = enabled(db.data.tunnels);
+  if (previous.length === next.length && previous.every((t, index) => t === next[index])) return null;
   const applied = await xray.apply();
   if (applied && applied.ok === false) {
     db.data.tunnels = before;

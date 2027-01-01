@@ -6047,6 +6047,13 @@ async function renderTunnels(view) {
   await Promise.all([paintReverse(), paint()]);
 }
 
+async function checkDirectTunnel(id) {
+  tunnelHealth.delete(id);
+  const { results } = await api.post(`/tunnels/${id}/test`, {});
+  tunnelHealth.set(id, { at: Date.now(), results });
+  return Object.values(results).some(result => result.ok);
+}
+
 function tunnelCard(tun, data, refresh) {
   const card = el('section', { class: `card tunnel ${tun.enable ? '' : 'off'}` });
   const health = tunnelHealth.get(tun.id);
@@ -6054,7 +6061,20 @@ function tunnelCard(tun, data, refresh) {
   const state = !tun.enable ? ['', 'Off'] : !health ? (tun.installedAt ? ['', 'Not tested'] : ['warn', 'Far end not installed']) : anyUp ? ['ok', 'Connected'] : ['danger', 'Not getting through'];
   const toggle = el('input', { type: 'checkbox', checked: tun.enable });
   toggle.addEventListener('change', async () => {
-    try { await api.put(`/tunnels/${tun.id}`, { enable: toggle.checked }); toast(toggle.checked ? 'Tunnel on' : 'Tunnel off'); refresh(); } catch (err) { toggle.checked = !toggle.checked; toast(err.message, 'err'); }
+    toggle.disabled = true;
+    try {
+      if (data.node && toggle.checked && !await checkDirectTunnel(tun.id)) {
+        throw new Error(t('Tunnel test failed. Check the results before enabling it.'));
+      }
+      await api.put(`/tunnels/${tun.id}`, { enable: toggle.checked });
+      toast(toggle.checked ? 'Tunnel on' : 'Tunnel off');
+    } catch (err) {
+      toggle.checked = tun.enable;
+      toast(err.message, 'err');
+    } finally {
+      toggle.disabled = false;
+      refresh();
+    }
   });
   card.append(el('div', { class: 'tunnel-top' }, [
     el('span', { class: `live-dot ${state[0] === 'ok' ? 'on' : ''}` }),
@@ -6076,7 +6096,7 @@ function tunnelCard(tun, data, refresh) {
   }
   card.append(doors);
 
-  const routed = tun.all ? t('All inbounds go out through this tunnel')
+  const routed = !tun.enable ? t('Set up and test the tunnel before turning it on.') : tun.all ? t('All inbounds go out through this tunnel')
     : tun.inboundIds.length ? `${t('Through this tunnel')}: ${tun.inboundIds.map((id) => (data.inbounds.find((i) => i.id === id) || {}).remark).filter(Boolean).join('، ')}`
       : t('No inbound goes through it yet - edit it and choose some');
   card.append(el('div', { class: 'faint tunnel-routed', text: routed }));
@@ -6086,13 +6106,12 @@ function tunnelCard(tun, data, refresh) {
     test.disabled = true;
     test.lastChild.textContent = ` ${t('Testing…')}`;
     try {
-      const out = await api.post(`/tunnels/${tun.id}/test`, {});
-      tunnelHealth.set(tun.id, { at: Date.now(), results: out.results });
+      await checkDirectTunnel(tun.id);
     } catch (err) { toast(err.message, 'err'); }
     refresh();
   };
   card.append(el('div', { class: 'tunnel-actions' }, [
-    el('button', { class: `btn ${tun.installedAt ? 'ghost' : 'primary'}`, html: `${icon('server')} ${t('Set up the foreign server')}`, onclick: () => tunnelSetupDialog(tun, refresh) }),
+    el('button', { class: `btn ${tun.installedAt ? 'ghost' : 'primary'}`, html: `${icon('server')} ${t('Set up the foreign server')}`, onclick: () => tunnelSetupDialog(tun, refresh, data.node) }),
     test,
     popupMenu([
       { label: 'Edit', onClick: () => tunnelDialog(tun, data, refresh) },
@@ -6107,8 +6126,8 @@ function tunnelCard(tun, data, refresh) {
 
 function tunnelDialog(tun, data, refresh) {
   const form = el('div', { class: 'form-grid' });
-  const name = formField(form, 'Name', el('input', { value: tun ? tun.name : '', placeholder: t('for example Germany') }));
-  const host = formField(form, 'Foreign server IP', el('input', { value: tun ? tun.host : '', placeholder: '203.0.113.7', dir: 'ltr', autocomplete: 'off' }));
+  const name = formField(form, 'Name', el('input', { value: tun ? tun.name : (data.node?.name || ''), placeholder: t('for example Germany') }));
+  const host = formField(form, 'Foreign server IP', el('input', { value: tun ? tun.host : (data.node?.host || ''), readOnly: !!data.node, placeholder: '203.0.113.7', dir: 'ltr', autocomplete: 'off' }));
   const sniList = data.sniChoices.includes(tun?.sni || data.sniChoices[0]) ? data.sniChoices : [...data.sniChoices, tun.sni];
   const sni = formField(form, 'Disguise site', selectOf([...sniList.map((s) => ({ value: s, label: s })), { value: '', label: t('Another site…') }], tun ? tun.sni : data.sniChoices[0]), {
     full: true, hint: 'To a censor the tunnel looks like a visit to this site. Pick one that is open in Iran.'
@@ -6131,7 +6150,7 @@ function tunnelDialog(tun, data, refresh) {
   }
   form.append(doorBox);
 
-  const all = el('input', { type: 'checkbox', checked: tun ? tun.all : true });
+  const all = el('input', { type: 'checkbox', checked: tun ? tun.all : !data.node });
   const pickBox = el('div', { class: 'tunnel-inbounds' });
   const picks = {};
   for (const inb of data.inbounds) {
@@ -6150,7 +6169,7 @@ function tunnelDialog(tun, data, refresh) {
 
   modal({
     title: tun ? 'Edit tunnel' : 'New tunnel',
-    subtitle: tun ? null : 'After saving you get the command for the foreign server.',
+    subtitle: tun ? null : data.node ? 'Set up and test the tunnel before turning it on.' : 'After saving you get the command for the foreign server.',
     body: form,
     width: 620,
     actions: [{
@@ -6162,6 +6181,10 @@ function tunnelDialog(tun, data, refresh) {
           ports: Object.fromEntries(Object.entries(ports).map(([k, v]) => [k, Number(v.value)])),
           all: all.checked, inboundIds: Object.keys(picks).filter((id) => picks[id].checked)
         };
+        if (data.node && !body.all && !body.inboundIds.length) {
+          return toast(t('Choose at least one inbound'), 'err');
+        }
+        if (data.node && !tun) body.enable = false;
         try {
           const saved = tun ? await api.put(`/tunnels/${tun.id}`, body) : await api.post('/tunnels', body);
           close();
@@ -6169,7 +6192,7 @@ function tunnelDialog(tun, data, refresh) {
           refresh();
           if (!tun || !saved.installedAt) {
             toast(tun ? 'Saved - the foreign server needs the new setup' : 'Tunnel made - now set up the foreign server');
-            tunnelSetupDialog(saved, refresh);
+            tunnelSetupDialog(saved, refresh, data.node);
           } else toast('Saved');
         } catch (err) { toast(err.message, 'err'); }
       }
@@ -6177,14 +6200,14 @@ function tunnelDialog(tun, data, refresh) {
   });
 }
 
-async function tunnelSetupDialog(tun, refresh) {
+async function tunnelSetupDialog(tun, refresh, node) {
   let full;
   try { full = await api.get(`/tunnels/${tun.id}`); } catch (err) { return toast(err.message, 'err'); }
   const { wrap, panels } = tabbed([t('Automatic (SSH)'), t('With a command')]);
   const [sshPanel, cmdPanel] = Object.values(panels);
 
   formField(sshPanel, 'Server address', el('input', { value: full.host, dir: 'ltr', disabled: true }));
-  const sshPort = formField(sshPanel, 'SSH port', el('input', { type: 'number', value: 22, dir: 'ltr' }));
+  const sshPort = formField(sshPanel, 'SSH port', el('input', { type: 'number', value: node?.ssh?.sshPort || 22, dir: 'ltr' }));
   const user = formField(sshPanel, 'Username', el('input', { value: 'root', dir: 'ltr', autocomplete: 'off' }));
   const pass = formField(sshPanel, 'Password', el('input', { type: 'password', dir: 'ltr', autocomplete: 'new-password' }), {
     hint: 'Used once to install, then forgotten - it is not saved anywhere.'
@@ -6211,9 +6234,12 @@ async function tunnelSetupDialog(tun, refresh) {
         go.disabled = false;
         if (st.state === 'done') {
           note.textContent = t('Installed. Testing the doors…');
-          try { tunnelHealth.set(tun.id, { at: Date.now(), results: (await api.post(`/tunnels/${tun.id}/test`, {})).results }); } catch (_) { /* shown on the card */ }
+          try {
+            const ready = await checkDirectTunnel(tun.id);
+            if (ready) toast('The foreign server is ready');
+            else toast(t('Tunnel test failed. Check the results before enabling it.'), 'err');
+          } catch (err) { toast(err.message, 'err'); }
           close();
-          toast('The foreign server is ready');
           refresh();
           return;
         }
@@ -6338,8 +6364,8 @@ function reverseCard(tun, data, refresh) {
 function reverseDialog(tun, data, refresh) {
   if (!data) return;
   const form = el('div', { class: 'form-grid' });
-  const name = formField(form, 'Name', el('input', { value: tun ? tun.name : '', placeholder: t('for example Tehran') }));
-  const host = formField(form, 'Iran server IP', el('input', { value: tun ? tun.iranHost : '', placeholder: '185.0.0.10', dir: 'ltr', autocomplete: 'off' }));
+  const name = formField(form, 'Name', el('input', { value: tun ? tun.name : (data.node?.name || ''), placeholder: t('for example Tehran') }));
+  const host = formField(form, 'Iran server IP', el('input', { value: tun ? tun.iranHost : (data.node?.host || ''), readOnly: !!data.node, placeholder: '185.0.0.10', dir: 'ltr', autocomplete: 'off' }));
   const port = formField(form, 'Tunnel port', el('input', { type: 'number', dir: 'ltr', value: tun && !tun.portAuto ? tun.tunnelPort : '', placeholder: t('automatic') }), {
     hint: 'The port on the Iran server that this server connects to. Left empty, the panel picks a free one there (443 first).'
   });
@@ -6349,7 +6375,7 @@ function reverseDialog(tun, data, refresh) {
     { value: 'both', label: t('Both: through Iran and direct') }
   ], tun ? tun.links : 'relay'), { full: true, hint: 'What the share links and subscriptions of these inbounds point to once the tunnel is up.' });
 
-  const all = el('input', { type: 'checkbox', checked: tun ? tun.all : true });
+  const all = el('input', { type: 'checkbox', checked: tun ? tun.all : !data.node });
   const pickBox = el('div', { class: 'tunnel-inbounds' });
   const picks = {};
   for (const inb of data.inbounds) {
@@ -6379,6 +6405,10 @@ function reverseDialog(tun, data, refresh) {
           transport: transport.value, links: linksMode.value,
           all: all.checked, inboundIds: Object.keys(picks).filter((id) => picks[id].checked)
         };
+        if (!tun && data.node?.ssh?.sshPort) body.sshPort = data.node.ssh.sshPort;
+        if (data.node && !body.all && !body.inboundIds.length) {
+          return toast(t('Choose at least one inbound'), 'err');
+        }
         try {
           const saved = tun ? await api.put(`/reverse/${tun.id}`, body) : await api.post('/reverse', body);
           close();
@@ -6541,6 +6571,56 @@ function nodeMeter(label, used, total, text) {
   ]);
 }
 
+// The installers own one service per remote host. Reuse that host's card
+// instead of offering a second install that would replace its configuration.
+function nodeTunnelDialog(node) {
+  const body = el('div', { class: 'node-tunnels' });
+  const hostKey = value => String(value).trim().toLowerCase().replace(/^\[|\]$/g, '');
+  const modes = [
+    { title: 'Direct tunnel', hint: 'Panel in Iran, selected server abroad', path: '/tunnels',
+      field: 'host', card: tunnelCard, edit: tunnelDialog },
+    { title: 'Reverse tunnel (Rathole)', hint: 'Panel abroad, selected server in Iran', path: '/reverse',
+      field: 'iranHost', card: reverseCard, edit: reverseDialog }
+  ];
+  modal({ title: t('Tunnel') + ' · ' + node.name, subtitle: node.host, body, width: 720 });
+  for (const mode of modes) {
+    const content = el('div', { class: 'node-tunnel-list' });
+    body.append(el('section', {}, [
+      el('strong', { text: t(mode.title) }),
+      el('div', { class: 'hint', text: t(mode.hint) }), content
+    ]));
+    let revision = 0;
+    async function refresh() {
+      const current = ++revision;
+      content.replaceChildren(el('span', { class: 'faint', text: t('Loading…') }));
+      try {
+        const data = await api.get(mode.path);
+        if (current !== revision || !body.isConnected) return;
+        data.node = node;
+        const list = data.tunnels.filter(row => hostKey(row[mode.field]) === hostKey(node.host));
+        content.replaceChildren();
+        if (!list.length) {
+          content.append(el('button', { class: 'btn', text: t('New tunnel'),
+            onclick: () => mode.edit(null, data, refresh) }));
+        }
+        for (const row of list) {
+          const card = mode.card(row, data, refresh);
+          card.querySelector('.tunnel-actions').prepend(el('button', {
+            class: 'btn', text: t('Inbounds'), onclick: () => mode.edit(row, data, refresh)
+          }));
+          content.append(card);
+        }
+        hydrateIcons(content);
+      } catch (err) {
+        if (current !== revision) return;
+        content.replaceChildren(el('span', { class: 'danger', text: err.message }),
+          el('button', { class: 'btn', text: t('Retry'), onclick: refresh }));
+      }
+    }
+    refresh();
+  }
+}
+
 function nodeCard(n, data, refresh) {
   const st = n.status;
   const live = n.online && st;
@@ -6600,6 +6680,7 @@ function nodeCard(n, data, refresh) {
       html: `${icon('outbounds')} ${t(n.hasOutbound ? 'Send an inbound through it' : 'Use as outbound')}`,
       onclick: () => nodeOutboundDialog(n, data, refresh)
     }),
+    el('button', { class: 'btn', html: `${icon('tunnel')} ${t('Tunnel')}`, onclick: () => nodeTunnelDialog(n) }),
     live ? el('button', { class: 'btn ghost', html: `${icon('sparkle')} ${t('Clean up')}`, onclick: act('clean') }) : null,
     popupMenu([
       live ? { label: 'Restart Xray', onClick: act('restart-xray') } : null,

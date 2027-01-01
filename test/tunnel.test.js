@@ -116,3 +116,23 @@ test('every tunnel route is for the admin only', () => {
   assert.ok(routes.length >= 8);
   for (const r of routes) assert.match(r, /leaderOnly/, r);
 });
+
+test('staging a disabled tunnel leaves active Xray alone until activation', needXray, async t => {
+  const router = require('../src/routes/api');
+  const apply = t.mock.method(xray, 'apply', async () => ({ ok: true }));
+  const call = async (method, body, id) => {
+    const path = id ? '/tunnels/:id' : '/tunnels';
+    const route = router.stack.find(s => s.route?.path === path && s.route.methods[method]).route;
+    let result;
+    await route.stack.at(-1).handle({ body, params: { id } }, { json(v) { result = v; } });
+    return result;
+  };
+  const item = await call('post', { host: '192.0.2.8', enable: false, all: false, inboundIds: ['one'] });
+  await call('put', { inboundIds: ['two'] }, item.id);
+  assert.equal(apply.mock.callCount(), 0);
+  const active = await call('put', { enable: true }, item.id);
+  assert.deepEqual(active.inboundIds, ['two']);
+  assert.equal(apply.mock.callCount(), 1);
+  await call('delete', {}, item.id);
+  assert.equal(apply.mock.callCount(), 2);
+});
