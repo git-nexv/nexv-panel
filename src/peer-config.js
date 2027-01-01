@@ -42,7 +42,7 @@ function profile(inb, client, endpoint) {
   if (!address || !inb.wgPrivateKey) return '';
   return [
     '[Interface]', 'PrivateKey = ' + client.wgSecret, 'Address = ' + address,
-    'MTU = ' + Number(inb.wgMtu || 1420), '', '[Peer]',
+    'DNS = 1.1.1.1, 8.8.8.8', 'MTU = ' + Number(inb.wgMtu || 1420), '', '[Peer]',
     'PublicKey = ' + publicKey(inb.wgPrivateKey),
     'Endpoint = ' + (net.isIPv6(host) ? '[' + host + ']' : host) + ':' + Number(endpoint.port),
     'AllowedIPs = 0.0.0.0/0', 'PersistentKeepalive = 25', ''

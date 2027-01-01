@@ -1096,6 +1096,12 @@ function buildConfig() {
     { tag: 'direct', protocol: 'freedom', settings: {} },
     { tag: 'blocked', protocol: 'blackhole', settings: {} }
   ];
+  /* a WireGuard phone whose profile names no DNS asks its carrier's resolver,
+     usually a private address, and the private-range block below drops it:
+     the tunnel shows connected and no site opens. Answer every DNS query that
+     comes out of a WireGuard inbound here instead, whatever address it was for */
+  const wgTags = inbounds.filter(i => i.protocol === 'wireguard').map(i => i.tag).filter(Boolean);
+  if (wgTags.length) builtin.push({ tag: 'wg-dns', protocol: 'dns', settings: {} });
   const custom = [];
   for (const out of (d.outbounds || [])) {
     if (out.enable === false) continue;
@@ -1117,6 +1123,7 @@ function buildConfig() {
   if (via) rules.push({ type: 'field', inboundTag: ['bot-via'], outboundTag: via });
   // explicit CIDRs rather than geoip:private, so the config never depends
   // on geoip.dat being present next to the binary
+  if (wgTags.length) rules.push({ type: 'field', inboundTag: wgTags, port: '53', outboundTag: 'wg-dns' });
   rules.push({ type: 'field', outboundTag: 'blocked', ip: PRIVATE_RANGES });
   /* above the admin's own rules: a device over its account's limit is refused
      whatever else the routing says, so no hand-written rule can let it past */

@@ -50,3 +50,22 @@ test('one client exports matching credentials for classic and both SS2022 key si
     if (i !== list[0]) assert.equal(Buffer.from(pass, 'base64').length, i === list[1] ? 16 : 32);
   }
 });
+
+test('WireGuard phones resolve names even when their profile names no DNS', async t => {
+  t.mock.method(xray, 'apply', async () => ({ ok: true }));
+  const i = { ...base, id: 'wg2', tag: 'wg2', protocol: 'wireguard', wgPrivateKey: key(32) };
+  db.data.inbounds = [i];
+  const a = await api.createClient(i, { email: 'dns' });
+  const qr = api.stack.find(s => s.route?.path === '/clients/:id/qrcode').route.stack.at(-1).handle;
+  let result;
+  await qr({ params: { id: a.id }, query: {} }, { set() {}, json(v) { result = v; } });
+  assert.match(result.content, /^DNS = 1\.1\.1\.1, 8\.8\.8\.8$/m);
+  const cfg = xray.buildConfig();
+  const rules = cfg.routing.rules;
+  const dns = rules.findIndex(r => r.outboundTag === 'wg-dns');
+  assert.deepEqual(rules[dns].inboundTag, ['wg2']);
+  assert.ok(dns < rules.findIndex(r => r.outboundTag === 'blocked' && r.ip), 'answered before private ranges are dropped');
+  assert.ok(cfg.outbounds.some(o => o.tag === 'wg-dns' && o.protocol === 'dns'));
+  db.data.inbounds = [{ ...base, id: 'v', tag: 'v', protocol: 'vless' }];
+  assert.ok(!xray.buildConfig().outbounds.some(o => o.tag === 'wg-dns'));
+});
