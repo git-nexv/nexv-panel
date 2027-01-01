@@ -372,19 +372,50 @@ function older(a, b) {
   return false;
 }
 
-const updating = new Map();   // id -> last try
-async function updateAgentIfOld(node, reported) {
-  let mine;
-  try { mine = bundledAgent(); } catch (_) { return; }
+const updating = new Map();
+const lastAttempt = new Map();
+async function updateAgentIfOld(node, reported, manual = false) {
+  const mine = bundledAgent();
   if (!reported || !older(reported, mine.version)) return;
-  if (older(reported, '1.1.0')) { node.agentOld = true; return; }   // cannot take one: reinstall
-  if (Date.now() - (updating.get(node.id) || 0) < 3600000) return;
-  updating.set(node.id, Date.now());
+  if (older(reported, '1.1.0')) { node.agentOld = true; return; }
+  if (updating.has(node.id)) return updating.get(node.id);
+  // Allow time for the scheduled restart, even when the user clicks again.
+  if (Date.now() - (lastAttempt.get(node.id) || 0) < (manual ? 15000 : 3600000)) return;
+  lastAttempt.set(node.id, Date.now());
+  const body = { agent: mine.code.toString('base64'), sha256: crypto.createHash('sha256').update(mine.code).digest('hex') };
+  const task = module.exports.request(node, 'POST', '/action/update-agent', { timeout: 30000, body })
+    .then(({ data }) => {
+      if (!data.ok) throw new Error('Agent update rejected');
+      log(`node "${node.name}": agent update accepted ${reported} -> ${mine.version}`);
+    }).catch(err => {
+      lastAttempt.delete(node.id);
+      log(`node "${node.name}": agent update failed`);
+      throw err;
+    }).finally(() => updating.delete(node.id));
+  updating.set(node.id, task);
+  return task;
+}
+
+async function ensureWireGuardAgent(node) {
+  const ping = async () => {
+    const { data } = await module.exports.request(node, 'GET', '/ping', { timeout: 3000 });
+    return /^\d+\.\d+\.\d+$/.test(data.agent) ? data.agent : null;
+  };
+  const version = await ping();
+  if (!version || older(version, '1.1.0')) return 'This node requires a manual agent upgrade.';
+  if (!older(version, '1.3.0')) return null;
   try {
-    const body = { agent: mine.code.toString('base64'), sha256: crypto.createHash('sha256').update(mine.code).digest('hex') };
-    const { data } = await request(node, 'POST', '/action/update-agent', { timeout: 30000, body });
-    if (data.ok) log(`node "${node.name}": agent updated ${reported} -> ${mine.version}`);
-  } catch (_) { /* tried again in an hour */ }
+    await updateAgentIfOld(node, version, true);
+  } catch (_) {
+    return 'The node agent update failed. Check the node service logs.';
+  }
+  // Accepting the update only schedules a restart. Verify the running process.
+  for (let i = 0; i < 8; i++) {
+    await new Promise(resolve => setTimeout(resolve, 1000));
+    const active = await ping().catch(() => null);
+    if (active && !older(active, '1.3.0')) return null;
+  }
+  return 'The updated node agent did not start. Check the nexv-node service.';
 }
 
 /* ------------------------------------------------------------- watching -- */
@@ -429,5 +460,5 @@ function watch(tell) {
 module.exports = {
   nodes, byId, parseCode, request, view, add, refresh, action, outboundDraft, remove,
   installOverSsh, watch, ACTIONS, SCRIPT, AGENT,
-  bundledAgent, older
+  bundledAgent, older, ensureWireGuardAgent
 };

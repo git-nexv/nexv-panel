@@ -4403,9 +4403,18 @@ async function applyNodeOutbound(req, res, cleanup) {
       const send = remove => nodesLib.request(node, 'POST', '/action/wireguard',
         { timeout: 30000, body: { ...body, remove } });
       try {
-        const { data } = await send(false);
+        let { data } = await send(false);
+        if (!data.ok && data.error === 'unknown action') {
+          const problem = await nodesLib.ensureWireGuardAgent(node);
+          if (problem) return bad(res, problem);
+          ({ data } = await send(false));
+        }
         if (!data.ok || !Number.isInteger(data.port) || data.port < 1 || data.port > 65535) {
-          return bad(res, 'WireGuard unavailable. Check Xray and node agent 1.3.0 or later.');
+          if (data.error === 'A different WireGuard peer is already configured') {
+            return bad(res, 'The node already has a different WireGuard peer. Existing keys were preserved.');
+          }
+          if (data.error === 'unknown action') return bad(res, 'This node requires a manual agent upgrade.');
+          return bad(res, 'WireGuard startup failed on the node. Check Xray and UFW.');
         }
         node.wg.port = data.port;
         if (data.created) cleanup.remote = () => send(true);

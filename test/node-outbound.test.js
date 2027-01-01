@@ -100,3 +100,32 @@ for (const stage of ['probe', 'apply']) {
     assert.equal(db.data.routing[0].enable, true);
   });
 }
+
+test('legacy node upgrades and confirms running version before WireGuard retry', async t => {
+  let attempts = 0;
+  let upgraded = false;
+  t.mock.method(nodes, 'request', async (_, method, path, opts) => {
+    if (path === '/ping') return { data: { agent: upgraded ? '1.3.0' : '1.2.0' } };
+    if (path === '/action/update-agent') {
+      assert.ok(opts.body.agent);
+      upgraded = true;
+      return { data: { ok: true } };
+    }
+    attempts++;
+    return { data: upgraded ? { ok: true, port: 54321, created: true } : { ok: false, error: 'unknown action' } };
+  });
+  const res = await submit(wireguard);
+  assert.equal(res.statusCode, 200);
+  assert.equal(attempts, 2);
+  assert.deepEqual(nodes.request.mock.calls.map(c => c.arguments[2]),
+    ['/action/wireguard', '/ping', '/action/update-agent', '/ping', '/action/wireguard']);
+});
+
+test('peer conflict preserves the live configuration without an agent restart', async t => {
+  t.mock.method(nodes, 'request', async () => ({ data: { ok: false, error: 'A different WireGuard peer is already configured' } }));
+  const res = await submit(wireguard);
+  assert.match(res.body.error, /different WireGuard peer/);
+  assert.equal(nodes.request.mock.callCount(), 1);
+  assert.equal(xray.apply.mock.callCount(), 0);
+  assert.equal(db.data.routing[0].enable, true);
+});
