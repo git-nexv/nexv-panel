@@ -5899,24 +5899,42 @@ function nodeOutboundDialog(n, data, refresh) {
     full: true,
     hint: 'Everyone who connects to the chosen inbound goes out to the internet from this server. Rules that sent that inbound elsewhere are switched off, not deleted.'
   });
-  form.prepend(el('div', { class: 'field full' }, [
-    el('div', { class: 'hint', text: n.hasOutbound ? n.outboundTag : 'Shadowsocks · TCP' }),
-    el('button', { type: 'button', class: 'btn', text: 'Configure a custom outbound',
+  const protocols = [
+    { value: 'wireguard', label: 'WireGuard' },
+    { value: 'shadowsocks', label: 'Shadowsocks' }
+  ];
+  if (n.hasOutbound) protocols.unshift({ value: '', label: n.outboundTag });
+  const protocol = selectOf(protocols, protocols[0].value);
+  formField(form, 'Protocol', protocol, { full: true });
+  form.append(el('div', { class: 'field full' }, [
+    el('button', { type: 'button', class: 'btn ghost', text: 'Configure a custom outbound',
       onclick: () => { dismiss.close(); outboundForm(null, { node: n, options, inboundId: pick.value }); } })
   ]));
+  let busy = false;
   const dismiss = modal({
     title: `${t('Use as outbound')}: ${n.name}`,
     body: form,
     width: 520,
     actions: [{
-      label: 'Apply', kind: 'primary',
+      label: 'Test and apply', kind: 'primary',
       onClick: async (close) => {
+        if (busy) return;
+        busy = pick.disabled = protocol.disabled = true;
+        const button = dismiss.box.querySelector('button.primary');
+        button.disabled = true;
+        button.textContent = t('Checking…');
         try {
-          const out = await api.post(`/nodes/${n.id}/outbound`, { inboundId: pick.value || undefined });
+          const out = await api.post(`/nodes/${n.id}/outbound`, {
+            inboundId: pick.value || undefined, autoProtocol: protocol.value || undefined
+          });
           close();
           toast(out.rule ? `${t('Done')}: ${out.rule.name}` : `${t('Outbound ready')}: ${out.outbound.tag}`);
           render();
-        } catch (err) { toast(err.message, 'err'); }
+        } catch (err) {
+          busy = pick.disabled = protocol.disabled = button.disabled = false;
+          button.textContent = t('Test and apply');
+          toast(err.message, 'err');
+        }
       }
     }]
   });

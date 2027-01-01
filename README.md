@@ -461,3 +461,15 @@ command and restarts the service. Your data file is untouched.
 ## License
 
 MIT
+
+### Automatic WireGuard outbound
+
+In Servers, choose Use as outbound, select the inbound to route, choose WireGuard and press Test and apply.
+Leaving the inbound empty creates only the outbound. Shadowsocks is also automatic. Other protocols remain under Configure a custom outbound.
+
+The panel provisions one Xray WireGuard peer per managed IPv4 node using agent 1.3.0 or later.
+Compatible agents update during polling. The agent runs a separate supervised Xray process and opens its UDP port if UFW is active.
+Provider firewalls must permit that UDP traffic. The panel tests a new tunnel before routing and requests cleanup on failure.
+An existing active peer is reused without a second handshake from a test process.
+Removing a route leaves the peer available for reuse. Uninstalling the node removes the managed listener.
+Protect panel backups because they contain the tunnel keys.

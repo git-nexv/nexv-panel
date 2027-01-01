@@ -640,6 +640,8 @@ const FA = {
   'running': 'در حال اجرا',
   'Done': 'انجام شد',
   'Send an inbound through it': 'عبور یک اینباند از این سرور',
+  'WireGuard unavailable. Check Xray and node agent 1.3.0 or later.': 'وایرگارد در دسترس نیست. وضعیت Xray و نسخهٔ عامل نود (۱.۳.۰ یا جدیدتر) را بررسی کنید.',
+  'The node did not answer the WireGuard setup request': 'نود به درخواست راه‌اندازی وایرگارد پاسخ نداد.',
   'Configure a custom outbound': 'تنظیم دستی اوتباند',
   'Test and apply': 'تست و اعمال',
   'Testing connection…': 'در حال بررسی اتصال…',

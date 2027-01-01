@@ -100,6 +100,10 @@ case "${1:-help}" in
     rm -f /etc/systemd/system/nexv-node.service /etc/systemd/system/nexv-node-xray.service
     systemctl daemon-reload
     if command -v ufw >/dev/null 2>&1; then for p in $P; do ufw delete allow "$p" >/dev/null 2>&1 || true; done; fi
+    if [[ -f $DIR/wireguard.json.ufw ]] && command -v ufw >/dev/null 2>&1; then
+      wg_port=$(cat "$DIR/wireguard.json.ufw")
+      if [[ $wg_port =~ ^[0-9]+$ ]]; then ufw delete allow "$wg_port/udp" || true; fi
+    fi
     # Xray itself stays if something else on this server uses it
     if [[ -f $DIR/installed-xray ]] && ! systemctl is-active --quiet xray 2>/dev/null; then rm -f /usr/local/bin/xray; fi
     rm -rf "$DIR" /opt/nexv-node /usr/local/bin/nexv-node

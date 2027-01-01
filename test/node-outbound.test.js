@@ -70,3 +70,33 @@ test('default still creates Shadowsocks without routing and custom preserves it'
   assert.notEqual(second.body.outbound.tag, first.body.outbound.tag);
   assert.equal(db.data.outbounds.length, 2);
 });
+
+const nodes = require('../src/nodes');
+const wireguard = { autoProtocol: 'wireguard', inboundId: 'in' };
+test('automatic WireGuard tests UDP, routes and reuses the peer', async t => {
+  let created = true;
+  t.mock.method(nodes, 'request', async () => ({ data: { ok: true, port: 54321, created } }));
+  const res = await submit(wireguard);
+  assert.equal(res.statusCode, 200);
+  const [config, peer] = probe.testOutbound.mock.calls[0].arguments;
+  assert.equal(peer, null);
+  assert.equal(config.settings.peers[0].endpoint, '192.0.2.1:54321');
+  assert.equal(config.settings.secretKey, db.data.nodes[0].wg.client.secret);
+  assert.equal(res.body.outbound.wgPrivateKey, undefined);
+  assert.equal(res.body.rule.outboundTag, db.data.outbounds[0].tag);
+  created = false;
+  await submit(wireguard);
+  assert.equal(db.data.outbounds.length, 1);
+  assert.equal(probe.testOutbound.mock.callCount(), 1);
+});
+for (const stage of ['probe', 'apply']) {
+  test('WireGuard cleans up new listener on failed ' + stage, async t => {
+    t.mock.method(nodes, 'request', async () => ({ data: { ok: true, port: 54321, created: true } }));
+    const fail = stage === 'probe' ? probe.testOutbound : xray.apply;
+    fail.mock.mockImplementationOnce(async () => ({ ok: false, error: 'failed' }));
+    assert.equal((await submit(wireguard)).statusCode, 400);
+    assert.equal(nodes.request.mock.calls[1].arguments[3].body.remove, true);
+    assert.equal(db.data.outbounds.length, 0);
+    assert.equal(db.data.routing[0].enable, true);
+  });
+}

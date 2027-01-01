@@ -210,7 +210,7 @@ async function testOutbound(outbound, peer) {
    * One TCP connection first tells the two apart, and a wrong port is the
    * mistake people actually make.
    */
-  if (peer && peer.address && peer.port) {
+  if (outbound.protocol !== 'wireguard' && peer && peer.address && peer.port) {
     if (!(await reachable(peer.address, Number(peer.port)))) {
       return { ok: false, error: `nothing is listening on ${peer.address}:${peer.port}` };
     }

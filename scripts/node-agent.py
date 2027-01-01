@@ -26,7 +26,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 CONF_PATH = os.environ.get('NEXV_NODE_CONF', '/etc/nexv-node/agent.json')
-VERSION = '1.2.0'
+VERSION = '1.3.0'
 STARTED = time.time()
 
 
@@ -235,7 +235,98 @@ def update_agent(body):
     return {'ok': True}
 
 
+# Keep the managed tunnel independent of the node's existing Xray listeners.
+WG_FILE = os.path.join(os.path.dirname(CONF_PATH), 'wireguard.json')
+wg_lock = threading.Lock()
+wg_process = None
+
+
+def start_wg():
+    global wg_process
+    if wg_process is None or wg_process.poll() is not None:
+        wg_process = subprocess.Popen([XRAY_BIN, 'run', '-c', WG_FILE],
+                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(0.4)
+    return wg_process.poll() is None
+
+
+def stop_wg(port):
+    if wg_process is not None and wg_process.poll() is None:
+        wg_process.terminate()
+        wg_process.wait(timeout=5)
+    if os.path.exists(WG_FILE + '.ufw'):
+        if run(['ufw', 'delete', 'allow', str(port) + '/udp'])[0]:
+            raise RuntimeError()
+        os.unlink(WG_FILE + '.ufw')
+    os.unlink(WG_FILE)
+
+
+def wireguard(body):
+    import base64
+    secret, peer = body.get('secret'), body.get('peer')
+    for value in (secret, peer):
+        if not isinstance(value, str) or len(value) != 44 or len(base64.b64decode(value, validate=True)) != 32:
+            raise ValueError()
+    with wg_lock:
+        if os.path.exists(WG_FILE):
+            with open(WG_FILE, encoding='utf-8') as fh:
+                inbound = json.load(fh)['inbounds'][0]
+            settings = inbound['settings']
+            if settings['peers'][0]['publicKey'] != peer or settings['secretKey'] != secret:
+                return {'ok': False, 'error': 'A different WireGuard peer is already configured'}
+            if body.get('remove'):
+                stop_wg(inbound['port'])
+                return {'ok': True}
+            return {'ok': start_wg(), 'port': inbound['port']}
+        if body.get('remove'):
+            return {'ok': True}
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            preferred = body.get('port')
+            try:
+                sock.bind(('0.0.0.0', preferred if type(preferred) is int and 1024 <= preferred <= 65535 else 0))
+            except OSError:
+                sock.bind(('0.0.0.0', 0))
+            port = sock.getsockname()[1]
+        config = {'inbounds': [{'protocol': 'wireguard', 'listen': '0.0.0.0', 'port': port,
+                  'settings': {'secretKey': secret, 'noKernelTun': True, 'mtu': 1280,
+                               'peers': [{'publicKey': peer, 'allowedIPs': ['10.88.0.2/32']}]}}],
+                  'outbounds': [{'protocol': 'freedom'}]}
+        with os.fdopen(os.open(WG_FILE + '.new', os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w') as fh:
+            json.dump(config, fh)
+        os.replace(WG_FILE + '.new', WG_FILE)
+        try:
+            if not start_wg():
+                raise RuntimeError()
+            if shutil.which('ufw') and 'Status: active' in run(['ufw', 'status'])[1]:
+                code, output = run(['ufw', 'allow', str(port) + '/udp'])
+                if code:
+                    raise RuntimeError()
+                if 'Skipping' not in output:
+                    with open(WG_FILE + '.ufw', 'w') as fh:
+                        fh.write(str(port))
+        except Exception:
+            stop_wg(port)
+            raise
+        return {'ok': True, 'port': port, 'created': True}
+
+
+def supervise_wg():
+    while True:
+        with wg_lock:
+            if os.path.exists(WG_FILE):
+                try:
+                    start_wg()
+                except OSError:
+                    pass
+        time.sleep(10)
+
+
 def act(name, body=None):
+    if name == 'wireguard':
+        try:
+            return wireguard(body or {})
+        except Exception:
+            return {'ok': False, 'error': 'WireGuard startup failed on the node'}
     if name == 'update-agent':
         return update_agent(body or {})
     if name == 'restart-xray':
@@ -251,6 +342,10 @@ def act(name, body=None):
         later(['systemctl', 'reboot'])
         return {'ok': True}
     if name == 'uninstall':
+        with wg_lock:
+            if os.path.exists(WG_FILE):
+                with open(WG_FILE, encoding='utf-8') as fh:
+                    stop_wg(json.load(fh)['inbounds'][0]['port'])
         # in a unit of its own: stopping this service would otherwise kill
         # the uninstall halfway, since it runs in this service's cgroup
         later(['systemd-run', '--unit', 'nexv-node-uninstall', '--collect',
@@ -347,6 +442,7 @@ def main():
     ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     ctx.load_cert_chain(CONF['cert'], CONF['key'])
     httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True, do_handshake_on_connect=False)
+    threading.Thread(target=supervise_wg, daemon=True).start()
     httpd.serve_forever()
 
 

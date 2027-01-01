@@ -4355,9 +4355,16 @@ router.post('/nodes/:id/outbound', leaderOnly, async (req, res, next) => {
   const id = req.params.id;
   if (pendingNodeOutbounds.has(id)) return bad(res, 'An outbound for this server is already being applied', 409);
   pendingNodeOutbounds.add(id);
-  try { await applyNodeOutbound(req, res); }
+  const cleanup = {};
+  try { await applyNodeOutbound(req, res, cleanup); }
   catch (err) { next(err); }
-  finally { pendingNodeOutbounds.delete(id); }
+  finally {
+    if (cleanup.remote) {
+      const result = await cleanup.remote().catch(() => null);
+      if (!result?.data?.ok) logEvent('node', 'WireGuard cleanup failed');
+    }
+    pendingNodeOutbounds.delete(id);
+  }
 });
 
 function nextNodeTag(node) {
@@ -4369,7 +4376,7 @@ function nextNodeTag(node) {
   return tag;
 }
 
-async function applyNodeOutbound(req, res) {
+async function applyNodeOutbound(req, res, cleanup) {
   const d = db.data;
   const node = nodesLib.byId(req.params.id);
   if (!node) return bad(res, 'not found', 404);
@@ -4378,6 +4385,55 @@ async function applyNodeOutbound(req, res) {
 
   const custom = req.body?.custom;
   let draft;
+  const protocol = req.body?.autoProtocol;
+  if (protocol && (custom !== undefined || !['wireguard', 'shadowsocks'].includes(protocol))) {
+    return bad(res, 'Invalid outbound settings');
+  }
+  let reuse;
+  if (protocol) {
+    const host = node.host;
+    let settings;
+    if (protocol === 'wireguard') {
+      const wg = require('../node-wireguard');
+      if (!node.wg) {
+        node.wg = wg.keys();
+        db.saveNow();
+      }
+      const body = { secret: node.wg.server.secret, peer: node.wg.client.public, port: node.wg.port };
+      const send = remove => nodesLib.request(node, 'POST', '/action/wireguard',
+        { timeout: 30000, body: { ...body, remove } });
+      try {
+        const { data } = await send(false);
+        if (!data.ok || !Number.isInteger(data.port) || data.port < 1 || data.port > 65535) {
+          return bad(res, 'WireGuard unavailable. Check Xray and node agent 1.3.0 or later.');
+        }
+        node.wg.port = data.port;
+        if (data.created) cleanup.remote = () => send(true);
+        db.saveNow();
+        settings = wg.draft(node, data.port);
+      } catch (_) {
+        return bad(res, 'The node did not answer the WireGuard setup request');
+      }
+    } else {
+      settings = nodesLib.outboundDraft(node, nextNodeTag(node));
+    }
+    reuse = d.outbounds.find(o => o.enable && o.protocol === protocol && o.address === host &&
+      o.port === settings.port && (protocol === 'wireguard'
+        ? o.wgPrivateKey === settings.wgPrivateKey && o.wgPeerPublicKey === settings.wgPeerPublicKey
+        : o.password === settings.password && o.method === settings.method));
+    // A second process with the same live WireGuard identity would move its endpoint.
+    if (!reuse || protocol !== 'wireguard' || cleanup.remote) {
+      draft = normalizeOutbound({ ...settings, tag: nextNodeTag(node) }, null);
+      const problem = validateOutbound(draft, null);
+      if (problem) return bad(res, problem);
+      const result = await probe.testOutbound(xray.outboundConfig(draft),
+        protocol === 'wireguard' ? null : { address: host, port: draft.port });
+      if (!result.ok) return bad(res, protocol === 'wireguard'
+        ? 'WireGuard test failed. Check UDP access to port ' + draft.port : result.error || 'Outbound test failed');
+    }
+    if (nodesLib.byId(node.id) !== node || node.host !== host || (inb && !d.inbounds.includes(inb)) ||
+        (reuse && !d.outbounds.includes(reuse))) return bad(res, 'Server or inbound changed during test. Refresh and retry.', 409);
+  }
   if (custom !== undefined) {
     if (!custom || !['vless', 'vmess', 'trojan', 'shadowsocks', 'socks', 'http'].includes(custom.protocol)
         || !['tcp', 'ws', 'grpc', 'httpupgrade', 'xhttp', 'kcp'].includes(custom.network)
@@ -4394,7 +4450,8 @@ async function applyNodeOutbound(req, res) {
     }
   }
   const before = { outbounds: d.outbounds.slice(), routing: d.routing.map(r => ({ ...r })), tag: node.outboundTag };
-  let out = !draft && node.outboundTag ? d.outbounds.find((o) => o.tag === node.outboundTag) : null;
+  let out = reuse || (!draft && node.outboundTag ? d.outbounds.find((o) => o.tag === node.outboundTag) : null);
+  if (reuse) node.outboundTag = reuse.tag;
   let made = false;
   if (!out) {
     const tag = nextNodeTag(node);
@@ -4436,7 +4493,8 @@ async function applyNodeOutbound(req, res) {
     return bad(res, applied.error);
   }
   logEvent('node', `node "${node.name}": ${made ? `outbound "${out.tag}" made` : `outbound "${out.tag}" kept`}${inb ? `, ${inb.remark || inb.tag} goes through it` : ''}`);
-  res.json({ outbound: out, rule, made });
+  cleanup.remote = null;
+  res.json({ outbound: protocol ? { tag: out.tag } : out, rule, made });
 }
 
 /* forgotten here, and - when asked - everything removed from the server too */
