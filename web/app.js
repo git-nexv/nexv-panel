@@ -564,7 +564,6 @@ const PAGES = [
   { id: 'clients', label: 'Clients', icon: 'clients' },
   { id: 'outbounds', label: 'Outbounds', icon: 'outbounds' },
   { id: 'nodes', label: 'Servers', icon: 'server' },
-  { id: 'tunnel', label: 'Tunnel', icon: 'tunnel' },
   { id: 'routing', label: 'Routing', icon: 'routing' },
   { id: 'bot', label: 'Bot', icon: 'bot' },
   { id: 'admins', label: 'Admins', icon: 'admins' },
@@ -580,6 +579,7 @@ const state = {
 };
 
 function navigate(page) {
+  if (page === 'tunnel') page = 'nodes';
   if (!visiblePages().some((p) => p.id === page)) page = 'dashboard';
   /* a new page starts at its top, not wherever the last one was left */
   if (page !== state.page) window.scrollTo(0, 0);
@@ -601,7 +601,6 @@ function render() {
     clients: renderClients,
     outbounds: renderOutbounds,
     nodes: renderNodes,
-    tunnel: renderTunnels,
     routing: renderRouting,
     settings: renderSettings,
     bot: renderBot,
@@ -5981,72 +5980,6 @@ const TUNNEL_KINDS = [
 ];
 const tunnelHealth = new Map();   // tunnel id -> { at, results }
 
-async function renderTunnels(view) {
-  view.append(pageHead('Connect this server with another one: a reverse tunnel that makes a server in Iran the way in, or a tunnel out to a server abroad.', [
-    el('button', { class: 'btn primary', html: `${icon('plus')} ${t('Reverse tunnel (Rathole)')}`, onclick: () => reverseDialog(null, rdata, paintReverse) }),
-    el('button', { class: 'btn', html: `${icon('plus')} ${t('New tunnel')}`, onclick: () => tunnelDialog(null, data, paint) })
-  ]));
-  view.lastChild.classList.add('roomy');
-  const rlist = el('div', { class: 'tunnel-list' }, [el('div', { class: 'skeleton', style: 'height:96px' })]);
-  const rhow = el('section', { class: 'card tunnel-how' }, [
-    el('strong', { text: 'Reverse tunnel: how it works' }),
-    el('ol', {}, [
-      el('li', { text: 'This panel runs on the server abroad. Make a reverse tunnel with the Iran server\'s IP and choose the inbounds.' }),
-      el('li', { text: 'Give the Iran server\'s SSH password once. The panel installs Rathole there, opens the ports and connects to it from here - the connection starts abroad, which filtering bothers least.' }),
-      el('li', { text: 'Users connect to the Iran server at the same ports, and their links change to the Iran address by themselves. Later changes to the inbounds reach the Iran server without a password.' })
-    ])
-  ]);
-  const list = el('div', { class: 'tunnel-list' }, [el('div', { class: 'skeleton', style: 'height:96px' })]);
-  const how = el('section', { class: 'card tunnel-how' }, [
-    el('strong', { text: 'How it works' }),
-    el('ol', {}, [
-      el('li', { text: 'Make a tunnel with the foreign server\'s IP.' }),
-      el('li', { text: 'Install its far end: over SSH from here, or paste one command on the foreign server as root. No panel goes there.' }),
-      el('li', { text: 'Press Test. Every door that answers is used; if one gets blocked, traffic moves to another by itself within a minute.' })
-    ]),
-    el('div', { class: 'hint', text: 'When the country is cut off completely and only a whitelist is reachable, no protocol gets out; these doors are for filtering, not for a full shutdown.' })
-  ]);
-  view.append(
-    el('div', { class: 'section-title', text: 'Reverse tunnel (Rathole)' }), rlist,
-    el('div', { class: 'section-title', text: 'Tunnel to a server abroad' }), list, rhow, how
-  );
-  let data;
-  let rdata;
-  async function paintReverse() {
-    try { rdata = await api.get('/reverse'); } catch (err) {
-      rlist.innerHTML = '';
-      rlist.append(el('div', { class: 'card faint', text: err.message }));
-      return;
-    }
-    rlist.innerHTML = '';
-    if (!rdata.tunnels.length) {
-      rlist.append(el('div', { class: 'card empty' }, [
-        el('div', { text: 'No reverse tunnel yet. With the panel abroad, a server in Iran can be the address users connect to.' }),
-        el('button', { class: 'btn primary', style: 'margin-top:14px', html: `${icon('plus')} ${t('Reverse tunnel (Rathole)')}`, onclick: () => reverseDialog(null, rdata, paintReverse) })
-      ]));
-    }
-    for (const tun of rdata.tunnels) rlist.append(reverseCard(tun, rdata, paintReverse));
-    hydrateIcons(rlist);
-  }
-  async function paint() {
-    try { data = await api.get('/tunnels'); } catch (err) {
-      list.innerHTML = '';
-      list.append(el('div', { class: 'card faint', text: err.message }));
-      return;
-    }
-    list.innerHTML = '';
-    if (!data.tunnels.length) {
-      list.append(el('div', { class: 'card empty' }, [
-        el('div', { text: 'No tunnel yet.' }),
-        el('button', { class: 'btn primary', style: 'margin-top:14px', html: `${icon('plus')} ${t('New tunnel')}`, onclick: () => tunnelDialog(null, data, paint) })
-      ]));
-    }
-    for (const tun of data.tunnels) list.append(tunnelCard(tun, data, paint));
-    hydrateIcons(list);
-  }
-  await Promise.all([paintReverse(), paint()]);
-}
-
 async function checkDirectTunnel(id) {
   tunnelHealth.delete(id);
   const { results } = await api.post(`/tunnels/${id}/test`, {});
@@ -6474,13 +6407,13 @@ async function reverseSetupDialog(tun, refresh) {
         let st;
         try { st = await api.get(`/reverse/jobs/${job}`); } catch (err) { st = { state: 'failed', error: err.message }; }
         if (st.state === 'running') {
-          note.textContent = `${t(REVERSE_STEPS[st.step] || 'Working…')} ${st.seconds || 0}s`;
+          note.textContent = `${t(full.exitNode ? 'Working…' : REVERSE_STEPS[st.step] || 'Working…')} ${st.seconds || 0}s`;
           return setTimeout(tick, 1500);
         }
         go.disabled = false;
         if (st.state === 'done') {
           closeIt();
-          toast(reverseDone(st.result), st.result.up ? undefined : 'err');
+          toast(full.exitNode ? t('Installed. Test the tunnel before routing.') : reverseDone(st.result), st.result.up ? undefined : 'err');
           refresh();
           return;
         }
@@ -6510,7 +6443,7 @@ async function reverseSetupDialog(tun, refresh) {
         await new Promise((r) => setTimeout(r, 2500));
         const now = await api.get(`/reverse/${tun.id}`);
         closeIt();
-        toast(reverseDone(Object.assign(out, { up: now.status.up, total: now.status.total })), now.status.up ? undefined : 'err');
+        toast(full.exitNode ? t('Installed. Test the tunnel before routing.') : reverseDone(Object.assign(out, { up: now.status.up, total: now.status.total })), now.status.up ? undefined : 'err');
         refresh();
       } catch (err) {
         cmdNote.classList.add('danger-text');
@@ -6523,7 +6456,7 @@ async function reverseSetupDialog(tun, refresh) {
     el('div', { class: 'field full' }, [
       el('label', { text: t(full.exitNode ? 'Run this on the foreign server as root' : 'Run this on the Iran server as root') }),
       cmd,
-      el('div', { class: 'hint', text: full.exitNode ? 'The foreign node connects to this address in Iran.' : 'It takes Rathole from this panel (or GitHub), checks its hash, installs it in a folder of its own with the nexv-rathole service, opens the ports and lets this panel\'s key run its settings script. When it prints NEXV_RATHOLE_OK, press the button below.' })
+      el('div', { class: 'hint', text: full.exitNode ? 'Install on the selected foreign node.' : 'It takes Rathole from this panel (or GitHub), checks its hash, installs it in a folder of its own with the nexv-rathole service, opens the ports and lets this panel\'s key run its settings script. When it prints NEXV_RATHOLE_OK, press the button below.' })
     ]),
     el('button', { class: 'btn', style: 'grid-column:1/-1', html: `${icon('copy')} ${t('Copy the command')}`, onclick: () => copy(full.command) }),
     cmdNote, check
@@ -6543,7 +6476,7 @@ async function paintNodes(box) {
   const head = el('div', { class: 'nodes-head' }, [
     el('div', {}, [
       el('h3', { text: t('Servers') }),
-      el('div', { class: 'faint', text: t('Other servers this panel sends traffic out through. Nothing but Xray and a small agent goes on them.') })
+      el('div', { class: 'faint', text: t('Manage nodes, outbounds and tunnels here.') })
     ]),
     el('button', { class: 'btn primary', html: `${icon('plus')} ${t('Add server')}`, onclick: () => addNodeDialog(data, () => paintNodes(box)) })
   ]);
@@ -6556,7 +6489,13 @@ async function paintNodes(box) {
     return;
   }
   list.innerHTML = '';
-  if (!data.nodes.length) {
+  for (const host of data.tunnelHosts || []) {
+    list.append(el('section', { class: 'node' }, [
+      el('strong', { dir: 'ltr', text: host }),
+      el('button', { class: 'btn', text: 'Tunnel', onclick: () => nodeTunnelDialog({ host, name: host }) })
+    ]));
+  }
+  if (!data.nodes.length && !data.tunnelHosts?.length) {
     list.append(el('div', { class: 'nodes-empty faint', text: t('No servers yet. Add one and it becomes an outbound you can send any inbound through.') }));
     return;
   }
@@ -6572,12 +6511,17 @@ function nodeMeter(label, used, total, text) {
   ]);
 }
 
-// The installers own one service per remote host. Reuse that host's card
-// instead of offering a second install that would replace its configuration.
+const EXIT_ENGINES = {
+  rathole: 'Rathole', backhaul: 'Backhaul', frp: 'FRP', kcp: 'KCP (FRP)',
+  gost: 'GOST', wireguard: 'WireGuard', ssh: 'SSH Reverse'
+};
+
 function exitDialog(tun, data, refresh) {
   const node = data.node;
   const form = el('div', { class: 'form-grid' });
-  const ip = formField(form, 'Panel public IPv4', el('input', {
+  const engine = tun?.engine || data.engine || 'rathole';
+  const forward = ['gost', 'wireguard'].includes(engine);
+  const ip = forward ? null : formField(form, 'Panel public IPv4', el('input', {
     value: tun?.panelHost || data.panelHost || '', dir: 'ltr', readOnly: !!tun
   }), { full: true, hint: 'The foreign node connects to this address in Iran.' });
   const picks = el('div', { class: 'field full tunnel-inbounds' });
@@ -6587,13 +6531,13 @@ function exitDialog(tun, data, refresh) {
       el('span', { text: `${i.remark} · ${i.protocol}:${i.port}`, dir: 'auto' })]));
   }
   form.append(picks);
-  modal({ title: 'Reverse exit (Rathole)', body: form, subtitle: 'Test before routing. Existing subscription addresses stay unchanged.',
+  modal({ title: EXIT_ENGINES[engine], body: form, subtitle: 'Test before routing. Existing subscription addresses stay unchanged.',
     actions: [{ label: t('Save'), kind: 'primary', onClick: async close => {
       const inboundIds = [...picks.querySelectorAll('input:checked')].map(c => c.value);
       if (!inboundIds.length) return toast(t('Choose at least one inbound'), 'err');
       try {
         const saved = tun ? await api.put(`/reverse/${tun.id}`, { inboundIds, routed: tun.routed })
-          : await api.post('/reverse', { exitNode: node.id, panelHost: ip.value.trim(), inboundIds, sshPort: node.ssh?.sshPort });
+          : await api.post('/reverse', { exitNode: node.id, engine, panelHost: ip?.value.trim(), inboundIds, sshPort: node.ssh?.sshPort });
         close();
         refresh();
         if (!tun) reverseSetupDialog(saved, refresh);
@@ -6604,6 +6548,10 @@ function exitDialog(tun, data, refresh) {
 
 function exitCard(row, data, refresh) {
   const url = '/reverse/' + row.id;
+  const engine = row.engine || 'rathole';
+  const forward = ['gost', 'wireguard'].includes(engine);
+  const endpoint = (forward ? row.iranHost : row.panelHost) + ':' + row.tunnelPort;
+  const protocol = ['wireguard', 'kcp'].includes(engine) ? 'UDP' : 'TCP';
   const result = el('div', { class: 'hint', role: 'status' });
   const actions = el('div', { class: 'tunnel-actions' });
   function button(label, run, style = '') {
@@ -6632,8 +6580,8 @@ function exitCard(row, data, refresh) {
     } catch (err) { toast(err.message, 'err'); }
   }));
   return el('section', { class: 'card tunnel' }, [
-    el('strong', { text: t('Reverse exit (Rathole)') + ' · ' + row.name }),
-    el('span', { class: 'mono faint', dir: 'ltr', text: `${row.iranHost} → ${row.panelHost}:${row.tunnelPort} · Noise / TCP` }),
+    el('strong', { text: EXIT_ENGINES[engine] + ' · ' + row.name }),
+    el('span', { class: 'mono faint', dir: 'ltr', text: `${forward ? t('Panel') : row.iranHost} → ${endpoint} · ${protocol}` }),
     el('div', { text: t(row.routed ? 'Routing enabled' : 'Routing off') + ' · ' +
       data.inbounds.filter(i => row.inboundIds.includes(i.id)).map(i => i.remark).join(', ') }),
     actions, result
@@ -6646,8 +6594,8 @@ function nodeTunnelDialog(node) {
   const modes = [
     { title: 'Direct tunnel', hint: 'Panel in Iran, selected server abroad', path: '/tunnels',
       field: 'host', card: tunnelCard, edit: tunnelDialog },
-    { title: 'Reverse exit (Rathole)', hint: 'Panel in Iran, selected server abroad', path: '/reverse',
-      exit: true, card: exitCard, edit: exitDialog },
+    ...(node.id ? [{ title: 'Node tunnels', hint: 'Test each tunnel before routing an inbound.', path: '/reverse',
+      exit: true, card: exitCard, edit: exitDialog }] : []),
     { title: 'Reverse tunnel (Rathole)', hint: 'Panel abroad, selected server in Iran', path: '/reverse',
       field: 'iranHost', card: reverseCard, edit: reverseDialog }
   ];
@@ -6670,7 +6618,15 @@ function nodeTunnelDialog(node) {
         data.node = node;
         const list = data.tunnels.filter(row => mode.exit ? row.exitNode === node.id : !row.exitNode && hostKey(row[mode.field]) === hostKey(node.host));
         content.replaceChildren();
-        if (!list.length) {
+        if (mode.exit) {
+          const choices = el('div', { class: 'tunnel-actions' });
+          for (const [engine, label] of Object.entries(EXIT_ENGINES)) {
+            if (list.some(row => (row.engine || 'rathole') === engine)) continue;
+            choices.append(el('button', { class: 'btn', text: label,
+              onclick: () => exitDialog(null, { ...data, engine }, refresh) }));
+          }
+          if (choices.childElementCount) content.append(choices);
+        } else if (!list.length) {
           content.append(el('button', { class: 'btn', text: t('New tunnel'),
             onclick: () => {
               if (mode.edit === reverseDialog) return confirmDialog(t('Only continue if the selected node is in Iran and your panel is abroad.'), () => mode.edit(null, data, refresh));
@@ -11216,7 +11172,7 @@ function paintUpdateChip(info) {
 /* --------------------------------- dock ---------------------------------- */
 
 /** The four pages that earn a permanent spot; the rest live under More. */
-const DOCK_PAGES = ['dashboard', 'inbounds', 'clients', 'tunnel', 'settings'];
+const DOCK_PAGES = ['dashboard', 'inbounds', 'clients', 'nodes', 'settings'];
 
 /** The pages this session may actually open. */
 function visiblePages() {

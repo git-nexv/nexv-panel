@@ -286,3 +286,35 @@ test('foreign node dials the panel and exposes only its local exit on loopback',
   assert.deepEqual(rule.inboundTag, ['in-v']);
   assert.equal((await call('put', { routed: false }, t.id)).routed, false);
 });
+
+test('paired node engines coexist without activating a route or exposing private keys', async () => {
+  inbounds();
+  db.data.nodes = [{ id: 'de', name: 'DE', host: '192.0.2.7',
+    ss: { port: 39214, method: 'aes-256-gcm', password: crypto.randomUUID() } }];
+  db.data.reverseTunnels = [];
+  const api = require('../src/routes/api');
+  const handler = api.stack.find(s => s.route?.path === '/reverse' && s.route.methods.post).route.stack.at(-1).handle;
+  async function create(engine) {
+    let result;
+    const body = { engine, exitNode: 'de', panelHost: '192.0.2.1', inboundIds: ['v'] };
+    await handler({ body, query: {} }, { status() { return this; }, json(v) { result = v; } });
+    return result;
+  }
+  for (const engine of ['rathole', 'backhaul', 'frp', 'kcp', 'gost', 'wireguard', 'ssh']) {
+    const result = await create(engine);
+    assert.ok(result.id, result.error);
+    const tunnel = rh.byId(result.id);
+    assert.equal(tunnel.engine || 'rathole', engine);
+    assert.equal(tunnel.routed, false);
+    const payload = rh.installScript(tunnel).match(/echo '([^']+)' \| base64 -d \| "\$DIR\/apply.sh" config/)[1];
+    const digest = crypto.createHash('sha256').update(Buffer.from(payload, 'base64')).digest('hex');
+    assert.ok(rh.applyScript(tunnel).includes(digest), engine);
+    assert.doesNotMatch(JSON.stringify(result), /PRIVATE KEY|privateKey/);
+    for (const script of [rh.installScript(tunnel), rh.applyScript(tunnel)]) {
+      execFileSync('bash', ['-n'], { input: script });
+    }
+    assert.ok((await create(engine)).error);
+  }
+  assert.ok((await create('unknown')).error);
+  assert.equal(db.data.reverseTunnels.length, 7);
+});

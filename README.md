@@ -447,17 +447,25 @@ Rathole clients use INFO logging to detect established control channels.
 Already-running systemd tunnel clients keep their current configuration until
 the panel next starts them.
 
-### Reverse exit with the panel in Iran
+### Servers → Tunnel
 
-In Servers → Tunnel → Reverse exit (Rathole), select a paired foreign node
-and one active Xray inbound. Verify the public IPv4 of the panel. Install on
-the foreign node, then use Test and route. The node dials the displayed TCP
-port on the panel using Noise. If a provider firewall is active, allow that
-port from the node. The forwarded Shadowsocks service stays on loopback.
-Explicit routing rules take priority over this exit, which precedes direct
-tunnel defaults. Disconnect route restores the previous routing rules.
-Subscription addresses do not change. The separate Reverse tunnel option
-is for a panel abroad and a relay in Iran.
+Open Tunnel on the paired node. Direct tunnels and the original Rathole
+relay for a panel abroad are managed here too. Old Tunnel bookmarks open Servers.
+
+For a panel in Iran, choose Rathole, Backhaul, FRP, KCP (FRP), GOST,
+WireGuard or SSH Reverse under Node tunnels. Select active Xray inbounds,
+save and install on the node. Keep the installation command private.
+Test each method independently before routing. Only one node exit can own
+an inbound at a time. Disconnect its route before switching. Explicit
+routing rules have priority. Subscription addresses stay unchanged.
+
+Allow the displayed port in the provider firewall from the other server.
+GOST (TCP) and WireGuard (UDP) listen on the node. The other methods
+listen on the panel using TCP except KCP (UDP). Backhaul, GOST and SSH
+Reverse forward TCP only. SSH Reverse uses a separate OpenSSH listener
+with key-only forwarding and no shell. FRP, Backhaul and GOST require
+Linux amd64 or arm64 with access to GitHub releases. WireGuard uses Xray
+on both ends. A successful test does not measure mobile network quality.
 
 ### Testing ports used by other services
 

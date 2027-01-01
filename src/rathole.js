@@ -35,6 +35,7 @@ const path = require('path');
 const zlib = require('zlib');
 const { execFile, spawn } = require('child_process');
 const db = require('./db');
+const engines = require('./exit-engines');
 
 const VERSION = '0.5.0';
 const ASSETS = {
@@ -273,10 +274,13 @@ function exitDraft(t) {
   if (!node || node.host !== t.iranHost || !node.ss?.password || Number(node.ss.port) !== t.exitPort) {
     throw new Error('The node changed. Recreate its reverse exit.');
   }
+  if (t.engine === 'wireguard') return { tag: 'reverse-' + t.id, protocol: 'socks',
+    address: '127.0.0.1', port: t.loopPort, network: 'tcp', security: 'none' };
   return { ...nodes.outboundDraft(node, 'reverse-' + t.id), address: '127.0.0.1', port: t.loopPort };
 }
 
 function remoteToml(t) {
+  if (t.engine) return engines.config(t, true, remoteDir(t));
   return t.exitNode ? clientToml(t) : serverToml(t);
 }
 
@@ -420,7 +424,7 @@ case "$ACTION" in
     head -c 1048576 > "$DIR/new.toml"
     if [ "${t.exitNode ? 'client' : 'server'}" = client ]; then
       # This role never needs arbitrary service mappings from the SSH key.
-      [ "$(sha256sum "$DIR/new.toml" | cut -d' ' -f1)" = "${t.exitNode ? sha256(clientToml(t)) : ''}" ] || fail "Unexpected node exit configuration. Reinstall this exit."
+      [ "$(sha256sum "$DIR/new.toml" | cut -d' ' -f1)" = "${t.exitNode ? sha256(remoteToml(t)) : ''}" ] || fail "Unexpected node exit configuration. Reinstall this exit."
       LP= ASKED= SKIP= CANDS=
     else
     grep -q '^\\[server\\]' "$DIR/new.toml" || fail "the panel sent an empty config"
@@ -472,7 +476,7 @@ case "$ACTION" in
         sleep 2
       done
       rm -f "$DIR/new.toml"
-      systemctl is-active -q "$SERVICE" || fail "Rathole failed: $(failure_reason)"
+      systemctl is-active -q "$SERVICE" || fail "Tunnel failed: $(failure_reason)"
     fi
     [ "$LP" != "$ASKED" ] && echo "NEXV_RATHOLE_PORT=$LP"
     echo "NEXV_RATHOLE_SKIPPED=$(echo $SKIP)"
@@ -485,7 +489,7 @@ case "$ACTION" in
     ;;
   restart)
     systemctl restart "$SERVICE"; sleep 2
-      systemctl is-active -q "$SERVICE" || fail "Rathole failed: $(failure_reason)"
+      systemctl is-active -q "$SERVICE" || fail "Tunnel failed: $(failure_reason)"
     echo "NEXV_RATHOLE_OK"
     ;;
   uninstall)
@@ -508,6 +512,7 @@ esac
  */
 function installScript(t, { binary, arch, panelUrl } = {}) {
   const dir = remoteDir(t);
+  const alternative = t.engine && engines.remoteInstall(t, dir);
   const svc = remoteService(t);
   const tag = `nexv-rathole-${short(t)}`;
   const keyUser = t.sshUser || 'root';
@@ -552,7 +557,7 @@ case "$(uname -m)" in
   x86_64|amd64) ARCH=x86_64 ;; aarch64|arm64) ARCH=aarch64 ;; armv7*|armv8l) ARCH=armv7 ;; arm*) ARCH=arm ;;
   *) fail "unsupported CPU $(uname -m)" ;;
 esac
-${sums}
+${alternative ? alternative.setup : `${sums}
 ${assets}
 eval "WANT=\\$SUM_$ARCH"
 good() { [ -s "$1" ] && [ "$(sha256sum "$1" | cut -d' ' -f1)" = "$WANT" ]; }
@@ -560,6 +565,7 @@ if ! good "$DIR/rathole"; then
 ${fetchBinary}
   chmod 755 "$DIR/rathole.new" && mv -f "$DIR/rathole.new" "$DIR/rathole"
 fi
+`}
 cat > "$DIR/apply.sh" <<'NEXVAPPLY'
 ${applyScript(t)}NEXVAPPLY
 chmod 700 "$DIR/apply.sh"
@@ -569,7 +575,8 @@ Description=NexV reverse tunnel (Rathole server)
 After=network-online.target
 Wants=network-online.target
 [Service]
-ExecStart=$DIR/rathole --${t.exitNode ? 'client' : 'server'} $DIR/config.toml
+UnsetEnvironment=HTTP_PROXY HTTPS_PROXY http_proxy https_proxy ALL_PROXY all_proxy
+ExecStart=${alternative ? alternative.command : `$DIR/rathole --${t.exitNode ? 'client' : 'server'} $DIR/config.toml`}
 Restart=always
 RestartSec=2
 LimitNOFILE=1048576
@@ -598,7 +605,7 @@ if command -v sshd >/dev/null; then
   [ "$KEYUSER" = root ] && sshd -T 2>/dev/null | grep -qi '^permitrootlogin no' && warn "root may not log in over SSH here, so later changes will need another user"
 fi
 # BBR, where the kernel has it: better speed over a long, lossy path
-if ! sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null | grep -q bbr; then
+if [ "${t.exitNode ? 1 : 0}" = 0 ] && ! sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null | grep -q bbr; then
   modprobe tcp_bbr 2>/dev/null
   if sysctl -n net.ipv4.tcp_available_congestion_control 2>/dev/null | grep -q bbr; then
     printf 'net.core.default_qdisc=fq\\nnet.ipv4.tcp_congestion_control=bbr\\n' > /etc/sysctl.d/99-nexv-bbr.conf
@@ -724,7 +731,7 @@ async function installOverSsh(t, { port, user, password }, onStep = () => {}) {
   const arch = archOf((uname.trim().split('\n').pop() || ''));
   if (!arch) throw new Error(`Rathole has no build for that server's CPU (${uname.trim().slice(0, 40)})`);
   onStep('downloading');
-  const binary = zlib.gzipSync(await binaryFor(arch), { level: 9 });
+  const binary = t.engine ? null : zlib.gzipSync(await binaryFor(arch), { level: 9 });
   onStep('installing');
   const script = installScript(t, { binary, arch });
   const remote = user === 'root' ? 'bash -s' : "sudo -S -p '' bash -c 'exec bash -s'";
@@ -763,18 +770,18 @@ function hasSystemd() {
 
 const children = new Map();   // short id -> { child, stop, timer }
 const logFile = (t) => path.join(workDir(t), 'client.log');
-const confFile = (t) => path.join(workDir(t), 'client.toml');
+const confFile = (t) => path.join(workDir(t), ['wireguard', 'gost'].includes(t.engine) ? 'client.json' : 'client.toml');
 
 function trimLog(file) {
   try { if (fs.statSync(file).size > 2 * 1024 * 1024) fs.truncateSync(file, 0); } catch (_) { /* none yet */ }
 }
 
-function spawnChild(id, bin, conf, log, role) {
+function spawnChild(id, bin, args, log) {
   const entry = children.get(id) || { stop: false };
   children.set(id, entry);
   const fd = fs.openSync(log, 'a');
   // parseLog needs the INFO message confirming the control channel.
-  const child = spawn(bin, [role, conf], {
+  const child = spawn(bin, args, {
     stdio: ['ignore', fd, fd], env: { ...process.env, RUST_LOG: 'info' }
   });
   fs.closeSync(fd);
@@ -782,12 +789,18 @@ function spawnChild(id, bin, conf, log, role) {
   child.on('error', () => { /* exit follows */ });
   child.on('exit', () => {
     if (entry.child !== child || entry.stop) return;
-    entry.timer = setTimeout(() => { if (!entry.stop) spawnChild(id, bin, conf, log, role); }, 3000);
+    entry.timer = setTimeout(() => { if (!entry.stop) spawnChild(id, bin, args, log); }, 3000);
   });
 }
 
 async function startClient(t, bin) {
   const conf = confFile(t);
+  const args = t.engine ? engines.args(t.engine, conf, false) : [t.exitNode ? '--server' : '--client', conf];
+  if (t.engine === 'ssh') {
+    fs.writeFileSync(path.join(workDir(t), 'host_key'), t.hostKey.privateKey, { mode: 0o600 });
+    fs.writeFileSync(path.join(workDir(t), 'allowed'),
+      `restrict,port-forwarding,permitlisten="127.0.0.1:${t.loopPort}" ${t.dialKey.publicKey}\n`, { mode: 0o600 });
+  }
   const log = logFile(t);
   fs.appendFileSync(log, `[nexv] start ${new Date().toISOString()}\n`);
   if (hasSystemd()) {
@@ -798,7 +811,7 @@ After=network-online.target
 Wants=network-online.target
 [Service]
 Environment=RUST_LOG=info
-ExecStart=${bin} --${t.exitNode ? 'server' : 'client'} ${conf}
+ExecStart=${bin} ${args.join(' ')}
 Restart=always
 RestartSec=2
 StandardOutput=append:${log}
@@ -816,7 +829,7 @@ WantedBy=multi-user.target
     return;
   }
   await stopChild(short(t));
-  spawnChild(short(t), bin, conf, log, t.exitNode ? '--server' : '--client');
+  spawnChild(short(t), bin, args, log);
 }
 
 function stopChild(id) {
@@ -883,14 +896,15 @@ async function syncNow({ force } = {}) {
       try { await push(t); result.pushed.push(t.id); } catch (err) { result.failed.push({ id: t.id, error: err.message }); }
     }
     try {
-      bin = bin || await localBinary();
+      const executable = t.engine ? await engines.binary(t.engine, localArch(), path.join(ROOT(), 'cache'))
+        : (bin ||= await localBinary());
       fs.mkdirSync(workDir(t), { recursive: true, mode: 0o700 });
       trimLog(logFile(t));
-      const text = t.exitNode ? serverToml(t) : clientToml(t);
+      const text = t.engine ? engines.config(t, false, workDir(t)) : t.exitNode ? serverToml(t) : clientToml(t);
       let old = '';
       try { old = fs.readFileSync(confFile(t), 'utf8'); } catch (_) { /* first */ }
       if (old !== text) fs.writeFileSync(confFile(t), text, { mode: 0o600 });
-      if (old !== text || !(await clientRunning(t))) await startClient(t, bin);
+      if (old !== text || !(await clientRunning(t))) await startClient(t, executable);
     } catch (err) {
       result.failed.push({ id: t.id, error: err.message });
       t.clientError = err.message;
@@ -1011,7 +1025,7 @@ function relaysFor(inb) {
 
 function view(t, status) {
   return {
-    ...(t.exitNode ? { exitNode: t.exitNode, panelHost: t.panelHost, routed: !!t.routed } : {}),
+    ...(t.exitNode ? { engine: t.engine || 'rathole', exitNode: t.exitNode, panelHost: t.panelHost, routed: !!t.routed } : {}),
     id: t.id, name: t.name, iranHost: t.iranHost, sshPort: t.sshPort, sshUser: t.sshUser,
     tunnelPort: t.tunnelPort, portAuto: !!t.portAuto, transport: t.transport, all: t.all,
     inboundIds: t.inboundIds, links: t.links, enable: t.enable !== false, installedAt: t.installedAt || null,

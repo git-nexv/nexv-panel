@@ -265,7 +265,9 @@ async function sync(db) {
   want(process.env.NEXV_PORT, 'tcp');
   want(d.settings.subPort, 'tcp');
   for (const t of d.reverseTunnels || []) {
-    if (t.exitNode && t.installedAt && t.enable) want(t.tunnelPort, 'tcp');
+    if (t.exitNode && t.installedAt && t.enable && !require('./exit-engines').forward(t.engine)) {
+      want(t.tunnelPort, t.engine === 'kcp' ? 'udp' : 'tcp');
+    }
   }
   // ssh moved off 22 from the panel: its port must stay open, always
   if (d.server && Number(d.server.sshPort) > 0) want(d.server.sshPort, 'tcp');

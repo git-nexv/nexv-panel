@@ -602,7 +602,7 @@ function outboundConfig(out) {
       return {
         tag: out.tag,
         protocol: 'socks',
-        settings: {
+        settings: !out.username && needsFlatSettings() ? { address: host, port } : {
           servers: [Object.assign(
             { address: host, port },
             out.username ? { users: [{ user: out.username, pass: out.password || '' }] } : {}

@@ -23,6 +23,7 @@ const resellers = require('../reseller');
 const probe = require('../probe');
 const tunnel = require('../tunnel');
 const rathole = require('../rathole');
+const exitEngines = require('../exit-engines');
 const botai = require('../botai');
 const system = require('../system');
 const membership = require('../membership');
@@ -3950,12 +3951,14 @@ async function reverseReply(t, req) {
 }
 
 async function prepareExit(body) {
+  const engine = body.engine ?? 'rathole';
+  if (!exitEngines.engines.includes(engine)) throw new Error('Unsupported tunnel engine');
   const node = nodesLib.byId(body.exitNode);
   if (!node?.ss?.password || !Number.isInteger(Number(node.ss.port)) || node.ss.port < 1 || node.ss.port > 65535) {
     throw new Error('A paired node with a Shadowsocks service is required');
   }
   const panelHost = String(body.panelHost || '').trim();
-  if (require('net').isIP(panelHost) !== 4 || panelHost === node.host) throw new Error('Enter the public IPv4 of the panel server');
+  if (!exitEngines.forward(engine) && (require('net').isIP(panelHost) !== 4 || panelHost === node.host)) throw new Error('Enter the public IPv4 of the panel server');
   const ids = exitMembers(body.inboundIds);
   const t = rathole.normalize({ name: node.name, iranHost: node.host, sshPort: body.sshPort,
     transport: 'noise', all: false, inboundIds: ids });
@@ -3976,7 +3979,15 @@ async function prepareExit(body) {
   }
   t.tunnelPort = await allocate('0.0.0.0');
   t.loopPort = await allocate('127.0.0.1');
-  if (rathole.list().some(x => x.exitNode === node.id)) throw new Error('This node already has a reverse exit');
+  if (rathole.list().some(x => x.exitNode === node.id && (x.engine || 'rathole') === engine)) {
+    throw new Error('This tunnel already exists for the selected node');
+  }
+  if (engine !== 'rathole') t.engine = engine;
+  if (engine === 'wireguard') t.peer = rathole.noiseKeys();
+  if (engine === 'ssh') {
+    t.hostKey = rathole.sshKeys('exit-host');
+    t.dialKey = rathole.sshKeys('exit-client');
+  }
   return Object.assign(t, { panelHost, exitNode: node.id, exitPort: Number(node.ss.port), portAuto: false, routed: false });
 }
 
@@ -4086,6 +4097,7 @@ const reverseJobs = new Map();   // id -> { at, state, step, error, result }
 router.post('/reverse/:id/install', leaderOnly, (req, res) => {
   const t = reverseById(req.params.id);
   if (!t) return bad(res, 'tunnel not found', 404);
+  if (t.exitNode && t.routed) return bad(res, 'Disconnect this route before reinstalling');
   const { port, user, password } = req.body || {};
   const id = db.id();
   const job = { at: Date.now(), state: 'running', step: 'connecting', error: '', result: null };
@@ -4841,6 +4853,9 @@ router.get('/nodes', leaderOnly, async (req, res) => {
   await Promise.all(list.map((n) => nodesLib.refresh(n, { timeout: 6000 })));
   res.json({
     nodes: list.map(nodesLib.view),
+    tunnelHosts: [...new Set([...(db.data.tunnels || []).map(t => t.host),
+      ...rathole.list().filter(t => !t.exitNode).map(t => t.iranHost)])].filter(host =>
+      host && !list.some(n => n.host.toLowerCase() === host.toLowerCase())),
     inbounds: (db.data.inbounds || []).map((i) => ({ id: i.id, tag: i.tag, label: `${i.remark || i.tag} · ${i.protocol}:${i.port}` })),
     installCommand: 'bash <(curl -fsSL https://raw.githubusercontent.com/git-nexv/nexv-panel/main/scripts/node-install.sh)'
   });
