@@ -475,7 +475,13 @@ command and restarts the service. Your data file is untouched.
 
 ## Automatic node outbounds
 
-In Servers, choose Use as outbound, select the inbound to route, choose WireGuard and press Test and apply.
+In Servers, choose Use as outbound, select the inbound to route and press Test and apply.
+Automatic mode defaults to WireGuard for new links. If the exit connectivity
+check fails, the panel cleans up the newly created listener and tests VLESS
+over TCP with TLS on the same node. Only a successful candidate is applied.
+An inbound error or a local Xray startup error stops setup. Existing links
+stay preselected. Selecting a specific protocol disables automatic fallback.
+This check runs during setup only. It does not monitor live traffic.
 Leaving the inbound empty creates only the outbound. Shadowsocks is also automatic. With agent 1.4.0, VLESS, VMess and Trojan support TCP, WebSocket and XHTTP. TLS is the default and required for Trojan. VLESS without TLS provides no encryption. The agent generates credentials, a path, a TCP port and a dedicated TLS certificate valid for 825 days. The panel trusts that certificate for the generated outbound. Keep the node clock accurate. Plan certificate replacement before expiry.
 
 Each combination keeps a separate supervised process and port, reused across inbounds. Removing a routing rule leaves the listener available. Provider firewalls must permit the selected port. Agent updates can briefly interrupt managed connections. Other protocols remain under Configure a custom outbound.

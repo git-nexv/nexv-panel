@@ -150,7 +150,7 @@ async function checkTargets(port, targets) {
       tried.push(`${target.host}: ${err.message}`);
     }
   }
-  return { ok: false, error: 'Exit connectivity check failed. ' + tried.join(' · '), tried };
+  return { ok: false, stage: 'exit', error: 'Exit connectivity check failed. ' + tried.join(' · '), tried };
 }
 
 /** Is anything at all listening there? Answers the commonest typo on its own. */

@@ -5894,7 +5894,8 @@ function addNodeDialog(data, done) {
 function showNodeResult(saved) {
   const message = saved.check?.inboundTested ? 'Local inbound and exit verified'
     : saved.check ? 'Exit verified' : 'Active WireGuard reused without a second probe';
-  toast(`${saved.rule?.name || saved.outbound.tag} · ${t(message)}`);
+  const protocol = saved.outbound.protocol;
+  toast([saved.rule?.name || saved.outbound.tag, PROTOCOL_LABELS[protocol] || protocol, t(message)].filter(Boolean).join(' · '));
 }
 
 function nodeOutboundDialog(n, data, refresh) {
@@ -5913,8 +5914,9 @@ function nodeOutboundDialog(n, data, refresh) {
     { value: 'wireguard', label: 'WireGuard' },
     { value: 'shadowsocks', label: 'Shadowsocks' }
   ];
+  protocols.unshift({ value: 'auto', label: t('Automatic · WireGuard → VLESS TCP/TLS') });
   if (n.hasOutbound) protocols.unshift({ value: '', label: n.outboundTag });
-  const protocol = selectOf(protocols, n.hasOutbound ? '' : 'wireguard');
+  const protocol = selectOf(protocols, n.hasOutbound ? '' : 'auto');
   formField(form, 'Protocol', protocol, { full: true });
   const network = selectOf([
     { value: 'tcp', label: 'TCP' }, { value: 'ws', label: 'WebSocket' },
@@ -5924,12 +5926,15 @@ function nodeOutboundDialog(n, data, refresh) {
   formField(form, 'Stream', network);
   formField(form, 'Security', security);
   const warning = el('div', { class: 'field full hint', text: 'VLESS without TLS sends unencrypted traffic.' });
-  form.append(warning);
+  const autoNote = el('div', { class: 'field full hint',
+    text: 'If the WireGuard exit test fails, the panel tests VLESS over TCP with TLS before saving.' });
+  form.append(warning, autoNote);
   const managed = () => ['vless', 'vmess', 'trojan'].includes(protocol.value);
   const sync = () => {
     network.parentElement.hidden = security.parentElement.hidden = !managed();
     security.options[1].disabled = protocol.value === 'trojan';
     if (protocol.value === 'trojan') security.value = 'tls';
+    autoNote.hidden = protocol.value !== 'auto';
     warning.hidden = protocol.value !== 'vless' || security.value !== 'none';
   };
   protocol.onchange = security.onchange = sync;
@@ -5958,7 +5963,7 @@ function nodeOutboundDialog(n, data, refresh) {
           const out = await api.post(`/nodes/${n.id}/outbound`, {
             inboundId: pick.value || undefined, autoProtocol: protocol.value || undefined,
             ...(managed() ? { network: network.value, security: security.value } : {})
-          });
+          }, { timeout: 150000 });
           close();
           showNodeResult(out);
           render();

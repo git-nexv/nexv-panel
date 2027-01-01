@@ -4382,7 +4382,7 @@ function nextNodeTag(node) {
   return tag;
 }
 
-async function applyNodeOutbound(req, res, cleanup) {
+async function applyNodeOutbound(req, res, cleanup, fallback = false) {
   const d = db.data;
   const node = nodesLib.byId(req.params.id);
   if (!node) return bad(res, 'not found', 404);
@@ -4394,7 +4394,8 @@ async function applyNodeOutbound(req, res, cleanup) {
   }
   const custom = req.body?.custom;
   let draft;
-  const protocol = req.body?.autoProtocol;
+  const automatic = req.body?.autoProtocol === 'auto';
+  const protocol = automatic ? (fallback ? 'vless' : 'wireguard') : req.body?.autoProtocol;
   const managed = ['vless', 'vmess', 'trojan'].includes(protocol);
   if (protocol && (custom !== undefined || !managed && !['wireguard', 'shadowsocks'].includes(protocol))) {
     return bad(res, 'Invalid outbound settings');
@@ -4434,7 +4435,7 @@ async function applyNodeOutbound(req, res, cleanup) {
         return bad(res, 'The node did not answer the WireGuard setup request');
       }
     } else if (managed) {
-      const { network, security } = req.body;
+      const { network, security } = fallback ? { network: 'tcp', security: 'tls' } : req.body;
       if (!['tcp', 'ws', 'xhttp'].includes(network) || !['tls', 'none'].includes(security) ||
           (protocol === 'trojan' && security !== 'tls')) return bad(res, 'Invalid outbound settings');
       const send = remove => nodesLib.request(node, 'POST', '/action/profile', {
@@ -4497,8 +4498,21 @@ async function applyNodeOutbound(req, res, cleanup) {
   if (!activePeer) {
     check = await probe.testOutbound(xray.outboundConfig(candidate),
       isWireGuard ? null : { address: host, port: candidate.port }, inb);
-    if (!check.ok) return bad(res, isWireGuard && !check.stage
-      ? 'WireGuard test failed. Check UDP access to port ' + candidate.port : check.error || 'Outbound test failed');
+    // Only switch transports after an exit failure. A client-side TLS
+    // problem or a failed local Xray startup cannot be fixed by changing exits.
+    if (!check.ok && automatic && isWireGuard && check.stage === 'exit') {
+      if (cleanup.remote) {
+        const removed = await cleanup.remote().catch(() => null);
+        if (!removed?.data?.ok) return bad(res, 'Could not clean up the temporary WireGuard listener. Route unchanged.');
+        cleanup.remote = null;
+      }
+      if (nodesLib.byId(node.id) !== node || node.host !== host ||
+          (inb && !d.inbounds.includes(inb))) {
+        return bad(res, 'Server or inbound changed during test. Refresh and retry.', 409);
+      }
+      return applyNodeOutbound(req, res, cleanup, true);
+    }
+    if (!check.ok) return bad(res, check.error || 'Outbound test failed');
   }
   if (nodesLib.byId(node.id) !== node || node.host !== host || (inb && !d.inbounds.includes(inb)) ||
       (reuse && !d.outbounds.includes(reuse))) return bad(res, 'Server or inbound changed during test. Refresh and retry.', 409);

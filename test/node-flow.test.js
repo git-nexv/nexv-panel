@@ -66,6 +66,7 @@ test('Servers: panel → TLS agent → Xray probe → routed VLESS/XHTTP/TLS cli
   let originStatus = 200;
   const origin = http.createServer((req, res) => {
     res.writeHead(originStatus);
+    originStatus = 200;
     res.end(marker);
   }).listen(0, host);
   await once(origin, 'listening');
@@ -113,7 +114,7 @@ test('Servers: panel → TLS agent → Xray probe → routed VLESS/XHTTP/TLS cli
   Object.assign(db.data, { nodes: [node], clients: [{ id: 'test', email: 'test', uuid, inboundIds: ['entry'] }],
     inbounds: [inbound], outbounds: [], routing: [] });
   const originPort = origin.address().port;
-  const choices = [{ autoProtocol: 'shadowsocks' }, { autoProtocol: 'wireguard' }];
+  const choices = [{ autoProtocol: 'auto' }, { autoProtocol: 'shadowsocks' }, { autoProtocol: 'wireguard' }];
   for (const autoProtocol of ['vless', 'vmess', 'trojan']) {
     for (const network of ['tcp', 'ws', 'xhttp']) {
       for (const security of autoProtocol === 'trojan' ? ['tls'] : ['tls', 'none']) {
@@ -141,9 +142,12 @@ test('Servers: panel → TLS agent → Xray probe → routed VLESS/XHTTP/TLS cli
         write('existing.json', { inbounds: [listener], outbounds: [{ protocol: 'freedom' }] });
         await start(s, wrapper, ['run', '-c', file('existing.json')], listener.port);
       }
+      // Reject the first real tunnel request, then accept the fallback.
+      if (choice.autoProtocol === 'auto') originStatus = 403;
       const res = { statusCode: 200, status(v) { this.statusCode = v; return this; }, json(v) { this.body = v; } };
       await handler({ params: { id: node.id }, body: { ...choice, inboundId: inbound.id } }, res, e => { throw e; });
       assert.equal(res.statusCode, 200, res.body.error);
+      if (choice.autoProtocol === 'auto') assert.equal(res.body.outbound.protocol, 'vless');
       assert.equal(res.body.check.inboundTested, true);
       const config = JSON.parse(fs.readFileSync(file('panel.json')));
       const rule = config.routing.rules.find(r => r.inboundTag?.includes(inbound.tag));

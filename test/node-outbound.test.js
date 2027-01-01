@@ -275,3 +275,33 @@ test('HTTP proxy TLS uses HTTP/1.1 by default and respects explicit ALPN', () =>
   assert.deepEqual(alpn({ alpn: ['h2'] }), ['h2']);
   assert.equal(alpn({ protocol: 'vless' }), undefined);
 });
+
+test('automatic setup leaves the route unchanged if both exits fail', async t => {
+  const credential = require('node:crypto').randomUUID();
+  const certificate = require('node:child_process').execFileSync('openssl', ['req', '-x509', '-newkey',
+    'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-nodes', '-keyout', '/dev/null',
+    '-subj', '/CN=nexv-node.internal'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  const calls = [];
+  t.mock.method(nodes, 'request', async (_, method, path, { body }) => {
+    calls.push([path, !!body.remove]);
+    return { data: { ok: true, port: 34567, credential, path: '/' + 'b'.repeat(32), certificate, created: true } };
+  });
+  const previous = structuredClone(db.data.routing);
+  probe.testOutbound.mock.mockImplementation(async () => ({ ok: false, stage: 'exit' }));
+  assert.equal((await submit({ autoProtocol: 'auto', inboundId: 'in' })).statusCode, 400);
+  assert.deepEqual(calls, [
+    ['/action/wireguard', false], ['/action/wireguard', true],
+    ['/action/profile', false], ['/action/profile', true]
+  ]);
+  assert.equal(xray.apply.mock.callCount(), 0);
+  assert.deepEqual(db.data.routing, previous);
+  assert.equal(db.data.outbounds.length, 0);
+});
+
+test('automatic setup stops on an inbound error and preserves existing listeners', async t => {
+  t.mock.method(nodes, 'request', async () => ({ data: { ok: true, port: 54321, created: false } }));
+  probe.testOutbound.mock.mockImplementation(async () => ({ ok: false, stage: 'inbound' }));
+  assert.equal((await submit({ autoProtocol: 'auto', inboundId: 'in' })).statusCode, 400);
+  assert.equal(nodes.request.mock.callCount(), 1);
+  assert.equal(xray.apply.mock.callCount(), 0);
+});
