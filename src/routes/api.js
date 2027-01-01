@@ -21,6 +21,7 @@ const sitekind = require('../sitekind');
 const parselink = require('../parselink');
 const resellers = require('../reseller');
 const probe = require('../probe');
+const tunnel = require('../tunnel');
 const botai = require('../botai');
 const system = require('../system');
 const membership = require('../membership');
@@ -3763,6 +3764,135 @@ router.post('/outbounds/:id/toggle', async (req, res) => {
   db.saveNow();
   await xray.apply();
   res.json(out);
+});
+
+/* -------------------------------- tunnels ------------------------------- */
+/* this server to one abroad, through disguised doors; see src/tunnel.js */
+
+function tunnelById(id) { return (db.data.tunnels || []).find((t) => t.id === id); }
+
+function tunnelReply(t) {
+  return Object.assign(tunnel.view(t), { command: tunnel.installCommand(t) });
+}
+
+/** Save, apply, and put things back if Xray refuses the result. */
+async function applyTunnels(before) {
+  db.saveNow();
+  const applied = await xray.apply();
+  if (applied && applied.ok === false) {
+    db.data.tunnels = before;
+    db.saveNow();
+    await xray.apply();
+    return applied.error || 'Xray refused the new config';
+  }
+  return null;
+}
+
+router.get('/tunnels', leaderOnly, (req, res) => {
+  res.json({
+    tunnels: (db.data.tunnels || []).map((t) => tunnel.view(t)),
+    sniChoices: tunnel.SNI_CHOICES,
+    defaultPorts: tunnel.DEFAULT_PORTS,
+    inbounds: db.data.inbounds.map((i) => ({ id: i.id, remark: i.remark || i.tag, protocol: i.protocol, port: i.port }))
+  });
+});
+
+router.post('/tunnels', leaderOnly, async (req, res) => {
+  let t;
+  try { t = tunnel.normalize(req.body || {}, null); } catch (err) { return bad(res, err.message); }
+  const before = (db.data.tunnels || []).slice();
+  db.data.tunnels = [...before, t];
+  const problem = await applyTunnels(before);
+  if (problem) return bad(res, problem);
+  logEvent('tunnel', `added tunnel ${t.name} to ${t.host}`);
+  res.json(tunnelReply(t));
+});
+
+router.put('/tunnels/:id', leaderOnly, async (req, res) => {
+  const old = tunnelById(req.params.id);
+  if (!old) return bad(res, 'tunnel not found', 404);
+  let t;
+  try { t = tunnel.normalize(req.body || {}, old); } catch (err) { return bad(res, err.message); }
+  const before = db.data.tunnels.slice();
+  db.data.tunnels = before.map((x) => (x.id === old.id ? t : x));
+  const problem = await applyTunnels(before);
+  if (problem) return bad(res, problem);
+  logEvent('tunnel', `updated tunnel ${t.name}`);
+  res.json(tunnelReply(t));
+});
+
+router.delete('/tunnels/:id', leaderOnly, async (req, res) => {
+  const t = tunnelById(req.params.id);
+  if (!t) return bad(res, 'tunnel not found', 404);
+  const before = db.data.tunnels.slice();
+  db.data.tunnels = before.filter((x) => x.id !== t.id);
+  const problem = await applyTunnels(before);
+  if (problem) return bad(res, problem);
+  logEvent('tunnel', `deleted tunnel ${t.name}`);
+  res.json({ ok: true });
+});
+
+const tunnelJobs = new Map();   // id -> { at, state, error, tunnelId }
+
+/* a download and a restart on the far server: minutes, so the page asks how it is going */
+router.post('/tunnels/:id/install', leaderOnly, (req, res) => {
+  const t = tunnelById(req.params.id);
+  if (!t) return bad(res, 'tunnel not found', 404);
+  const { port, user, password } = req.body || {};
+  const id = db.id();
+  const job = { at: Date.now(), state: 'running', error: '' };
+  tunnelJobs.set(id, job);
+  for (const [key, old] of tunnelJobs) if (Date.now() - old.at > 3600000) tunnelJobs.delete(key);
+  tunnel.installOverSsh(t, { port, user, password })
+    .then(() => {
+      t.installedAt = Date.now();
+      db.saveNow();
+      job.state = 'done';
+      logEvent('tunnel', `installed the far end of ${t.name} on ${t.host} over SSH`);
+    })
+    .catch((err) => {
+      job.state = 'failed';
+      job.error = err.message;
+      logEvent('tunnel', `installing the far end of ${t.name} on ${t.host} failed: ${err.message}`);
+    });
+  // the password goes no further than the line above
+  if (req.body) delete req.body.password;
+  res.json({ job: id });
+});
+
+router.get('/tunnels/jobs/:job', leaderOnly, (req, res) => {
+  const job = tunnelJobs.get(req.params.job);
+  if (!job) return bad(res, 'not found', 404);
+  res.json({ state: job.state, error: job.error, seconds: Math.round((Date.now() - job.at) / 1000) });
+});
+
+/* every door at once, so the page can say which of them the censor has closed */
+router.post('/tunnels/:id/test', leaderOnly, async (req, res) => {
+  const t = tunnelById(req.params.id);
+  if (!t) return bad(res, 'tunnel not found', 404);
+  const results = {};
+  /* UDP cannot be knocked on first the way TCP can, so a dead Hysteria2 door
+     would sit through every test site in turn; past this it counts as shut */
+  const limit = 14000;
+  await Promise.all(t.kinds.map(async (kind) => {
+    const peer = kind === 'hy2' ? null : { address: t.host, port: t.ports[kind] };
+    let timer;
+    const late = new Promise((resolve) => {
+      timer = setTimeout(() => resolve({ ok: false, error: 'no answer in time - the port may be closed or filtered' }), limit);
+    });
+    try {
+      results[kind] = await Promise.race([probe.testOutbound(tunnel.outboundFor(t, kind, 'probe-out'), peer), late]);
+    } catch (err) { results[kind] = { ok: false, error: err.message }; } finally { clearTimeout(timer); }
+  }));
+  if (Object.values(results).some((r) => r.ok) && !t.installedAt) { t.installedAt = Date.now(); db.saveNow(); }
+  res.json({ results });
+});
+
+router.get('/tunnels/:id', leaderOnly, (req, res) => {
+  const t = tunnelById(req.params.id);
+  if (!t) return bad(res, 'tunnel not found', 404);
+  res.set('Cache-Control', 'no-store');
+  res.json(tunnelReply(t));
 });
 
 /* -------------------------------- routing ------------------------------- */

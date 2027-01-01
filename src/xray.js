@@ -8,6 +8,7 @@ const path = require('path');
 const { execFile, execFileSync } = require('child_process');
 const db = require('./db');
 const ssKeys = require('./ss-keys');
+const tunnel = require('./tunnel');
 const certs = require('./certs');
 const online = require('./online');
 const membership = require('./membership');
@@ -1142,6 +1143,19 @@ function buildConfig() {
   }
   if (d.settings.blockTorrent) {
     rules.push({ type: 'field', protocol: ['bittorrent'], outboundTag: 'blocked' });
+  }
+  /* tunnels to a server abroad: after the admin's own rules, so a rule that
+     keeps Iranian sites direct still wins, and before the default outbound */
+  const tunnels = tunnel.contribute(d, live);
+  if (tunnels.outbounds.length) {
+    outbounds.push(...tunnels.outbounds);
+    rules.push(...tunnels.rules);
+    failover.balancers.push(...tunnels.balancers);
+    if (failover.observatory) {
+      failover.observatory.subjectSelector = [...new Set([...failover.observatory.subjectSelector, ...tunnels.subjects])];
+    } else {
+      failover.observatory = { subjectSelector: tunnels.subjects, probeUrl: tunnel.PROBE_URL, probeInterval: FAILOVER_INTERVAL, enableConcurrency: true };
+    }
   }
 
   return {

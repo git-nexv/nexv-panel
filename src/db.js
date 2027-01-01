@@ -33,6 +33,7 @@ const DEFAULTS = () => ({
   clients: [],      // per-inbound clients
   outbounds: [],    // xray outbounds beyond the built-in direct/blocked pair
   routing: [],      // routing rules, evaluated in order
+  tunnels: [],      // tunnels to a server abroad (src/tunnel.js)
   sessions: [],
   traffic: [],      // { clientId, up, down, at }
   logs: []

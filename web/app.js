@@ -447,6 +447,7 @@ const ICONS = {
   up: '<path d="m12 7 6 6-1.4 1.4L12 9.8l-4.6 4.6L6 13l6-6Z"/>',
   more: '<path d="M12 8a2 2 0 1 1 2-2 2 2 0 0 1-2 2Zm0 6a2 2 0 1 1 2-2 2 2 0 0 1-2 2Zm0 6a2 2 0 1 1 2-2 2 2 0 0 1-2 2Z"/>',
   download: '<path d="M11 3h2v9.2l3.3-3.3 1.4 1.4L12 16l-5.7-5.7 1.4-1.4L11 12.2V3ZM5 19h14v2H5v-2Z"/>',
+  tunnel: '<path d="M12 4C7 4 3 8 3 13v7h4v-7a5 5 0 0 1 10 0v7h4v-7c0-5-4-9-9-9Zm0 6a3 3 0 0 0-3 3v7h6v-7a3 3 0 0 0-3-3Z"/>',
   server: '<path d="M4 4h16a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Zm1 2v3h14V6H5Zm-1 7h16a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1Zm1 2v3h14v-3H5Zm2-7.5h2v1H7v-1Zm0 9h2v1H7v-1Z"/>',
   sparkle: '<path d="M12 2.5 13.6 8 19 9.6 13.6 11.2 12 16.6 10.4 11.2 5 9.6 10.4 8 12 2.5ZM18.5 14l.8 2.7 2.7.8-2.7.8-.8 2.7-.8-2.7-2.7-.8 2.7-.8.8-2.7Z"/>',
   upload: '<path d="M11 21h2v-9.2l3.3 3.3 1.4-1.4L12 8l-5.7 5.7 1.4 1.4L11 11.8V21ZM5 3h14v2H5V3Z"/>',
@@ -563,6 +564,7 @@ const PAGES = [
   { id: 'clients', label: 'Clients', icon: 'clients' },
   { id: 'outbounds', label: 'Outbounds', icon: 'outbounds' },
   { id: 'nodes', label: 'Servers', icon: 'server' },
+  { id: 'tunnel', label: 'Tunnel', icon: 'tunnel' },
   { id: 'routing', label: 'Routing', icon: 'routing' },
   { id: 'bot', label: 'Bot', icon: 'bot' },
   { id: 'admins', label: 'Admins', icon: 'admins' },
@@ -599,6 +601,7 @@ function render() {
     clients: renderClients,
     outbounds: renderOutbounds,
     nodes: renderNodes,
+    tunnel: renderTunnels,
     routing: renderRouting,
     settings: renderSettings,
     bot: renderBot,
@@ -5944,6 +5947,245 @@ async function renderOutbounds(view) {
  * or "run one line on the server and paste the code it prints".
  */
 /** The Servers page: every node, its figures, its keys and its SSH login. */
+/* -------------------------------- tunnels -------------------------------- */
+
+/*
+ * A tunnel from this server to one abroad. The far server gets one small
+ * disguised Xray (a pasted command, or installed here over SSH) and this page
+ * shows which of its three doors still gets through.
+ */
+const TUNNEL_KINDS = [
+  { id: 'xhttp', label: 'REALITY + XHTTP', note: 'Looks like an ordinary HTTPS visit to the disguise site. The hardest to tell apart.', net: 'TCP' },
+  { id: 'hy2', label: 'Hysteria2 + Salamander', note: 'Scrambled QUIC over UDP. Fast on a weak or lossy line.', net: 'UDP' },
+  { id: 'vision', label: 'REALITY + TCP', note: 'The classic REALITY, as a spare door.', net: 'TCP' }
+];
+const tunnelHealth = new Map();   // tunnel id -> { at, results }
+
+async function renderTunnels(view) {
+  view.append(pageHead('Connect this server to a server abroad through disguised doors, then send your inbounds out through it.', [
+    el('button', { class: 'btn primary', html: `${icon('plus')} ${t('New tunnel')}`, onclick: () => tunnelDialog(null, data, paint) })
+  ]));
+  const how = el('section', { class: 'card tunnel-how' }, [
+    el('strong', { text: 'How it works' }),
+    el('ol', {}, [
+      el('li', { text: 'Make a tunnel with the foreign server\'s IP.' }),
+      el('li', { text: 'Install its far end: over SSH from here, or paste one command on the foreign server as root. No panel goes there.' }),
+      el('li', { text: 'Press Test. Every door that answers is used; if one gets blocked, traffic moves to another by itself within a minute.' })
+    ]),
+    el('div', { class: 'hint', text: 'When the country is cut off completely and only a whitelist is reachable, no protocol gets out; these doors are for filtering, not for a full shutdown.' })
+  ]);
+  const list = el('div', { class: 'tunnel-list' }, [el('div', { class: 'skeleton', style: 'height:96px' })]);
+  view.append(list, how);
+  let data;
+  async function paint() {
+    try { data = await api.get('/tunnels'); } catch (err) {
+      list.innerHTML = '';
+      list.append(el('div', { class: 'card faint', text: err.message }));
+      return;
+    }
+    list.innerHTML = '';
+    if (!data.tunnels.length) {
+      list.append(el('div', { class: 'card empty' }, [
+        el('div', { text: 'No tunnel yet.' }),
+        el('button', { class: 'btn primary', style: 'margin-top:14px', html: `${icon('plus')} ${t('New tunnel')}`, onclick: () => tunnelDialog(null, data, paint) })
+      ]));
+    }
+    for (const tun of data.tunnels) list.append(tunnelCard(tun, data, paint));
+    hydrateIcons(list);
+  }
+  await paint();
+}
+
+function tunnelCard(tun, data, refresh) {
+  const card = el('section', { class: `card tunnel ${tun.enable ? '' : 'off'}` });
+  const health = tunnelHealth.get(tun.id);
+  const anyUp = health && Object.values(health.results).some((r) => r.ok);
+  const state = !tun.enable ? ['', 'Off'] : !health ? (tun.installedAt ? ['', 'Not tested'] : ['warn', 'Far end not installed']) : anyUp ? ['ok', 'Connected'] : ['danger', 'Not getting through'];
+  const toggle = el('input', { type: 'checkbox', checked: tun.enable });
+  toggle.addEventListener('change', async () => {
+    try { await api.put(`/tunnels/${tun.id}`, { enable: toggle.checked }); toast(toggle.checked ? 'Tunnel on' : 'Tunnel off'); refresh(); } catch (err) { toggle.checked = !toggle.checked; toast(err.message, 'err'); }
+  });
+  card.append(el('div', { class: 'tunnel-top' }, [
+    el('span', { class: `live-dot ${state[0] === 'ok' ? 'on' : ''}` }),
+    el('div', { class: 'tunnel-id' }, [
+      el('strong', { class: 'user-text', text: tun.name }),
+      el('span', { class: 'faint mono', dir: 'ltr', text: `${tun.host} · ${tun.sni}` })
+    ]),
+    el('span', { class: `chip ${state[0]}`, html: `<i></i>${t(state[1])}` }),
+    el('label', { class: 'switch', title: t('On') }, [toggle, el('span', { class: 'track' })])
+  ]));
+
+  const doors = el('div', { class: 'tunnel-doors' });
+  for (const kind of TUNNEL_KINDS.filter((k) => tun.kinds.includes(k.id))) {
+    const r = health && health.results[kind.id];
+    doors.append(el('div', { class: `tunnel-door ${r ? (r.ok ? 'ok' : 'bad') : ''}` }, [
+      el('div', { class: 'tunnel-door-name' }, [el('b', { dir: 'ltr', text: kind.label }), el('span', { class: 'faint mono', dir: 'ltr', text: `${kind.net} ${tun.ports[kind.id]}` })]),
+      el('div', { class: 'tunnel-door-state', dir: r && r.ok ? 'ltr' : null, text: r ? (r.ok ? `${r.ms} ms` : (r.error || t('No answer'))) : '—' })
+    ]));
+  }
+  card.append(doors);
+
+  const routed = tun.all ? t('All inbounds go out through this tunnel')
+    : tun.inboundIds.length ? `${t('Through this tunnel')}: ${tun.inboundIds.map((id) => (data.inbounds.find((i) => i.id === id) || {}).remark).filter(Boolean).join('، ')}`
+      : t('No inbound goes through it yet - edit it and choose some');
+  card.append(el('div', { class: 'faint tunnel-routed', text: routed }));
+
+  const test = el('button', { class: 'btn', html: `${icon('sparkle')} ${t('Test')}` });
+  test.onclick = async () => {
+    test.disabled = true;
+    test.lastChild.textContent = ` ${t('Testing…')}`;
+    try {
+      const out = await api.post(`/tunnels/${tun.id}/test`, {});
+      tunnelHealth.set(tun.id, { at: Date.now(), results: out.results });
+    } catch (err) { toast(err.message, 'err'); }
+    refresh();
+  };
+  card.append(el('div', { class: 'tunnel-actions' }, [
+    el('button', { class: `btn ${tun.installedAt ? 'ghost' : 'primary'}`, html: `${icon('server')} ${t('Set up the foreign server')}`, onclick: () => tunnelSetupDialog(tun, refresh) }),
+    test,
+    popupMenu([
+      { label: 'Edit', onClick: () => tunnelDialog(tun, data, refresh) },
+      'sep',
+      { label: 'Delete', danger: true, onClick: () => confirmDialog(t('Delete this tunnel? Inbounds that went through it go out directly again. The far server keeps running until you remove it there.'), async () => {
+        try { await api.del(`/tunnels/${tun.id}`); tunnelHealth.delete(tun.id); toast('Deleted'); refresh(); } catch (err) { toast(err.message, 'err'); }
+      }) }
+    ], { class: 'btn icon ghost', html: icon('menu'), title: 'More actions' })
+  ]));
+  return card;
+}
+
+function tunnelDialog(tun, data, refresh) {
+  const form = el('div', { class: 'form-grid' });
+  const name = formField(form, 'Name', el('input', { value: tun ? tun.name : '', placeholder: t('for example Germany') }));
+  const host = formField(form, 'Foreign server IP', el('input', { value: tun ? tun.host : '', placeholder: '203.0.113.7', dir: 'ltr', autocomplete: 'off' }));
+  const sniList = data.sniChoices.includes(tun?.sni || data.sniChoices[0]) ? data.sniChoices : [...data.sniChoices, tun.sni];
+  const sni = formField(form, 'Disguise site', selectOf([...sniList.map((s) => ({ value: s, label: s })), { value: '', label: t('Another site…') }], tun ? tun.sni : data.sniChoices[0]), {
+    full: true, hint: 'To a censor the tunnel looks like a visit to this site. Pick one that is open in Iran.'
+  });
+  const custom = el('input', { placeholder: 'www.example.com', dir: 'ltr', hidden: true });
+  sni.parentNode.insertBefore(custom, sni.nextSibling);
+  sni.addEventListener('change', () => { custom.hidden = sni.value !== ''; });
+
+  const ports = {};
+  const kinds = {};
+  const doorBox = el('div', { class: 'field full tunnel-pick' }, [el('label', { text: t('Doors') })]);
+  for (const kind of TUNNEL_KINDS) {
+    const on = el('input', { type: 'checkbox', checked: tun ? tun.kinds.includes(kind.id) : true });
+    kinds[kind.id] = on;
+    ports[kind.id] = el('input', { type: 'number', dir: 'ltr', class: 'tunnel-port', value: tun ? tun.ports[kind.id] : data.defaultPorts[kind.id], title: `${kind.net} ${t('port')}` });
+    doorBox.append(el('div', { class: 'tunnel-pick-row' }, [
+      el('label', { class: 'switch' }, [on, el('span', { class: 'track' }), el('span', {}, [el('b', { dir: 'ltr', text: kind.label }), el('div', { class: 'hint', text: kind.note })])]),
+      el('span', { class: 'faint', dir: 'ltr', text: kind.net }), ports[kind.id]
+    ]));
+  }
+  form.append(doorBox);
+
+  const all = el('input', { type: 'checkbox', checked: tun ? tun.all : true });
+  const pickBox = el('div', { class: 'tunnel-inbounds' });
+  const picks = {};
+  for (const inb of data.inbounds) {
+    const on = el('input', { type: 'checkbox', checked: tun ? tun.inboundIds.includes(inb.id) : false });
+    picks[inb.id] = on;
+    pickBox.append(el('label', { class: 'switch' }, [on, el('span', { class: 'track' }), el('span', { dir: 'auto', text: `${inb.remark} · ${inb.protocol}:${inb.port}` })]));
+  }
+  const sync = () => { pickBox.hidden = all.checked; };
+  all.addEventListener('change', sync);
+  sync();
+  form.append(el('div', { class: 'field full tunnel-pick' }, [
+    el('label', { text: t('Which inbounds go out through it') }),
+    el('label', { class: 'switch' }, [all, el('span', { class: 'track' }), el('span', { text: t('All inbounds') })]),
+    pickBox
+  ]));
+
+  modal({
+    title: tun ? 'Edit tunnel' : 'New tunnel',
+    subtitle: tun ? null : 'After saving you get the command for the foreign server.',
+    body: form,
+    width: 620,
+    actions: [{
+      label: t('Save'), kind: 'primary',
+      onClick: async (close) => {
+        const body = {
+          name: name.value.trim(), host: host.value.trim(), sni: sni.value || custom.value.trim(),
+          kinds: TUNNEL_KINDS.map((k) => k.id).filter((id) => kinds[id].checked),
+          ports: Object.fromEntries(Object.entries(ports).map(([k, v]) => [k, Number(v.value)])),
+          all: all.checked, inboundIds: Object.keys(picks).filter((id) => picks[id].checked)
+        };
+        try {
+          const saved = tun ? await api.put(`/tunnels/${tun.id}`, body) : await api.post('/tunnels', body);
+          close();
+          tunnelHealth.delete(saved.id);
+          refresh();
+          if (!tun || !saved.installedAt) {
+            toast(tun ? 'Saved - the foreign server needs the new setup' : 'Tunnel made - now set up the foreign server');
+            tunnelSetupDialog(saved, refresh);
+          } else toast('Saved');
+        } catch (err) { toast(err.message, 'err'); }
+      }
+    }]
+  });
+}
+
+async function tunnelSetupDialog(tun, refresh) {
+  let full;
+  try { full = await api.get(`/tunnels/${tun.id}`); } catch (err) { return toast(err.message, 'err'); }
+  const { wrap, panels } = tabbed([t('Automatic (SSH)'), t('With a command')]);
+  const [sshPanel, cmdPanel] = Object.values(panels);
+
+  formField(sshPanel, 'Server address', el('input', { value: full.host, dir: 'ltr', disabled: true }));
+  const sshPort = formField(sshPanel, 'SSH port', el('input', { type: 'number', value: 22, dir: 'ltr' }));
+  const user = formField(sshPanel, 'Username', el('input', { value: 'root', dir: 'ltr', autocomplete: 'off' }));
+  const pass = formField(sshPanel, 'Password', el('input', { type: 'password', dir: 'ltr', autocomplete: 'new-password' }), {
+    hint: 'Used once to install, then forgotten - it is not saved anywhere.'
+  });
+  const note = el('div', { class: 'hint', style: 'grid-column:1/-1' });
+  const go = el('button', {
+    class: 'btn primary', style: 'grid-column:1/-1', text: t('Install on the foreign server'),
+    onclick: async () => {
+      if (!pass.value) return toast(t('Fill in the password'), 'err');
+      go.disabled = true;
+      note.textContent = t('Connecting…');
+      let job;
+      try {
+        job = (await api.post(`/tunnels/${tun.id}/install`, { port: Number(sshPort.value) || 22, user: user.value.trim() || 'root', password: pass.value })).job;
+      } catch (err) { go.disabled = false; note.textContent = err.message; return; }
+      pass.value = '';
+      const tick = async () => {
+        let st;
+        try { st = await api.get(`/tunnels/jobs/${job}`); } catch (err) { st = { state: 'failed', error: err.message }; }
+        if (st.state === 'running') {
+          note.textContent = `${t('Installing on the server…')} ${st.seconds || 0}s`;
+          return setTimeout(tick, 2000);
+        }
+        go.disabled = false;
+        if (st.state === 'done') {
+          note.textContent = t('Installed. Testing the doors…');
+          try { tunnelHealth.set(tun.id, { at: Date.now(), results: (await api.post(`/tunnels/${tun.id}/test`, {})).results }); } catch (_) { /* shown on the card */ }
+          close();
+          toast('The foreign server is ready');
+          refresh();
+          return;
+        }
+        note.textContent = st.error || t('It did not work');
+      };
+      tick();
+    }
+  });
+  sshPanel.append(note, go);
+
+  const cmd = el('textarea', { class: 'mono tunnel-cmd', dir: 'ltr', readonly: true, rows: 5 });
+  cmd.value = full.command;
+  cmdPanel.append(
+    el('div', { class: 'field full' }, [
+      el('label', { text: t('Run this on the foreign server as root') }),
+      cmd,
+      el('div', { class: 'hint', text: 'It downloads Xray from GitHub into a folder of its own, opens the ports and starts the nexv-tunnel service. Anything else on that server is left alone. When it prints NEXV_TUNNEL_OK, come back and press Test.' })
+    ]),
+    el('button', { class: 'btn primary', style: 'grid-column:1/-1', html: `${icon('copy')} ${t('Copy the command')}`, onclick: () => copy(full.command) })
+  );
+  const { close } = modal({ title: 'Set up the foreign server', subtitle: `${full.name} · ${full.host}`, body: wrap, width: 620 });
+}
+
 async function renderNodes(view) {
   const box = el('section', { class: 'card nodes-card' });
   view.append(box);
@@ -10493,7 +10735,7 @@ function paintUpdateChip(info) {
 /* --------------------------------- dock ---------------------------------- */
 
 /** The four pages that earn a permanent spot; the rest live under More. */
-const DOCK_PAGES = ['dashboard', 'inbounds', 'clients', 'settings'];
+const DOCK_PAGES = ['dashboard', 'inbounds', 'clients', 'tunnel', 'settings'];
 
 /** The pages this session may actually open. */
 function visiblePages() {
