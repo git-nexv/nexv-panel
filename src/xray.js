@@ -501,6 +501,28 @@ function outboundStream(out) {
   return s;
 }
 
+// Probe the installed binary once, including after an in-place Xray update.
+// A config test never starts listeners or contacts the sample address.
+let outboundFormat;
+function needsFlatSettings() {
+  let stat;
+  try { stat = fs.statSync(XRAY_BIN); } catch { return false; }
+  const key = `${stat.ino}:${stat.mtimeMs}:${stat.size}`;
+  if (outboundFormat?.key === key) return outboundFormat.flat;
+  const sample = { protocol: 'shadowsocks', settings: { servers: [{ address: '192.0.2.1', port: 1080, method: 'aes-256-gcm', password: 'probe' }] } };
+  let flat = false;
+  try {
+    execFileSync(XRAY_BIN, ['run', '-test', '-config', 'stdin:'], {
+      input: JSON.stringify({ outbounds: [sample] }), timeout: 3000, stdio: 'pipe'
+    });
+  } catch (err) {
+    if (!/migrated to flat/i.test(`${err.stdout} ${err.stderr}`)) return false;
+    flat = true;
+  }
+  outboundFormat = { key, flat };
+  return flat;
+}
+
 /** Render one stored outbound into the shape xray expects. */
 function outboundConfig(out) {
   const stream = () => {
@@ -559,21 +581,21 @@ function outboundConfig(out) {
         settings: { servers: [{ address: host, port, password: out.password || '' }] },
         streamSettings: stream()
       };
-    case 'shadowsocks':
+    case 'shadowsocks': {
+      const server = {
+        address: host,
+        port,
+        method: out.method || 'aes-256-gcm',
+        password: out.password || '',
+        uot: !!out.uot
+      };
       return {
         tag: out.tag,
         protocol: 'shadowsocks',
-        settings: {
-          servers: [{
-            address: host,
-            port,
-            method: out.method || 'aes-256-gcm',
-            password: out.password || '',
-            uot: !!out.uot
-          }]
-        },
+        settings: needsFlatSettings() ? server : { servers: [server] },
         streamSettings: stream()
       };
+    }
     case 'socks':
       return {
         tag: out.tag,
