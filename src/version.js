@@ -43,12 +43,13 @@ async function fetchLatest() {
   const stamp = Date.now();
   const version = await readVersion(`${REPO}/${BRANCH}/package.json?check=${stamp}`);
   // Custom repositories must never receive a version from a different source.
-  if (version || process.env.NEXV_REPO_RAW) return version;
+  if ((version && isNewer(current, version)) || process.env.NEXV_REPO_RAW) return version;
   const ref = encodeURIComponent(BRANCH);
-  return readVersion(
+  const alternate = await readVersion(
     `https://api.github.com/repos/git-nexv/nexv-panel/contents/package.json?ref=${ref}&check=${stamp}`,
     ['-H', 'Accept: application/vnd.github.raw+json']
   );
+  return alternate || version;
 }
 
 /**

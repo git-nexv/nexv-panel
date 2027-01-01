@@ -23,12 +23,12 @@ test('manual version checks distinguish failures from a verified version', async
   assert.equal(recovered.updateAvailable, false);
 });
 
-test('background checks use the same branch through GitHub API if raw fails', async t => {
+test('background checks use the same branch through GitHub API if raw is stale', async t => {
   const version = require('../src/version');
   const calls = [];
   t.mock.method(require('child_process'), 'execFile', (_, args, options, done) => {
     calls.push(args.at(-1));
-    if (calls.length === 1) return done(new Error('offline'));
+    if (calls.length === 1) return done(null, JSON.stringify({ version: version.current }));
     assert.ok(args.includes('Accept: application/vnd.github.raw+json'));
     done(null, '{"version":"999.0.1"}');
   });
