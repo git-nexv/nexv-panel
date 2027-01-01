@@ -28,6 +28,7 @@ const system = require('../system');
 const membership = require('../membership');
 const firewall = require('../firewall');
 const backup = require('../backup');
+const { prepareRestore, replaceHost } = require('../restore-address');
 const paygate = require('../paygate');
 const nowpay = require('../nowpay');
 const chainpay = require('../chainpay');
@@ -3549,9 +3550,10 @@ router.get('/clients/:id/qrcode', async (req, res) => {
 
 function subUrl(subId) {
   const s = db.settings;
-  const host = s.domain || s.serverIP || 'YOUR-SERVER';
-  const scheme = s.domain ? 'https' : 'http';
-  const port = s.domain && Number(s.subPort) === 443 ? '' : `:${s.subPort}`;
+  const domain = s.subDomain || s.domain;
+  const host = domain || s.serverIP || 'YOUR-SERVER';
+  const scheme = domain ? 'https' : 'http';
+  const port = domain && Number(s.subPort) === 443 ? '' : `:${s.subPort}`;
   const path = s.subPath.endsWith('/') ? s.subPath : `${s.subPath}/`;
   return `${scheme}://${host}${port}${path}${subId}`;
 }
@@ -4261,6 +4263,20 @@ router.put('/settings', async (req, res) => {
   const restartKeys = ['panelPort', 'panelCertFile', 'panelKeyFile', 'certFile', 'keyFile', 'httpRedirect',
     'panelListen', 'panelDomain'];
   const s = db.settings;
+  const previous = String(req.body.previousDomain || '').trim();
+  const destination = String(req.body.domain ?? s.domain ?? '').trim();
+  const valid = value => value.length <= 253 && value.split('.').every(part =>
+      /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(part));
+  if (req.body.subDomain !== undefined) {
+    const name = String(req.body.subDomain).trim().toLowerCase();
+    if (name && !valid(name)) return bad(res, 'Enter a subscription hostname without a scheme, port or path');
+    req.body.subDomain = name;
+  }
+  if (previous) {
+    if (!valid(previous) || !valid(destination)) return bad(res, 'Enter hostnames without a scheme, port or path');
+    req.body.domain = destination;
+  }
+  const original = previous ? { ...s } : null;
   let restartNeeded = false;
 
   if (req.body.webBasePath !== undefined) {
@@ -4299,9 +4315,24 @@ router.put('/settings', async (req, res) => {
     s.subAlert = next;
   }
   if (s.subPath && !s.subPath.startsWith('/')) s.subPath = `/${s.subPath}`;
+  if (previous) {
+    const rows = db.data.inbounds;
+    const migrated = JSON.parse(JSON.stringify(rows));
+    replaceHost(migrated, previous, destination);
+    db.data.inbounds = migrated;
+    try {
+      const result = await xray.apply();
+      if (!result.ok) throw new Error(result.error || 'Xray refused the new address');
+    } catch (err) {
+      db.data.inbounds = rows;
+      db.data.settings = original;
+      db.saveNow();
+      return bad(res, err.message);
+    }
+  }
   db.saveNow();
+  if (!previous) await xray.apply();
   const webBasePath = s.webBasePath || '';
-  await xray.apply();
   /*
    * A new panel port or subscription port is no use behind a closed firewall,
    * and the restart that follows would leave the admin locked out of the thing
@@ -4594,46 +4625,13 @@ router.post('/restore', async (req, res) => {
     d.server.password = keepServerPassword;
   }
 
-  /*
-   * The certificates that travelled with the file. They are written into the
-   * panel's own directory under fixed names - the backup never says where
-   * anything goes - and the restored settings are pointed at those copies,
-   * since the old server's paths may not exist on this one.
-   */
-  const certsBack = backup.restoreCerts(incoming);
+  const takeAddress = ['1', 'true', 'yes'].includes(String(req.query.takeAddress || ''));
+  const kept = takeAddress ? [] : prepareRestore(incoming, keepSettings);
+  // Never overwrite the files backing the destination's active TLS settings.
+  const certsBack = backup.restoreCerts(incoming, takeAddress ? {} : keepSettings);
+  d.settings = { ...incoming.settings, sessionSecret: keepSecret };
   for (const { key, path: where } of certsBack) d.settings[key] = where;
   delete d.files;
-
-  /*
-   * ...except the handful of settings that are not about the service at all,
-   * but about how you reach *this* machine.
-   *
-   * Restoring those is how a migration goes wrong. A backup off the old box
-   * carries its port and its secret path, and taking them moves the panel
-   * out from under the person doing the restore: the address in their bar
-   * 404s that same second, the port only changes on the next restart, and
-   * from the outside it looks as though the restore wiped the server. It is
-   * also a lock-out if the old port is taken here or the old TLS files do
-   * not exist on this box.
-   *
-   * So the way in stays this machine's, and everything that describes the
-   * service being moved - the domain, the subscription address, the bot, the
-   * plans, the clients - comes across. `?takeAddress=1` is the admin saying
-   * they want the old box's address too, in so many words.
-   */
-  const MACHINE_OWN = ['panelPort', 'webBasePath', 'panelListen', 'panelDomain',
-    'panelCertFile', 'panelKeyFile'];
-  const takeAddress = ['1', 'true', 'yes'].includes(String(req.query.takeAddress || ''));
-  const ourAddress = {};
-  for (const key of MACHINE_OWN) ourAddress[key] = keepSettings[key];
-
-  d.settings = Object.assign({}, incoming.settings || {},
-    takeAddress ? {} : ourAddress,
-    { sessionSecret: keepSecret });
-
-  const kept = takeAddress ? [] : MACHINE_OWN.filter(
-    (key) => String((incoming.settings || {})[key] ?? '') !== String(keepSettings[key] ?? '')
-  );
 
   d.users = (Array.isArray(incoming.users) && incoming.users.length) ? incoming.users : keepUsers;
   /*

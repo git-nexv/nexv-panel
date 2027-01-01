@@ -457,3 +457,5 @@ rules still apply. Clear the fields after testing. Saving guard settings
 replaces its nftables table, resetting temporary counters and bans.
 Use Settings → Firewall to allow individual ports if needed. The service must
 also be listening and the provider must allow the traffic.
+
+In Settings → General, Subscription domain overrides the hostname in subscription URLs. Configure DNS and TLS separately. Restore keeps the destination subscription endpoint when configured. Previous domain optionally migrates exact inbound host references.

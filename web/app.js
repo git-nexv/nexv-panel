@@ -7596,9 +7596,13 @@ async function renderSettings(view) {
   /* ---- General ---- */
   const general = el('div', { class: 'form-grid' });
   add(general, 'domain', 'Panel domain', s.domain, { hint: 'Used for share links and TLS' });
+  add(general, 'previousDomain', 'Previous domain (optional)', '', {
+    hint: 'Replace exact matches in inbound addresses, TLS SNI, Host and external proxies when saving. Leave blank to keep them.'
+  });
   add(general, 'webBasePath', 'Secret web path', s.webBasePath || '',
     { hint: 'For example /myPanel. Empty means no secret path. You will be moved to the new URL after saving.' });
   add(general, 'panelPort', 'Panel port', s.panelPort, { type: 'number', hint: 'Changing this needs a panel restart (nexv restart)' });
+  add(general, 'subDomain', 'Subscription domain', s.subDomain || '', { hint: 'Hostname only. Leave empty to use the panel domain.' });
   add(general, 'subPort', 'Subscription port', s.subPort, { type: 'number' });
   add(general, 'subPath', 'Subscription path', s.subPath);
 
@@ -7832,6 +7836,7 @@ async function renderSettings(view) {
     const oldPath = s.webBasePath || '';
     try {
       const result = await api.put('/settings', payload);
+      inputs.previousDomain.value = '';
       const newPath = result.webBasePath || '';
       if (newPath !== oldPath) {
         // the current page lives under the old path; send the admin to the new one
