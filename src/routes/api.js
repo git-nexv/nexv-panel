@@ -3433,9 +3433,6 @@ function listOf(value, fallback) {
   return fallback ?? [];
 }
 
-const NODE_EXIT_PROTOCOLS = ['shadowsocks', 'wireguard', 'vless'];
-const EXIT_ERROR = 'Choose Shadowsocks, WireGuard or VLESS.';
-
 function normalizeOutbound(body, existing) {
   return Object.assign({}, existing || {}, {
     tag: String(body.tag ?? existing?.tag ?? '').trim(),
@@ -3528,7 +3525,6 @@ router.post('/outbounds/import', (req, res) => {
   let parsed;
   try { parsed = parselink.parseShareLink(text); } catch (err) { return bad(res, err.message); }
 
-  if (!xray.OUTBOUND_PROTOCOLS.includes(parsed.protocol)) return bad(res, 'Unsupported outbound protocol');
   /* a tag from the link's own name, made safe and made unique */
   const base = (parsed.remark || `${parsed.protocol}-${parsed.address}`)
     .replace(/[^A-Za-z0-9_.-]+/g, '-')
@@ -3552,7 +3548,7 @@ router.post('/outbounds/test', async (req, res) => {
   const body = req.body || {};
   const stored = body.id ? (db.data.outbounds || []).find((o) => o.id === body.id) : null;
   const draft = stored || normalizeOutbound(body, null);
-  if (!stored && !xray.OUTBOUND_PROTOCOLS.includes(draft.protocol)) return bad(res, 'Unsupported outbound protocol');
+  if (!draft.protocol) return bad(res, 'nothing to test');
 
   if (draft.protocol === 'wireguard' && db.data.outbounds.some(o =>
     o.enable && o.protocol === 'wireguard' && o.wgPrivateKey === draft.wgPrivateKey)) {
@@ -3563,14 +3559,7 @@ router.post('/outbounds/test', async (req, res) => {
   const rendered = xray.outboundConfig(draft);
   if (!rendered) return bad(res, `the panel cannot build a ${draft.protocol} outbound`);
 
-  const routes = stored ? db.data.routing.filter(r => r.enable !== false && r.outboundTag === stored.tag) : [];
-  const entries = db.data.inbounds.filter(i => nodeRoute.canRoute(i) &&
-    routes.some(r => String(r.inboundTag || '').split(/[\s,]+/).includes(i.tag)));
-  const entry = entries.length === 1 ? entries[0] : null;
-  if (!(await probe.listenerReady(entry))) {
-    return res.json({ ok: false, error: 'The routed inbound is not accepting TCP connections on port ' + entry.port });
-  }
-  const result = await probe.testOutbound(rendered, { address: draft.address, port: draft.port }, entry);
+  const result = await probe.testOutbound(rendered, { address: draft.address, port: draft.port });
   if (result.ok) logEvent('outbound', `tested ${draft.tag}: ${result.ms} ms`);
   res.json(result);
 });
@@ -3709,66 +3698,47 @@ router.get('/routing', (req, res) => res.json({
   failover: db.settings.routingFailover !== false
 }));
 
-// A broad direct fallback must not hide a newly assigned inbound.
-// Preserve filtering rules and the relative order of unrelated entries.
-async function saveRoute(res, rule, index, action) {
-  const d = db.data;
-  if (rule.enable !== false) {
-    const problem = validateRule(rule);
-    if (problem) return bad(res, problem);
-    const out = d.outbounds.find(o => o.tag === rule.outboundTag);
-    if (out?.enable === false) return bad(res, 'Enable the selected outbound first.');
-    if (out && xray.outboundProblem(out)) return bad(res, xray.outboundProblem(out));
-  }
-  const previous = d.routing;
-  const next = previous.slice();
-  if (index < next.length) next.splice(index, 1);
-  const tags = r => String(r.inboundTag || '').split(/[\s,]+/).filter(Boolean);
-  const selected = tags(rule);
-  if (rule.enable !== false && selected.length && rule.outboundTag !== 'direct') {
-    for (const tag of selected) {
-      if (!d.inbounds.some(i => i.tag === tag && nodeRoute.canRoute(i))) {
-        return bad(res, 'Choose an enabled Xray inbound with remaining time and traffic.');
-      }
-    }
-    const earlier = next.slice(0, index).findIndex(r => r.enable !== false &&
-      r.outboundTag === 'direct' && !r.backupTags?.length &&
-      !['domain','ip','port','sourcePort','protocol','source','user'].some(k => r[k]) &&
-      (!tags(r).length ? !!r.network : tags(r).some(tag => selected.includes(tag))) &&
-      ['', 'tcp,udp', 'udp,tcp'].includes(String(r.network || '').replace(/\s/g, '')));
-    if (earlier >= 0) index = earlier;
-  }
-  next.splice(index, 0, rule);
-  d.routing = next;
-  let applied;
-  try {
-    db.saveNow();
-    applied = await xray.apply();
-  } catch (error) {
-    applied = { ok: false, error: error.message };
-  }
+router.post('/routing', async (req, res) => {
+  const rule = normalizeRule(req.body || {}, null);
+  const problem = validateRule(rule);
+  if (problem) return bad(res, problem);
+  rule.id = db.id();
+  rule.createdAt = Date.now();
+  db.data.routing.push(rule);
+  db.saveNow();
+
+  const applied = await xray.apply();
   if (!applied.ok) {
-    d.routing = previous;
+    db.data.routing = db.data.routing.filter((r) => r.id !== rule.id);
     db.saveNow();
     await xray.apply();
     return bad(res, applied.error);
   }
-  logEvent('routing', `${action} rule "${rule.name}" to ${rule.outboundTag}`);
+  logEvent('routing', `added rule "${rule.name}" to ${rule.outboundTag}`);
   res.json(rule);
-}
-
-router.post('/routing', async (req, res) => {
-  const rule = normalizeRule(req.body || {}, null);
-  rule.id = db.id();
-  rule.createdAt = Date.now();
-  return saveRoute(res, rule, db.data.routing.length, 'added');
 });
 
 router.put('/routing/:id', async (req, res) => {
-  const idx = db.data.routing.findIndex(r => r.id === req.params.id);
+  const d = db.data;
+  const idx = d.routing.findIndex((r) => r.id === req.params.id);
   if (idx < 0) return bad(res, 'rule not found', 404);
-  const updated = normalizeRule(req.body || {}, db.data.routing[idx]);
-  return saveRoute(res, updated, idx, 'updated');
+  const before = d.routing[idx];
+  const updated = normalizeRule(req.body || {}, before);
+  updated.id = before.id;
+  const problem = validateRule(updated);
+  if (problem) return bad(res, problem);
+
+  d.routing[idx] = updated;
+  db.saveNow();
+  const applied = await xray.apply();
+  if (!applied.ok) {
+    d.routing[idx] = before;
+    db.saveNow();
+    await xray.apply();
+    return bad(res, applied.error);
+  }
+  logEvent('routing', `updated rule "${updated.name}"`);
+  res.json(updated);
 });
 
 router.delete('/routing/:id', async (req, res) => {
@@ -3783,10 +3753,12 @@ router.delete('/routing/:id', async (req, res) => {
 });
 
 router.post('/routing/:id/toggle', async (req, res) => {
-  const idx = db.data.routing.findIndex(r => r.id === req.params.id);
-  if (idx < 0) return bad(res, 'rule not found', 404);
-  const rule = db.data.routing[idx];
-  return saveRoute(res, { ...rule, enable: rule.enable === false }, idx, 'toggled');
+  const rule = db.data.routing.find((r) => r.id === req.params.id);
+  if (!rule) return bad(res, 'rule not found', 404);
+  rule.enable = rule.enable === false;
+  db.saveNow();
+  await xray.apply();
+  res.json(rule);
 });
 
 /** Rules are evaluated top to bottom, so their order is part of the config. */
@@ -3796,17 +3768,10 @@ router.post('/routing/reorder', async (req, res) => {
   const d = db.data;
   const byId = new Map(d.routing.map((r) => [r.id, r]));
   const reordered = order.map((id) => byId.get(id)).filter(Boolean);
-  if (new Set(order).size !== order.length || reordered.length !== order.length || order.length !== d.routing.length) return bad(res, 'the list must contain every rule exactly once');
-  const previous = d.routing;
+  if (reordered.length !== d.routing.length) return bad(res, 'the list must contain every rule exactly once');
   d.routing = reordered;
   db.saveNow();
-  const applied = await xray.apply();
-  if (!applied.ok) {
-    d.routing = previous;
-    db.saveNow();
-    await xray.apply();
-    return bad(res, applied.error);
-  }
+  await xray.apply();
   res.json({ ok: true });
 });
 
@@ -4425,7 +4390,7 @@ function nextNodeTag(node) {
   return tag;
 }
 
-async function applyNodeOutbound(req, res, cleanup) {
+async function applyNodeOutbound(req, res, cleanup, fallback = false) {
   const d = db.data;
   const node = nodesLib.byId(req.params.id);
   if (!node) return bad(res, 'not found', 404);
@@ -4437,9 +4402,10 @@ async function applyNodeOutbound(req, res, cleanup) {
   }
   const custom = req.body?.custom;
   let draft;
-  const protocol = req.body?.autoProtocol;
-  const managed = protocol === 'vless';
-  if (protocol && (custom !== undefined || !NODE_EXIT_PROTOCOLS.includes(protocol))) {
+  const automatic = req.body?.autoProtocol === 'auto';
+  const protocol = automatic ? (fallback ? 'vless' : 'wireguard') : req.body?.autoProtocol;
+  const managed = ['vless', 'vmess', 'trojan'].includes(protocol);
+  if (protocol && (custom !== undefined || !managed && !['wireguard', 'shadowsocks'].includes(protocol))) {
     return bad(res, 'Invalid outbound settings');
   }
   let reuse;
@@ -4477,8 +4443,9 @@ async function applyNodeOutbound(req, res, cleanup) {
         return bad(res, 'The node did not answer the WireGuard setup request');
       }
     } else if (managed) {
-      const { network, security } = req.body;
-      if (!['tcp', 'ws', 'xhttp'].includes(network) || !['tls', 'none'].includes(security)) return bad(res, 'Invalid outbound settings');
+      const { network, security } = fallback ? { network: 'tcp', security: 'tls' } : req.body;
+      if (!['tcp', 'ws', 'xhttp'].includes(network) || !['tls', 'none'].includes(security) ||
+          (protocol === 'trojan' && security !== 'tls')) return bad(res, 'Invalid outbound settings');
       const refused = security === 'none' && xray.outboundProblem({ protocol, security, address: host });
       if (refused) return bad(res, refused);
       const send = remove => nodesLib.request(node, 'POST', '/action/profile', {
@@ -4497,7 +4464,7 @@ async function applyNodeOutbound(req, res, cleanup) {
         }
         if (data.created) cleanup.remote = () => send(data.credential);
         settings = { protocol, network, security, address: host, port: data.port, enable: true,
-          wsPath: data.path, uuid: data.credential };
+          wsPath: data.path, [protocol === 'trojan' ? 'password' : 'uuid']: data.credential };
         if (security === 'tls') {
           const cert = new crypto.X509Certificate(data.certificate);
           if (!cert.checkHost('nexv-node.internal')) return bad(res, 'Invalid node certificate');
@@ -4514,7 +4481,7 @@ async function applyNodeOutbound(req, res, cleanup) {
     if (settings.nodeCertificate) draft.nodeCertificate = settings.nodeCertificate;
     reuse = d.outbounds.find(o => nodeRoute.sameExit(o, draft));
   } else if (custom !== undefined) {
-    if (!custom || !['vless', 'shadowsocks'].includes(custom.protocol)
+    if (!custom || !['vless', 'vmess', 'trojan', 'shadowsocks', 'socks', 'http'].includes(custom.protocol)
         || !['tcp', 'ws', 'grpc', 'httpupgrade', 'xhttp', 'kcp'].includes(custom.network)
         || !['none', 'tls', 'reality'].includes(custom.security)
         || !Number.isInteger(custom.port)) return bad(res, 'Invalid outbound settings');
@@ -4528,7 +4495,6 @@ async function applyNodeOutbound(req, res, cleanup) {
   }
 
   const candidate = reuse || draft;
-  if (!NODE_EXIT_PROTOCOLS.includes(candidate.protocol)) return bad(res, EXIT_ERROR);
   const problem = validateOutbound(candidate, reuse?.id);
   if (problem) return bad(res, problem);
   const isWireGuard = candidate.protocol === 'wireguard';
@@ -4542,6 +4508,20 @@ async function applyNodeOutbound(req, res, cleanup) {
   if (!activePeer) {
     check = await probe.testOutbound(xray.outboundConfig(candidate),
       isWireGuard ? null : { address: host, port: candidate.port }, inb);
+    // Only switch transports after an exit failure. A client-side TLS
+    // problem or a failed local Xray startup cannot be fixed by changing exits.
+    if (!check.ok && automatic && isWireGuard && check.stage === 'exit') {
+      if (cleanup.remote) {
+        const removed = await cleanup.remote().catch(() => null);
+        if (!removed?.data?.ok) return bad(res, 'Could not clean up the temporary WireGuard listener. Route unchanged.');
+        cleanup.remote = null;
+      }
+      if (nodesLib.byId(node.id) !== node || node.host !== host ||
+          (inb && !d.inbounds.includes(inb))) {
+        return bad(res, 'Server or inbound changed during test. Refresh and retry.', 409);
+      }
+      return applyNodeOutbound(req, res, cleanup, true);
+    }
     if (!check.ok) return bad(res, check.error || 'Outbound test failed');
   }
   if (nodesLib.byId(node.id) !== node || node.host !== host || (inb && !d.inbounds.includes(inb)) ||

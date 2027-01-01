@@ -107,10 +107,10 @@ const FA = {
   'Enabled': 'فعال',
   'Disabled': 'غیرفعال',
   'Refused by Xray': 'رد شده توسط Xray',
-  'The installed Xray refuses VLESS without TLS or REALITY to a public server. Use TLS, or Shadowsocks/WireGuard.':
-    'Xray نصب‌شده VLESS بدون TLS یا REALITY را به سرور با آدرس عمومی قبول نمی‌کند. TLS را روشن کنید یا Shadowsocks/WireGuard بگذارید.',
-  'The installed Xray refuses Trojan without TLS or REALITY to a public server. Use TLS, or Shadowsocks/WireGuard.':
-    'Xray نصب‌شده Trojan بدون TLS یا REALITY را به سرور با آدرس عمومی قبول نمی‌کند. TLS را روشن کنید یا Shadowsocks/WireGuard بگذارید.',
+  'The installed Xray refuses VLESS without TLS or REALITY to a public server. Use TLS, or VMess/Shadowsocks/WireGuard.':
+    'Xray نصب‌شده VLESS بدون TLS یا REALITY را به سرور با آدرس عمومی قبول نمی‌کند. TLS را روشن کنید یا VMess/Shadowsocks/WireGuard بگذارید.',
+  'The installed Xray refuses Trojan without TLS or REALITY to a public server. Use TLS, or VMess/Shadowsocks/WireGuard.':
+    'Xray نصب‌شده Trojan بدون TLS یا REALITY را به سرور با آدرس عمومی قبول نمی‌کند. TLS را روشن کنید یا VMess/Shadowsocks/WireGuard بگذارید.',
   'No inbounds yet. Create one to start accepting connections.':
     'هنوز اینباندی نیست. یکی بسازید تا اتصال‌ها را بپذیرد.',
   'From this panel or from 3x-ui.': 'از همین پنل یا از 3x-ui.',
@@ -663,11 +663,6 @@ const FA = {
   'Automatic · WireGuard → VLESS TCP/TLS': 'خودکار · ابتدا WireGuard سپس VLESS TCP/TLS',
   'If the WireGuard exit test fails, the panel tests VLESS over TCP with TLS before saving.': 'اگر تست خروجی وایرگارد ناموفق باشد، پنل پیش از ذخیره، VLESS را با TCP و TLS تست می‌کند.',
   'Could not clean up the temporary WireGuard listener. Route unchanged.': 'پاک‌سازی اتصال موقت وایرگارد انجام نشد. مسیر تغییری نکرد.',
-  'Enable the selected outbound first.': 'ابتدا خروجی انتخاب‌شده را فعال کنید.',
-  'Pre-shared key (optional)': 'کلید از پیش مشترک (اختیاری)',
-  'Unsupported outbound protocol': 'پروتکل خروجی پشتیبانی نمی‌شود',
-  'Exit only': 'فقط خروجی',
-  'Choose Shadowsocks, WireGuard or VLESS.': 'شدوساکس، وایرگارد یا VLESS را انتخاب کنید.',
   'Agent response time': 'زمان پاسخ عامل مدیریت سرور',
   'Local inbound and exit verified': 'تست محلی اینباند و خروجی موفق بود',
   'Exit verified': 'تست خروجی موفق بود',
@@ -1979,7 +1974,6 @@ const HOW_DATED = {
 };
 
 const PATTERNS = [
-  [/^The routed inbound is not accepting TCP connections on port (\d+)$/, m => `اینباند متصل روی پورت ${m[1]} اتصال TCP را نمی‌پذیرد.`],
   [/^Cannot reach the node on TCP port (\d+)\. Check its listener and provider firewall\.$/, m => `اتصال به پورت TCP شماره ${m[1]} نود برقرار نشد. سرویس روی این پورت و فایروال دیتاسنتر را بررسی کنید.`],
   [/^Exit connectivity check failed\. (.+)$/, m => `تست خروجی ناموفق بود. ${m[1]}`],
   [/^WireGuard test failed\. Check UDP access to port (\d+)$/, m => `تست وایرگارد ناموفق بود. دسترسی UDP به پورت ${m[1]} را بررسی کنید.`],

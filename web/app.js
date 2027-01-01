@@ -5560,9 +5560,7 @@ function testKeyFor(out) {
           const skipped = (answer.tried || []).length;
           key.title = `${answer.ms} ms to ${answer.through}`
             + (skipped ? ` (${skipped} other test site${skipped > 1 ? 's' : ''} did not answer)` : '');
-          const scope = t(answer.inboundTested ? 'Local inbound and exit verified' : 'Exit only');
-          key.title = scope + ' · ' + key.title;
-          toast(`${out.tag} · ${scope} · ${answer.ms} ms`);
+          toast(`${out.tag}: ${answer.ms} ms`);
         } else {
           key.classList.add('bad-key');
           key.innerHTML = icon('refresh');
@@ -5621,7 +5619,6 @@ function importOutbound() {
 }
 
 async function renderOutbounds(view) {
-  await loadProtocols();
   view.append(el('div', { class: 'between', style: 'margin-bottom:16px' }, [
     el('div', { class: 'muted', text: 'Where traffic leaves the server. "direct" and "blocked" are always available.' }),
     el('div', { class: 'row' }, [
@@ -5633,6 +5630,7 @@ async function renderOutbounds(view) {
   wrap.innerHTML = '<div class="empty"><div class="skeleton" style="height:120px"></div></div>';
   view.append(wrap);
 
+  await loadProtocols();
   state.outbounds = await api.get('/outbounds');
   state.settings = await api.get('/settings');
 
@@ -5911,11 +5909,16 @@ function nodeOutboundDialog(n, data, refresh) {
     full: true,
     hint: 'Everyone who connects to the chosen inbound goes out to the internet from this server. Rules that sent that inbound elsewhere are switched off, not deleted.'
   });
-  const protocol = selectOf([
-    { value: 'shadowsocks', label: 'Shadowsocks' },
+  const protocols = [
+    { value: 'vless', label: 'VLESS' },
+    { value: 'vmess', label: 'VMess' },
+    { value: 'trojan', label: 'Trojan' },
     { value: 'wireguard', label: 'WireGuard' },
-    { value: 'vless', label: 'VLESS' }
-  ], 'shadowsocks');
+    { value: 'shadowsocks', label: 'Shadowsocks' }
+  ];
+  protocols.unshift({ value: 'auto', label: t('Automatic · WireGuard → VLESS TCP/TLS') });
+  if (n.hasOutbound) protocols.unshift({ value: '', label: n.outboundTag });
+  const protocol = selectOf(protocols, n.hasOutbound ? '' : 'auto');
   formField(form, 'Protocol', protocol, { full: true });
   const network = selectOf([
     { value: 'tcp', label: 'TCP' }, { value: 'ws', label: 'WebSocket' },
@@ -5925,14 +5928,24 @@ function nodeOutboundDialog(n, data, refresh) {
   formField(form, 'Stream', network);
   formField(form, 'Security', security);
   const warning = el('div', { class: 'field full hint', text: 'VLESS without TLS sends unencrypted traffic.' });
-  form.append(warning);
-  const managed = () => protocol.value === 'vless';
+  const autoNote = el('div', { class: 'field full hint',
+    text: 'If the WireGuard exit test fails, the panel tests VLESS over TCP with TLS before saving.' });
+  form.append(warning, autoNote);
+  const managed = () => ['vless', 'vmess', 'trojan'].includes(protocol.value);
   const sync = () => {
     network.parentElement.hidden = security.parentElement.hidden = !managed();
-    warning.hidden = !managed() || security.value !== 'none';
+    security.options[1].disabled = ['vless', 'trojan'].includes(protocol.value);
+    if (protocol.value === 'vless') security.value = 'tls';
+    if (protocol.value === 'trojan') security.value = 'tls';
+    autoNote.hidden = protocol.value !== 'auto';
+    warning.hidden = protocol.value !== 'vless' || security.value !== 'none';
   };
   protocol.onchange = security.onchange = sync;
   sync();
+  form.append(el('div', { class: 'field full' }, [
+    el('button', { type: 'button', class: 'btn ghost', text: 'Configure a custom outbound',
+      onclick: () => { dismiss.close(); outboundForm(null, { node: n, options, inboundId: pick.value }); } })
+  ]));
   const errorBox = el('div', { class: 'field full bad-text', role: 'alert', hidden: true });
   form.append(errorBox);
   let busy = false;
@@ -6004,10 +6017,14 @@ function removeNodeDialog(n, refresh) {
   });
 }
 
-function outboundForm(existing) {
-  const v = existing || {};
+function outboundForm(existing, context = null) {
+  const node = context?.node;
+  const v = existing || (node ? { address: node.host, protocol: 'vless', security: 'tls' } : {});
   const form = el('div', { class: 'form-grid' });
-  const protocols = state.protocols.outbound;
+  const protocols = node ? ['vless', 'vmess', 'trojan', 'shadowsocks', 'socks', 'http']
+    : (state.protocols && state.protocols.outbound) || ['freedom'];
+  const inbound = node && selectOf(context.options, context.inboundId);
+  if (node) formField(form, 'Send this inbound through it', inbound, { full: true });
 
   const input = (label, value, opts = {}) => {
     const control = opts.options
@@ -6017,10 +6034,12 @@ function outboundForm(existing) {
   };
 
   const tag = input('Tag', v.tag || 'proxy', { hint: 'Referenced by routing rules' });
-  const protocol = input('Protocol', v.protocol || 'shadowsocks', {
+  if (node) tag.closest('.field').remove();
+  const protocol = input('Protocol', v.protocol || 'freedom', {
     options: protocols.map((p) => ({ value: p, label: PROTOCOL_LABELS[p] || p }))
   });
   const address = input('Server address', v.address || '');
+  if (node) address.readOnly = true;
   const port = input('Server port', v.port || 443, { type: 'number' });
   const uuid = input('UUID', v.uuid || '', { full: true });
   const username = input('Username', v.username || '');
@@ -6037,7 +6056,7 @@ function outboundForm(existing) {
     full: true, placeholder: 'none', hint: 'Leave empty for none; a pasted link fills it in'
   });
   const flow = input('Flow', v.flow || '', { options: [{ value: '', label: 'No flow' }, { value: 'xtls-rprx-vision', label: 'xtls-rprx-vision' }] });
-  const network = input('Stream', v.network || 'tcp', {
+  const network = input(node ? 'Stream' : 'Transport', v.network || 'tcp', {
     options: [
       { value: 'tcp', label: 'TCP' }, { value: 'ws', label: 'WebSocket' },
       { value: 'grpc', label: 'gRPC' }, { value: 'httpupgrade', label: 'HTTPUpgrade' },
@@ -6087,8 +6106,7 @@ function outboundForm(existing) {
   const blackholeResponse = input('Blackhole response', v.blackholeResponse || 'none', {
     options: ['none', 'http']
   });
-  const wgPrivateKey = input('WireGuard private key', v.wgPrivateKey || '', { full: true, type: 'password' });
-  const wgPreSharedKey = input('Pre-shared key (optional)', v.wgPreSharedKey || '', { full: true, type: 'password' });
+  const wgPrivateKey = input('WireGuard private key', v.wgPrivateKey || '', { full: true });
   const wgPeerPublicKey = input('Peer public key', v.wgPeerPublicKey || '', { full: true });
   const wgAddress = input('Local addresses', (v.wgAddress || ['10.0.0.2/32']).join(','), { full: true });
   const wgMtu = input('MTU', v.wgMtu || 1420, { type: 'number' });
@@ -6111,7 +6129,7 @@ function outboundForm(existing) {
     reality: [fieldOf(realityPublicKey), fieldOf(realityShortId), fieldOf(realitySpiderX)],
     freedom: [fieldOf(domainStrategy)],
     blackhole: [fieldOf(blackholeResponse)],
-    wg: [fieldOf(wgPrivateKey), fieldOf(wgPreSharedKey), fieldOf(wgPeerPublicKey), fieldOf(wgAddress), fieldOf(wgMtu)]
+    wg: [fieldOf(wgPrivateKey), fieldOf(wgPeerPublicKey), fieldOf(wgAddress), fieldOf(wgMtu)]
   };
 
   const sync = () => {
@@ -6170,11 +6188,7 @@ function outboundForm(existing) {
     realitySpiderX: realitySpiderX.value.trim() || '/',
     domainStrategy: domainStrategy.value,
     blackholeResponse: blackholeResponse.value,
-    redirect: v.redirect || '',
-    encryption: v.encryption || 'auto',
-    uot: !!v.uot,
     wgPrivateKey: wgPrivateKey.value.trim(),
-    wgPreSharedKey: wgPreSharedKey.value.trim(),
     wgPeerPublicKey: wgPeerPublicKey.value.trim(),
     wgAddress: wgAddress.value,
     wgMtu: Number(wgMtu.value)
@@ -6216,22 +6230,36 @@ function outboundForm(existing) {
   ]));
 
   modal({
-    title: existing?.id ? 'Edit outbound' : 'New outbound',
-    subtitle: 'Outbounds are selected by routing rules, by tag.',
+    title: node ? `${t('Use as outbound')}: ${node.name}` : existing ? 'Edit outbound' : 'New outbound',
+    subtitle: node ? 'Match an existing inbound on this server. The panel tests the connection before saving a new outbound and the selected route.' : 'Outbounds are selected by routing rules, by tag.',
     body: form,
     width: 680,
     actions: [{
-      label: existing?.id ? 'Save changes' : 'Create outbound',
+      label: node ? 'Test and apply' : existing ? 'Save changes' : 'Create outbound',
       kind: 'primary',
       onClick: async (close) => {
         const payload = { ...draft(), tag: tag.value.trim() };
         try {
+          if (node) {
+            result.className = 'hint';
+            result.textContent = t('Testing connection…');
+            const saved = await api.post(`/nodes/${node.id}/outbound`, { custom: payload, inboundId: inbound.value });
+            close();
+            showNodeResult(saved);
+            render();
+            return;
+          }
           if (existing && existing.id) await api.put(`/outbounds/${existing.id}`, payload);
           else await api.post('/outbounds', payload);
           close();
           toast('Outbound saved');
           render();
         } catch (err) {
+          if (node) {
+            result.className = 'hint bad-text';
+            result.textContent = t(err.message);
+            result.scrollIntoView({ block: 'nearest' });
+          }
           toast(err.message, 'err');
         }
       }

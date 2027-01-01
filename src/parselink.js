@@ -170,19 +170,19 @@ function parseOutboundJson(text) {
   if (Array.isArray(conf)) conf = conf[0];
   if (!conf || typeof conf !== 'object') return null;
   if (conf.outbounds && conf.outbounds.length) conf = conf.outbounds[0];
-  if (!conf || typeof conf.protocol !== 'string') return null;
+  if (!conf.protocol) return null;
 
   const stream = conf.streamSettings || {};
   const settings = conf.settings || {};
   const peer = (settings.vnext && settings.vnext[0])
     || (settings.servers && settings.servers[0])
-    || settings;
-  const user = (peer.users && peer.users[0]) || peer;
+    || {};
+  const user = (peer.users && peer.users[0]) || {};
 
   const out = {
     protocol: conf.protocol,
     remark: conf.tag || '',
-    address: typeof peer.address === 'string' ? peer.address : '',
+    address: peer.address || '',
     port: Number(peer.port || 0),
     uuid: user.id || '',
     password: peer.password || user.pass || '',
@@ -194,26 +194,6 @@ function parseOutboundJson(text) {
     security: stream.security || 'none'
   };
 
-  if (out.protocol === 'wireguard') {
-    const remote = settings.peers?.[0];
-    const endpoint = /^(\[[^\]]+\]|[^:]+):(\d+)$/.exec(remote?.endpoint || '');
-    if (!endpoint || settings.peers.length !== 1) throw new Error('Expected one WireGuard peer with a host and port.');
-    out.address = endpoint[1];
-    out.port = Number(endpoint[2]);
-    out.wgPrivateKey = settings.secretKey || '';
-    out.wgPeerPublicKey = remote.publicKey || '';
-    out.wgPreSharedKey = remote.preSharedKey || '';
-    if (Array.isArray(settings.address)) out.wgAddress = settings.address;
-    out.wgMtu = settings.mtu || 1420;
-  }
-  if (out.protocol === 'vless') out.vlessEncryption = user.encryption || 'none';
-  if (out.protocol === 'shadowsocks') out.uot = !!peer.uot;
-  if (out.protocol === 'freedom') {
-    out.domainStrategy = settings.domainStrategy || 'AsIs';
-    out.redirect = settings.redirect || '';
-  }
-  if (out.protocol === 'blackhole') out.blackholeResponse = settings.response?.type || 'none';
-
   const ws = stream.wsSettings || stream.httpupgradeSettings || stream.xhttpSettings || {};
   if (ws.path) out.wsPath = ws.path;
   if (ws.host) out.wsHost = ws.host;
@@ -222,8 +202,6 @@ function parseOutboundJson(text) {
   if (stream.grpcSettings) out.grpcServiceName = stream.grpcSettings.serviceName || '';
 
   const tls = stream.tlsSettings || {};
-  if (typeof tls.pinnedPeerCertSha256 === 'string') out.pinnedPeerCertSha256 = tls.pinnedPeerCertSha256.split(',');
-  if (tls.verifyPeerCertByName) out.verifyPeerCertByName = tls.verifyPeerCertByName;
   if (tls.serverName) out.sni = tls.serverName;
   if (tls.fingerprint) out.fingerprint = tls.fingerprint;
   if (tls.allowInsecure) out.allowInsecure = true;

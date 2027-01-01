@@ -112,18 +112,18 @@ test('Servers: panel → TLS agent → Xray probe → routed VLESS/XHTTP/TLS cli
     network: 'xhttp', wsPath: '/entry', security: 'tls', sni: 'localhost',
     certContent: certificate, keyContent: fs.readFileSync(key, 'utf8') };
   Object.assign(db.data, { nodes: [node], clients: [{ id: 'test', email: 'test', uuid, inboundIds: ['entry'] }],
-    inbounds: [inbound], outbounds: [], routing: [{ network: 'tcp,udp', outboundTag: 'direct', enable: true }] });
+    inbounds: [inbound], outbounds: [], routing: [] });
   const originPort = origin.address().port;
-  const choices = [{ autoProtocol: 'shadowsocks' }, { autoProtocol: 'wireguard' }];
-  for (const autoProtocol of ['vless']) {
+  const choices = [{ autoProtocol: 'auto' }, { autoProtocol: 'shadowsocks' }, { autoProtocol: 'wireguard' }];
+  for (const autoProtocol of ['vless', 'vmess', 'trojan']) {
     for (const network of ['tcp', 'ws', 'xhttp']) {
-      for (const security of ['tls', 'none']) {
+      for (const security of autoProtocol === 'trojan' ? ['tls'] : ['tls', 'none']) {
         choices.push({ autoProtocol, network, security });
       }
     }
   }
-  for (const protocol of ['vless', 'shadowsocks']) {
-    const modes = ['tls'];
+  for (const protocol of ['vless', 'vmess', 'trojan', 'shadowsocks', 'socks', 'http']) {
+    const modes = ['socks', 'http'].includes(protocol) ? ['tls', 'none'] : ['tls'];
     for (const security of modes) {
       choices.push({ custom: {
         protocol, security, network: 'tcp', sni: 'localhost', port: await port(),
@@ -142,15 +142,13 @@ test('Servers: panel → TLS agent → Xray probe → routed VLESS/XHTTP/TLS cli
         write('existing.json', { inbounds: [listener], outbounds: [{ protocol: 'freedom' }] });
         await start(s, wrapper, ['run', '-c', file('existing.json')], listener.port);
       }
+      // Reject the first real tunnel request, then accept the fallback.
+      if (choice.autoProtocol === 'auto') originStatus = 403;
       const res = { statusCode: 200, status(v) { this.statusCode = v; return this; }, json(v) { this.body = v; } };
-      const manual = choice.autoProtocol === 'shadowsocks';
-      await handler({ params: { id: node.id }, body: { ...choice, inboundId: manual ? undefined : inbound.id } }, res, e => { throw e; });
+      await handler({ params: { id: node.id }, body: { ...choice, inboundId: inbound.id } }, res, e => { throw e; });
       assert.equal(res.statusCode, 200, res.body.error);
-      if (manual) {
-        const save = router.stack.find(s => s.route?.path === '/routing' && s.route.methods.post).route.stack.at(-1).handle;
-        const body = { inboundTag: inbound.tag, outboundTag: res.body.outbound.tag };
-        await save({ body }, { json(rule) { assert.equal(rule.outboundTag, body.outboundTag); } });
-      } else assert.equal(res.body.check.inboundTested, true);
+      if (choice.autoProtocol === 'auto') assert.equal(res.body.outbound.protocol, 'vless');
+      assert.equal(res.body.check.inboundTested, true);
       const config = JSON.parse(fs.readFileSync(file('panel.json')));
       const rule = config.routing.rules.find(r => r.inboundTag?.includes(inbound.tag));
       assert.equal(rule.outboundTag, res.body.outbound.tag);
@@ -178,22 +176,6 @@ test('Servers: panel → TLS agent → Xray probe → routed VLESS/XHTTP/TLS cli
         assert.equal(wrongName.ok, false);
         assert.equal(wrongName.stage, 'inbound');
       }
-    });
-  }
-
-  const post = path => router.stack.find(s => s.route?.path === path && s.route.methods.post).route.stack.at(-1).handle;
-  for (const protocol of ['vmess', 'trojan', 'http', 'socks']) {
-    await t.test('manual Chain ' + protocol, async s => {
-      const draft = { protocol, address: host, port: await port(), network: 'tcp', security: 'tls',
-        sni: 'localhost', pinnedPeerCertSha256: [pin], uuid: randomUUID(), username: 'test', password: randomUUID() };
-      write('manual.json', { inbounds: [fixtureListener(draft, cert, key)], outbounds: [{ protocol: 'freedom' }] });
-      await start(s, wrapper, ['run', '-c', file('manual.json')], draft.port);
-      const text = JSON.stringify(xray.outboundConfig(draft));
-      const res = { json(body) { this.body = body; } };
-      await post('/outbounds/import')({ body: { text } }, res);
-      assert.equal(res.body.protocol, protocol);
-      await post('/outbounds/test')({ body: res.body }, res);
-      assert.equal(res.body.ok, true, res.body.error);
     });
   }
 });
