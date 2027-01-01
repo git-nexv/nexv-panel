@@ -377,10 +377,11 @@ busy() {
     { a = $4; if (ip == "0.0.0.0" || a == "*" p || a == "0.0.0.0" p || a == "[::]" p || a == ip p) f = 1 }
     END { exit !f }'
 }
-RELOAD=
+# firewalld: added now and for good, never --reload - a reload throws away
+# rules someone added only for now, such as a custom SSH port, and locks them out
 openport() {
   if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q 'Status: active'; then ufw allow "$1/$2" >/dev/null 2>&1; fi
-  if command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then firewall-cmd -q --permanent --add-port="$1/$2" 2>/dev/null; RELOAD=1; fi
+  if command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then firewall-cmd -q --add-port="$1/$2" 2>/dev/null; firewall-cmd -q --permanent --add-port="$1/$2" 2>/dev/null; fi
   if command -v iptables >/dev/null 2>&1 && iptables -S INPUT 2>/dev/null | grep -q -- '-P INPUT DROP'; then
     iptables -C INPUT -p "$2" --dport "$1" -j ACCEPT 2>/dev/null || iptables -I INPUT -p "$2" --dport "$1" -j ACCEPT
   fi
@@ -416,7 +417,6 @@ case "$ACTION" in
       !drop { print }' "$DIR/new.toml" > "$DIR/new2.toml" && mv "$DIR/new2.toml" "$DIR/new.toml"
     openport "$LP" tcp
     for s in $(sed -n 's/^# nexv port=\\([0-9]*\\) type=\\([a-z]*\\)$/\\1\\/\\2/p' "$DIR/new.toml"); do openport "\${s%/*}" "\${s#*/}"; done
-    [ -n "$RELOAD" ] && firewall-cmd -q --reload 2>/dev/null
     if cmp -s "$DIR/new.toml" "$DIR/config.toml" && systemctl is-active -q "$SERVICE"; then
       rm -f "$DIR/new.toml"
     else

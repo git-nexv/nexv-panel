@@ -115,6 +115,7 @@ test('the Iran side\'s scripts are valid shell and carry only what they should',
   const pasted = Buffer.from(cmd.split("'")[1], 'base64').toString();
   assert.ok(pasted.includes(`https://panel.example:2053/nexv-rathole/${t.dlToken}`));
   for (const a of Object.values(rh.ASSETS)) assert.ok(pasted.includes(a.bin), 'every build is checked by its hash');
+  assert.ok(!/firewall-cmd[^\n]*--reload/.test(rh.applyScript(t) + script), 'a firewalld reload can drop a runtime-only SSH rule and lock the admin out');
 });
 
 test('the client log reads as up, down with a reason, or waiting', () => {
